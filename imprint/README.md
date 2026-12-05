@@ -8,6 +8,7 @@ The application code. Standard library only.
 | `registry.py` | `Handler` base class, handler registration, format detection, safe atomic writes |
 | `xmp.py` | Reads, edits and writes XMP packets (used by the PNG, JPG and PDF handlers) |
 | `export.py` | Converts metadata to Turtle and JSON |
+| `template.py` | Templates: the fields a file is expected to have, and their suggested values |
 | `cli.py` | The `imprint` command |
 | `gui.py` | The window's entry point (`imprint gui`) and its editing logic, which needs no Tkinter |
 | `gui_window.py` | The window's Tkinter widgets |
@@ -42,6 +43,21 @@ for entry in imprint.read("report.pdf").entries:
 
 `imprint.parse_key("title")` turns what a user types into `(scope, key)`,
 resolving aliases and bare names.
+
+Templates say which fields a file should have:
+
+```python
+template = imprint.load_template()                 # the 15 Dublin Core elements
+template = imprint.load_template("team.template")  # or a template file
+
+md = imprint.read("report.pdf")
+for field in template.missing(md):                 # fields with no value in the file
+    print(field.label(), field.suggestion)
+
+template.fill(md, template.fields[0], "Q3 Sales")  # set one field
+template.apply_suggestions(md)                     # set every suggested value md lacks
+imprint.write("report.pdf", md)
+```
 
 ## Key syntax
 

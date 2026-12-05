@@ -27,7 +27,7 @@ import imprint                                    # noqa: E402
 from imprint import Metadata, ImprintError, parse_key   # noqa: E402
 from imprint.cli import main as cli               # noqa: E402
 from imprint import export, xmp                   # noqa: E402
-from imprint import gui                           # noqa: E402
+from imprint import gui, load_template, Template, TemplateField   # noqa: E402
 from imprint.cli import build_parser              # noqa: E402
 from imprint.handlers import png as png_mod, jpeg as jpeg_mod  # noqa: E402
 
@@ -727,7 +727,13 @@ class CliTests(Base):
     def test_every_command_parses(self):
         parser = build_parser()
         for argv, expected in [
-            (["list", "f", "--json"], {"command": "list", "json": True}),
+            (["list", "f", "--json"], {"command": "list", "json": True, "template": None}),
+            (["list", "f", "--template"], {"template": "dublin-core"}),
+            (["list", "f", "--template", "team.txt"], {"template": "team.txt"}),
+            (["apply", "f"], {"template": None, "backup": False}),
+            (["apply", "f", "--template", "team.txt", "--backup"],
+             {"template": "team.txt", "backup": True}),
+            (["gui", "f", "--template", "team.txt"], {"template": "team.txt"}),
             (["ls", "f"], {"file": "f", "json": False}),
             (["get", "f", "title"], {"key": "title"}),
             (["set", "f", "a=1", "--prefix", "ex=http://example.org/", "--backup"],
@@ -743,7 +749,7 @@ class CliTests(Base):
             (["export", "f"], {"format": "turtle"}),
             (["export", "f", "--format", "json"], {"format": "json"}),
             (["formats"], {"command": "formats"}),
-            (["gui"], {"file": None, "debug": False}),
+            (["gui"], {"file": None, "debug": False, "template": None}),
             (["gui", "f", "--debug"], {"file": "f", "debug": True}),
         ]:
             with self.subTest(argv=argv):
@@ -757,6 +763,228 @@ class CliTests(Base):
         for argv in (["list", "f"], ["get", "f", "key"], ["export", "f"]):
             with self.subTest(command=argv[0]):
                 self.assertNotIn("backup", vars(parser.parse_args(argv)))
+
+
+class TemplateTests(Base):
+    """Templates say which fields a file should have; blanks are never stored."""
+
+    TEAM = [
+        "# Fields every dataset should have",
+        "@prefix acme = http://acme.example/ns/",
+        "",
+        "dc:title",
+        "publisher = Acme Ltd",
+        "dc:rights = Line one\\nLine two",
+        "acme:reviewed = no",
+        "column[air_temp].qudt:hasUnit = unit:DEG_C",
+        "dc:source =",
+    ]
+
+    def team_file(self, lines=None):
+        path = os.path.join(self.dir, "team.template")
+        with open(path, "w", encoding="utf-8", newline="") as fh:
+            fh.write("\r\n".join(lines or self.TEAM) + "\r\n")
+        return path
+
+    def test_default_template_is_the_dublin_core_elements(self):
+        template = load_template()
+        self.assertEqual(template.name, "dublin-core")
+        self.assertEqual(
+            [field.key for field in template.fields],
+            ["dc:" + name for name in (
+                "title creator subject description publisher contributor date type format "
+                "identifier source language relation coverage rights").split()])
+        self.assertTrue(all(field.scope is None and field.suggestion == ""
+                            for field in template.fields))
+        self.assertEqual(load_template("dublin-core").fields, template.fields)
+
+    def test_template_file_is_parsed(self):
+        template = load_template(self.team_file())
+        self.assertEqual(template.name, "team.template")
+        self.assertEqual(template.prefixes, {"acme": "http://acme.example/ns/"})
+        self.assertEqual(template.fields, [
+            TemplateField(None, "dc:title"),
+            TemplateField(None, "dc:publisher", "Acme Ltd"),
+            TemplateField(None, "dc:rights", "Line one\nLine two"),
+            TemplateField(None, "acme:reviewed", "no"),
+            TemplateField(("column", "air_temp"), "qudt:hasUnit", "unit:DEG_C"),
+            TemplateField(None, "dc:source"),
+        ])
+        self.assertEqual(template.fields[4].label(), "column[air_temp].qudt:hasUnit")
+
+    def test_scope_names_may_contain_an_equals_sign(self):
+        template = Template.from_lines("t", ["column[a=b].qudt:hasUnit",
+                                             "column[c=d].qudt:hasUnit = unit:M"])
+        self.assertEqual(template.fields, [
+            TemplateField(("column", "a=b"), "qudt:hasUnit"),
+            TemplateField(("column", "c=d"), "qudt:hasUnit", "unit:M"),
+        ])
+
+    def test_bad_templates_are_refused_with_the_line_number(self):
+        for lines, line, reason in [
+            (["dc:title", "", "title"], 3, "listed twice"),
+            (["dc:title", "acme:code"], 2, "unknown prefix"),
+            (["# note", "not a key!"], 2, "invalid key"),
+            (["@prefix xml = http://example.org/"], 1, "reserved"),
+            (["@prefix acme ="], 1, "invalid namespace"),
+            (["dc:title", "= value"], 2, "invalid key"),
+        ]:
+            with self.subTest(lines=lines):
+                with self.assertRaises(ImprintError) as caught:
+                    Template.from_lines("team", lines)
+                self.assertIn("template team, line %d:" % line, str(caught.exception))
+                self.assertIn(reason, str(caught.exception))
+
+    def test_a_prefix_may_be_declared_after_it_is_used(self):
+        template = Template.from_lines("t", ["acme:code", "@prefix acme = http://acme.example/"])
+        self.assertEqual(template.prefixes, {"acme": "http://acme.example/"})
+
+    def test_unreadable_template_files_are_reported(self):
+        with self.assertRaises(ImprintError) as caught:
+            load_template(os.path.join(self.dir, "nothing.template"))
+        self.assertIn("dublin-core", str(caught.exception))
+        bad = os.path.join(self.dir, "binary.template")
+        wb(bad, b"dc:title\n\xff\xfe\n")
+        with self.assertRaises(ImprintError):
+            load_template(bad)
+        code, _, err = self.run_cli("list", self.copy("sample.csv"), "--template",
+                                    os.path.join(self.dir, "nothing.template"))
+        self.assertEqual(code, 2)
+        self.assertTrue(err.startswith("imprint:"))
+
+    def test_missing_fields_and_stored_blanks(self):
+        template = load_template()
+        md = Metadata()
+        self.assertEqual(template.missing(md), template.fields)
+        md.set("dc:title", ["A title"])
+        md.set("dc:rights", [""])
+        missing = [field.key for field in template.missing(md)]
+        self.assertEqual(len(missing), 13)
+        self.assertNotIn("dc:title", missing)
+        self.assertNotIn("dc:rights", missing)
+
+    def test_list_reports_missing_fields_without_changing_any_file(self):
+        team = self.team_file()
+        for name in ALL:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                code, _, err = self.run_cli("set", path, "title=A title", "project=Apollo")
+                self.assertEqual(code, 0, err)
+                before = sha(path)
+                _, plain, _ = self.run_cli("list", path)
+                self.assertNotIn("Not set", plain)
+                code, out, err = self.run_cli("list", path, "--template")
+                self.assertEqual(code, 0, err)
+                self.assertTrue(out.startswith(plain))
+                stored = imprint.read(path)
+                unset = [field.key for field in load_template().fields
+                         if not stored.get(field.key)]
+                self.assertNotIn("dc:title", unset)
+                self.assertIn("dc:coverage", unset)
+                self.assertEqual(out[len(plain):].splitlines(),
+                                 ["", "Not set (template dublin-core):"]
+                                 + ["  " + key for key in unset])
+                code, out, _ = self.run_cli("list", path, "--template", team)
+                self.assertEqual(out[len(plain):].splitlines(), [
+                    "", "Not set (template team.template):",
+                    "  dc:publisher  (suggested: Acme Ltd)",
+                    "  dc:rights  (suggested: Line one\\nLine two)",
+                    "  acme:reviewed  (suggested: no)",
+                    "  column[air_temp].qudt:hasUnit  (suggested: unit:DEG_C)",
+                    "  dc:source",
+                ])
+                self.assertEqual(sha(path), before)
+
+    def test_list_says_when_nothing_is_missing(self):
+        path = self.copy("sample.csv")
+        self.run_cli("set", path, "title=A title")
+        code, out, _ = self.run_cli("list", path, "--template", self.team_file(["dc:title"]))
+        self.assertEqual(code, 0)
+        self.assertEqual(out.splitlines()[-1], "Every field of template team.template is set.")
+
+    def test_list_json_with_template(self):
+        import json
+        path = self.copy("sample.csv")
+        self.run_cli("set", path, "title=A title")
+        _, plain, _ = self.run_cli("list", path, "--json")
+        self.assertNotIn("template", json.loads(plain))
+        _, out, _ = self.run_cli("list", path, "--json", "--template", self.team_file())
+        doc = json.loads(out)
+        self.assertEqual(doc["entries"], json.loads(plain)["entries"])
+        self.assertEqual(doc["template"]["name"], "team.template")
+        self.assertEqual(doc["template"]["missing"][0],
+                         {"scope": None, "key": "dc:publisher", "suggestion": "Acme Ltd"})
+        self.assertEqual(doc["template"]["missing"][3],
+                         {"scope": {"type": "column", "name": "air_temp"},
+                          "key": "qudt:hasUnit", "suggestion": "unit:DEG_C"})
+        self.assertEqual(doc["template"]["missing"][4],
+                         {"scope": None, "key": "dc:source", "suggestion": None})
+
+    def test_apply_writes_only_suggestions_the_file_lacks(self):
+        team = self.team_file()
+        for name in ALL:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                code, _, err = self.run_cli("set", path, "title=A title", "publisher=Kept Ltd")
+                self.assertEqual(code, 0, err)
+                code, out, err = self.run_cli("apply", path, "--template", team)
+                self.assertEqual(code, 0, err)
+                self.assertEqual(out.splitlines(), [
+                    "dc:rights = Line one\\nLine two",
+                    "acme:reviewed = no",
+                    "column[air_temp].qudt:hasUnit = unit:DEG_C",
+                ])
+                got = imprint.read(path)
+                self.assertEqual(got.get("dc:title"), ["A title"])
+                self.assertEqual(got.get("dc:publisher"), ["Kept Ltd"])
+                self.assertEqual(got.get("dc:rights"), ["Line one\nLine two"])
+                self.assertEqual(got.get("acme:reviewed"), ["no"])
+                self.assertEqual(got.get("qudt:hasUnit", ("column", "air_temp")), ["unit:DEG_C"])
+                self.assertEqual(got.get("dc:source"), [])
+                self.assertEqual(got.used_prefixes()["acme"], "http://acme.example/ns/")
+                after = sha(path)
+                code, out, _ = self.run_cli("apply", path, "--template", team)
+                self.assertEqual(code, 0)
+                self.assertIn("Nothing to apply", out)
+                self.assertEqual(sha(path), after)
+
+    def test_apply_with_the_default_template_changes_nothing(self):
+        path = self.copy("sample.png")
+        before = sha(path)
+        code, out, _ = self.run_cli("apply", path)
+        self.assertEqual(code, 0)
+        self.assertIn("Nothing to apply", out)
+        self.assertEqual(sha(path), before)
+
+    def test_apply_keeps_a_backup_when_asked(self):
+        path = self.copy("sample.csv")
+        before = sha(path)
+        code, _, err = self.run_cli("apply", path, "--template", self.team_file(), "--backup")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(sha(path + ".bak"), before)
+
+    def test_a_prefix_that_means_something_else_in_the_file_is_refused(self):
+        path = self.copy("sample.csv")
+        self.run_cli("prefix", path, "acme=http://other.example/ns/")
+        before = sha(path)
+        code, _, err = self.run_cli("apply", path, "--template", self.team_file())
+        self.assertEqual(code, 2)
+        self.assertIn("prefix 'acme' means", err)
+        self.assertEqual(sha(path), before)
+
+    def test_templates_through_the_python_api(self):
+        path = self.copy("sample.pdf")
+        template = imprint.load_template(self.team_file())
+        md = imprint.read(path)
+        applied = template.apply_suggestions(md)
+        self.assertEqual([field.key for field in applied],
+                         ["dc:publisher", "dc:rights", "acme:reviewed", "qudt:hasUnit"])
+        title = template.fields[0]
+        template.fill(md, title, "Filled in")
+        imprint.write(path, md)
+        self.assertEqual([field.key for field in template.missing(imprint.read(path))],
+                         ["dc:source"])
+        self.assertEqual(imprint.read(path).get("dc:title"), ["Filled in"])
 
 
 class WindowLogicTests(Base):
@@ -875,24 +1103,114 @@ class WindowLogicTests(Base):
             self.skipTest("Tkinter is not installed")
         path, _ = self.open()
         try:
-            app = gui_window.App(path, gui.StepTimer(False))
+            app = gui_window.App(path, gui.StepTimer(False), load_template())
         except tkinter.TclError as exc:
             self.skipTest("no display: %s" % exc)
         self.addCleanup(app.destroy)
         app.update()
         self.assertEqual(app.title(), "sample.csv - File metadata")
-        self.assertEqual([tuple(app.tree.item(row, "values")) for row in app.tree.get_children()],
+        self.assertEqual([tuple(app.tree.item(row, "values")) for row in self.stored_rows(app)],
                          app.editor.rows())
         self.assertTrue(app.save_button.instate(["disabled"]))
         app.tree.selection_set("1")
         app.delete()
         self.assertEqual(app.title(), "*sample.csv - File metadata")
-        self.assertEqual(len(app.tree.get_children()), 3)
+        self.assertEqual(len(self.stored_rows(app)), 3)
         self.assertTrue(app.save_button.instate(["!disabled"]))
         app.save()
         self.assertEqual(app.status.get(), "Saved.")
         self.assertEqual(app.title(), "sample.csv - File metadata")
         self.assertEqual(imprint.read(path).get("dc:creator"), ["Bob Roe"])
+
+    def stored_rows(self, app):
+        return [row for row in app.tree.get_children() if not row.startswith("missing:")]
+
+    def missing_rows(self, app):
+        return [row for row in app.tree.get_children() if row.startswith("missing:")]
+
+    def team_template(self):
+        return Template.from_lines("team", [
+            "dc:title", "dc:publisher = Acme Ltd", "dc:rights",
+            "column[air_temp].csvw:datatype = decimal",
+        ])
+
+    def test_missing_template_fields_are_listed_not_stored(self):
+        path, editor = self.open()
+        before = sha(path)
+        missing = [field.key for field in editor.missing_fields()]
+        self.assertEqual(len(missing), 13)
+        self.assertNotIn("dc:title", missing)
+        self.assertNotIn("dc:creator", missing)
+        self.assertEqual(missing[0], "dc:subject")
+        self.assertFalse(editor.dirty)
+        self.assertFalse(editor.has_suggestions())
+        self.assertEqual(gui.MetadataEditor().missing_fields(), [])
+        self.assertEqual(sha(path), before)
+
+    def test_filling_a_missing_field_stores_it(self):
+        path = self.copy("sample.csv")
+        imprint.write(path, self.sample_metadata())
+        editor = gui.MetadataEditor(self.team_template())
+        editor.load(path)
+        publisher, rights, datatype = editor.missing_fields()
+        self.assertEqual(publisher, TemplateField(None, "dc:publisher", "Acme Ltd"))
+        editor.fill(rights, "  ")
+        self.assertFalse(editor.dirty)
+        self.assertEqual(editor.md.get("dc:rights"), [])
+        editor.fill(rights, "CC BY 4.0")
+        self.assertTrue(editor.dirty)
+        self.assertEqual(editor.missing_fields(), [publisher, datatype])
+        editor.save()
+        self.assertEqual(imprint.read(path).get("dc:rights"), ["CC BY 4.0"])
+
+    def test_apply_suggestions_in_the_editor(self):
+        path = self.copy("sample.csv")
+        imprint.write(path, self.sample_metadata())
+        editor = gui.MetadataEditor(self.team_template())
+        editor.load(path)
+        self.assertTrue(editor.has_suggestions())
+        editor.apply_suggestions()
+        self.assertTrue(editor.dirty)
+        self.assertFalse(editor.has_suggestions())
+        self.assertEqual(editor.md.get("dc:publisher"), ["Acme Ltd"])
+        self.assertEqual(editor.md.get("csvw:datatype", ("column", "air_temp")), ["decimal"])
+        self.assertEqual([field.key for field in editor.missing_fields()], ["dc:rights"])
+        editor.save()
+        editor.load(path)
+        editor.apply_suggestions()
+        self.assertFalse(editor.dirty)
+
+    def test_window_greys_missing_fields_and_applies_suggestions(self):
+        try:
+            from imprint import gui_window
+            import tkinter
+        except ImportError:
+            self.skipTest("Tkinter is not installed")
+        path = self.copy("sample.csv")
+        imprint.write(path, self.sample_metadata())
+        try:
+            app = gui_window.App(path, gui.StepTimer(False), self.team_template())
+        except tkinter.TclError as exc:
+            self.skipTest("no display: %s" % exc)
+        self.addCleanup(app.destroy)
+        app.update()
+        self.assertEqual(len(self.stored_rows(app)), 4)
+        self.assertEqual(
+            [tuple(app.tree.item(row, "values")) for row in self.missing_rows(app)],
+            [("dc:publisher", "(not set; suggested: Acme Ltd)"), ("dc:rights", "(not set)"),
+             ("column[air_temp].csvw:datatype", "(not set; suggested: decimal)")])
+        self.assertEqual(app.tree.item("missing:0", "tags"), ("missing",))
+        self.assertTrue(app.apply_button.instate(["!disabled"]))
+        app.tree.selection_set("missing:1")
+        app.delete()
+        self.assertEqual(len(app.tree.get_children()), 7)
+        self.assertFalse(app.editor.dirty)
+        app.apply_suggestions()
+        self.assertEqual(self.missing_rows(app), ["missing:0"])
+        self.assertTrue(app.apply_button.instate(["disabled"]))
+        app.save()
+        self.assertEqual(imprint.read(path).get("dc:publisher"), ["Acme Ltd"])
+        self.assertEqual(imprint.read(path).get("dc:rights"), [])
 
     def test_closing_the_window_is_timed(self):
         try:
@@ -904,7 +1222,7 @@ class WindowLogicTests(Base):
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
             try:
-                app = gui_window.App(path, gui.StepTimer(True))
+                app = gui_window.App(path, gui.StepTimer(True), load_template())
             except tkinter.TclError as exc:
                 self.skipTest("no display: %s" % exc)
             app.update()

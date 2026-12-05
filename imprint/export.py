@@ -16,8 +16,9 @@ _CURIE = re.compile(r"^([A-Za-z_][A-Za-z0-9_.\-]*):([A-Za-z0-9_][A-Za-z0-9_.\-]*
 _IRI = re.compile(r"^[A-Za-z][A-Za-z0-9+.\-]*://[^\s<>\"{}|\\^`]+$")
 
 
-def to_json(md: Metadata) -> str:
-    doc = {
+def to_document(md: Metadata) -> dict:
+    """The metadata as plain dictionaries and lists, ready to serialise as JSON."""
+    return {
         "prefixes": md.used_prefixes(),
         "entries": [
             {
@@ -28,7 +29,16 @@ def to_json(md: Metadata) -> str:
             for e in md.entries
         ],
     }
+
+
+def dump_json(doc: dict) -> str:
+    """Serialise a document from to_document in the layout the tool prints."""
     return json.dumps(doc, indent=2, ensure_ascii=False)
+
+
+def to_json(md: Metadata) -> str:
+    """The metadata as a JSON document."""
+    return dump_json(to_document(md))
 
 
 def _literal(value: str) -> str:
