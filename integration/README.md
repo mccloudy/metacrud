@@ -51,4 +51,13 @@ only one right-click entry remains.
 ## If the window is slow
 
 Run `imprint gui FILE --debug` from a terminal. It prints how long each step
-takes, which shows whether the delay is in start-up, the dialog or saving.
+takes, which shows whether the delay is in start-up, the dialog, saving or
+closing.
+
+On Linux under WSL, the window can stay on screen for a while after it is
+closed. The program has already finished by then: `--debug` shows "main loop
+ended" straight after "close requested". An empty Tkinter window with none of
+this tool's code does the same on an affected machine
+(`python3 -c "import tkinter; tkinter.Tk().mainloop()"`), so the delay comes
+from WSL's display layer (WSLg), not from imprint. Nothing is lost; saved
+changes are already in the file.

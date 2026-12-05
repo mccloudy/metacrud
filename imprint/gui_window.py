@@ -167,8 +167,10 @@ class App(tk.Tk):
         self.status.set("Saved.")
 
     def close(self):
+        self.timer.log("close requested")
         if self._confirm_discard():
             self.destroy()
+            self.timer.log("window destroyed")
 
     def _confirm_discard(self):
         if not self.editor.dirty:
@@ -245,4 +247,5 @@ def run(path: Optional[str], timer: StepTimer) -> int:
     timer.log("window created")
     app.after_idle(lambda: timer.log("window on screen"))
     app.mainloop()
+    timer.log("main loop ended")
     return 0
