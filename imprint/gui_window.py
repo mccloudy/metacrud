@@ -9,6 +9,10 @@ from typing import Optional
 
 from .gui import MetadataEditor, StepTimer, WINDOW_TITLE
 from .model import ImprintError
+from .template import Template, TemplateField
+
+# Row ids of template fields the file lacks; stored entries use their index.
+MISSING_ROW = "missing:"
 
 
 class EntryDialog(tk.Toplevel):
@@ -74,12 +78,12 @@ class EntryDialog(tk.Toplevel):
 class App(tk.Tk):
     """The main window: a table of keys and values with buttons to change them."""
 
-    def __init__(self, path: Optional[str], timer: StepTimer):
+    def __init__(self, path: Optional[str], timer: StepTimer, template: Template):
         super().__init__()
         self.title(WINDOW_TITLE)
         self.geometry("760x460")
         self.minsize(520, 300)
-        self.editor = MetadataEditor()
+        self.editor = MetadataEditor(template)
         self.timer = timer
         self._build_file_bar()
         self._build_table()
@@ -106,6 +110,7 @@ class App(tk.Tk):
         self.tree.heading("value", text="Value")
         self.tree.column("key", width=260, stretch=False)
         self.tree.column("value", width=460)
+        self.tree.tag_configure("missing", foreground="#888")
         scroll = ttk.Scrollbar(middle, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=scroll.set)
         self.tree.pack(side="left", fill="both", expand=True)
@@ -120,6 +125,9 @@ class App(tk.Tk):
         ttk.Button(bottom, text="Edit", command=self.edit).pack(side="left", padx=4)
         ttk.Button(bottom, text="Delete", command=self.delete).pack(side="left")
         ttk.Button(bottom, text="Delete all", command=self.clear).pack(side="left", padx=4)
+        self.apply_button = ttk.Button(bottom, text="Apply suggestions",
+                                       command=self.apply_suggestions)
+        self.apply_button.pack(side="left")
         self.save_button = ttk.Button(bottom, text="Save", command=self.save)
         self.save_button.pack(side="right")
         ttk.Button(bottom, text="Revert", command=self.reload).pack(side="right", padx=4)
@@ -188,12 +196,27 @@ class App(tk.Tk):
         self.tree.delete(*self.tree.get_children())
         for index, row in enumerate(self.editor.rows()):
             self.tree.insert("", "end", iid=str(index), values=row)
+        for number, field in enumerate(self.editor.missing_fields()):
+            self.tree.insert("", "end", iid=MISSING_ROW + str(number), tags=("missing",),
+                             values=(field.label(), _missing_hint(field)))
         self.save_button.state(["!disabled"] if self.editor.dirty else ["disabled"])
+        self.apply_button.state(
+            ["!disabled"] if self.editor.has_suggestions() else ["disabled"])
         self.title(self.editor.title())
 
     def _selected(self) -> Optional[int]:
+        """The index of the selected stored entry, if one is selected."""
         sel = self.tree.selection()
-        return int(sel[0]) if sel else None
+        if not sel or sel[0].startswith(MISSING_ROW):
+            return None
+        return int(sel[0])
+
+    def _selected_missing(self) -> Optional[TemplateField]:
+        """The selected template field that is not yet set, if one is selected."""
+        sel = self.tree.selection()
+        if not sel or not sel[0].startswith(MISSING_ROW):
+            return None
+        return self.editor.missing_fields()[int(sel[0][len(MISSING_ROW):])]
 
     def _apply(self, change, *args):
         """Run one of the editor's changes; show the error if the input is refused."""
@@ -214,6 +237,10 @@ class App(tk.Tk):
         self._apply(self.editor.add, raw_key, value)
 
     def edit(self):
+        field = self._selected_missing()
+        if field is not None:
+            self._fill(field)
+            return
         index = self._selected()
         if index is None:
             return
@@ -222,6 +249,15 @@ class App(tk.Tk):
         if not dlg.result:
             return
         self._apply(self.editor.edit, index, dlg.result[1])
+
+    def _fill(self, field: TemplateField):
+        dlg = EntryDialog(self, self.timer, "Set metadata", field.label(), field.suggestion,
+                          key_editable=False)
+        if dlg.result:
+            self._apply(self.editor.fill, field, dlg.result[1])
+
+    def apply_suggestions(self):
+        self._apply(self.editor.apply_suggestions)
 
     def delete(self):
         index = self._selected()
@@ -237,10 +273,17 @@ class App(tk.Tk):
             self._apply(self.editor.clear)
 
 
-def run(path: Optional[str], timer: StepTimer) -> int:
+def _missing_hint(field: TemplateField) -> str:
+    """What the value column shows for a template field that is not set."""
+    if not field.suggestion:
+        return "(not set)"
+    return "(not set; suggested: %s)" % field.suggestion.replace("\n", " / ")
+
+
+def run(path: Optional[str], timer: StepTimer, template: Template) -> int:
     """Show the window and wait until it is closed. Returns the exit status."""
     try:
-        app = App(path, timer)
+        app = App(path, timer, template)
     except tk.TclError as exc:
         print("imprint: cannot open a window (%s)" % exc, file=sys.stderr)
         return 3

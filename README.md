@@ -27,6 +27,8 @@ powershell -ExecutionPolicy Bypass -File integration\windows\install.ps1 -AddToP
 imprint set    FILE KEY=VALUE ...     create or replace
 imprint add    FILE KEY=VALUE ...     append another value to a key
 imprint list   FILE [--json]          show everything
+imprint list   FILE --template [NAME] also show the standard fields the file lacks
+imprint apply  FILE --template NAME   write a template's suggested values
 imprint get    FILE KEY               print one key's values
 imprint delete FILE KEY ...           remove keys
 imprint clear  FILE                   remove all metadata
@@ -37,8 +39,8 @@ imprint formats                       supported formats
 imprint gui    [FILE]                 open the window
 ```
 
-`set`, `add`, `delete`, `clear`, `prefix` and `copy` accept `--backup` to keep
-the original as `FILE.bak`.
+`set`, `add`, `delete`, `clear`, `prefix`, `apply` and `copy` accept `--backup`
+to keep the original as `FILE.bak`.
 
 ## Examples
 
@@ -61,6 +63,63 @@ imprint set photo.jpg acme:assetId=A-1042
 Keys are `prefix:name`. Bare names work too: `title`, `author`, `summary`,
 `keywords`, `owner`, `rights` map to Dublin Core and XMP terms, and anything
 else goes in the default `imprint:` namespace.
+
+## Standard fields and templates
+
+A template is a list of fields every file should have. The built-in one,
+`dublin-core`, is the 15 Dublin Core elements: title, creator, subject,
+description, publisher, contributor, date, type, format, identifier, source,
+language, relation, coverage and rights.
+
+A template never puts a blank field into a file. It shows what is missing:
+
+```
+imprint list report.pdf --template
+```
+
+prints the file's metadata, then the template fields it has no value for. The
+window shows the same fields as grey rows below the stored ones; double-click a
+grey row to fill it in.
+
+### Writing your own template
+
+A template is a small text file, one field per line, in the same form as the
+metadata itself:
+
+```
+# Fields every dataset in the team should have
+@prefix acme = http://acme.example/ns/
+
+dc:title
+dc:creator
+dc:publisher = Acme Ltd
+dc:rights = CC BY 4.0
+acme:reviewed = no
+column[air_temp].qudt:hasUnit = unit:DEG_C
+```
+
+- A key on its own is a field that should be filled in.
+- `key = value` also suggests a value. A suggestion is shown, and offered in
+  the window's edit box, but is not stored until someone confirms it.
+- The aliases work here too (`title`, `author`, `publisher`, ...).
+- A prefix that is not built in must be declared with an `@prefix` line.
+- Lines starting with `#` are comments.
+
+Use it by giving its path:
+
+```
+imprint list data.csv --template team.template
+imprint gui  data.csv --template team.template
+```
+
+To write every suggested value the file lacks in one go:
+
+```
+imprint apply data.csv --template team.template
+```
+
+`apply` never replaces a value the file already has and never writes a blank.
+The window's "Apply suggestions" button does the same, and takes effect on Save.
 
 ## Reading without the tool
 

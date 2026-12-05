@@ -1,16 +1,17 @@
 """Command-line interface.
 
-    imprint list   FILE [--json]
+    imprint list   FILE [--json] [--template [NAME]]  NAME: a template file or built-in name
     imprint get    FILE KEY
     imprint set    FILE KEY=VALUE [KEY=VALUE ...]     replace the key's values
     imprint add    FILE KEY=VALUE [KEY=VALUE ...]     append another value
     imprint delete FILE KEY [KEY ...]
     imprint clear  FILE
     imprint prefix FILE [NAME=IRI ...] [--remove NAME]
+    imprint apply  FILE [--template NAME]             write the template's suggested values
     imprint copy   SOURCE TARGET
     imprint export FILE [--format turtle|json|lines]
     imprint formats
-    imprint gui    [FILE] [--debug]
+    imprint gui    [FILE] [--template NAME] [--debug]
 """
 from __future__ import annotations
 
@@ -21,6 +22,7 @@ from typing import List, Optional, Tuple
 from . import __version__
 from .model import Metadata, ImprintError, parse_key, format_key
 from .registry import read, write, handler_for, supported_formats
+from .template import DEFAULT_TEMPLATE, Template, TemplateField, load_template
 from . import export
 
 
@@ -49,6 +51,11 @@ def _pairs(items: List[str]) -> List[Tuple[str, str]]:
     return out
 
 
+def _one_line(value: str) -> str:
+    """A value as shown in a listing: newlines appear as \\n so each entry stays on one line."""
+    return value.replace("\n", "\\n")
+
+
 def _print_listing(md: Metadata, stream) -> None:
     if not md.entries:
         print("(no metadata)", file=stream)
@@ -56,20 +63,56 @@ def _print_listing(md: Metadata, stream) -> None:
         keys = [format_key(e.scope, e.key) for e in md.entries]
         width = min(max(len(k) for k in keys), 48)
         for k, e in zip(keys, md.entries):
-            value = e.value.replace("\n", "\\n")
-            print("%-*s  %s" % (width, k, value), file=stream)
+            print("%-*s  %s" % (width, k, _one_line(e.value)), file=stream)
     if md.opaque:
         print("", file=stream)
         print("Also present, not editable by imprint: %s" % ", ".join(sorted(set(md.opaque))),
               file=stream)
 
 
+def _print_missing(template: Template, missing: List[TemplateField], stream) -> None:
+    print("", file=stream)
+    if not missing:
+        print("Every field of template %s is set." % template.name, file=stream)
+        return
+    print("Not set (template %s):" % template.name, file=stream)
+    for field in missing:
+        hint = "  (suggested: %s)" % _one_line(field.suggestion) if field.suggestion else ""
+        print("  %s%s" % (field.label(), hint), file=stream)
+
+
+def _missing_document(template: Template, missing: List[TemplateField]) -> dict:
+    return {
+        "name": template.name,
+        "missing": [
+            {
+                "scope": (None if field.scope is None
+                          else {"type": field.scope[0], "name": field.scope[1]}),
+                "key": field.key,
+                "suggestion": field.suggestion or None,
+            }
+            for field in missing
+        ],
+    }
+
+
 def cmd_list(args) -> int:
     md = read(args.file)
+    if args.template is None:
+        if args.json:
+            print(export.to_json(md))
+        else:
+            _print_listing(md, sys.stdout)
+        return 0
+    template = load_template(args.template)
+    missing = template.missing(md)
     if args.json:
-        print(export.to_json(md))
+        doc = export.to_document(md)
+        doc["template"] = _missing_document(template, missing)
+        print(export.dump_json(doc))
     else:
         _print_listing(md, sys.stdout)
+        _print_missing(template, missing, sys.stdout)
     return 0
 
 
@@ -140,6 +183,20 @@ def cmd_prefix(args) -> int:
     return 0
 
 
+def cmd_apply(args) -> int:
+    md = read(args.file)
+    template = load_template(args.template)
+    applied = template.apply_suggestions(md)
+    if not applied:
+        print("Nothing to apply: template %s suggests no value this file lacks."
+              % template.name)
+        return 0
+    write(args.file, md, backup=args.backup)
+    for field in applied:
+        print("%s = %s" % (field.label(), _one_line(field.suggestion)))
+    return 0
+
+
 def cmd_copy(args) -> int:
     src = read(args.source)
     dst = read(args.target)
@@ -177,7 +234,7 @@ def cmd_formats(args) -> int:
 
 def cmd_gui(args) -> int:
     from . import gui
-    return gui.main(args.file, debug=args.debug)
+    return gui.main(args.file, debug=args.debug, template=args.template)
 
 
 def _add_file_command(sub, name, func, help_text, writes=False, aliases=()):
@@ -201,6 +258,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = _add_file_command(sub, "list", cmd_list, "show all metadata in a file", aliases=("ls",))
     sp.add_argument("--json", action="store_true", help="output JSON")
+    sp.add_argument("--template", metavar="NAME", nargs="?", const=DEFAULT_TEMPLATE,
+                    help="also show the fields of a template that the file lacks; NAME is "
+                         "a template file or a built-in name (default: %s)" % DEFAULT_TEMPLATE)
 
     sp = _add_file_command(sub, "get", cmd_get, "print the value(s) of one key")
     sp.add_argument("key", metavar="KEY")
@@ -226,6 +286,12 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("pairs", metavar="NAME=IRI", nargs="*")
     sp.add_argument("--remove", metavar="NAME", action="append")
 
+    sp = _add_file_command(sub, "apply", cmd_apply,
+                           "write a template's suggested values for the fields a file lacks",
+                           writes=True)
+    sp.add_argument("--template", metavar="NAME",
+                    help="a template file or a built-in name (default: %s)" % DEFAULT_TEMPLATE)
+
     sp = sub.add_parser("copy", help="copy metadata from one file to another")
     sp.add_argument("source", metavar="SOURCE")
     sp.add_argument("target", metavar="TARGET")
@@ -241,6 +307,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("gui", help="open the metadata window")
     sp.add_argument("file", metavar="FILE", nargs="?")
+    sp.add_argument("--template", metavar="NAME",
+                    help="show the fields of this template instead of the built-in %s; "
+                         "a template file or a built-in name" % DEFAULT_TEMPLATE)
     sp.add_argument("--debug", action="store_true",
                     help="print step timings, to find out where the window is slow")
     sp.set_defaults(func=cmd_gui)
