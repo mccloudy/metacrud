@@ -1,0 +1,248 @@
+"""The Tkinter widgets of the metadata window. Importing this module needs Tkinter."""
+from __future__ import annotations
+
+import os
+import sys
+import tkinter as tk
+from tkinter import ttk, messagebox, filedialog
+from typing import Optional
+
+from .gui import MetadataEditor, StepTimer, WINDOW_TITLE
+from .model import ImprintError
+
+
+class EntryDialog(tk.Toplevel):
+    """Ask for a key and a value. `result` is (key, value), or None if cancelled."""
+
+    def __init__(self, parent, timer: StepTimer, title, key="", value="", key_editable=True):
+        super().__init__(parent)
+        self.title(title)
+        self.transient(parent)
+        self.result = None
+        self.columnconfigure(1, weight=1)
+        self.rowconfigure(1, weight=1)
+        ttk.Label(self, text="Key").grid(row=0, column=0, sticky="w", padx=8, pady=(8, 4))
+        self.key_var = tk.StringVar(value=key)
+        key_entry = ttk.Entry(self, textvariable=self.key_var, width=50)
+        key_entry.grid(row=0, column=1, sticky="ew", padx=8, pady=(8, 4))
+        if not key_editable:
+            key_entry.state(["readonly"])
+        ttk.Label(self, text="Value").grid(row=1, column=0, sticky="nw", padx=8, pady=4)
+        self.text = tk.Text(self, width=50, height=6, wrap="word")
+        self.text.grid(row=1, column=1, sticky="nsew", padx=8, pady=4)
+        self.text.insert("1.0", value)
+        hint = ("Examples:  title    dc:creator    qudt:hasUnit    "
+                "column[air_temp].qudt:hasUnit")
+        ttk.Label(self, text=hint, foreground="#666").grid(
+            row=2, column=0, columnspan=2, sticky="w", padx=8)
+        buttons = ttk.Frame(self)
+        buttons.grid(row=3, column=0, columnspan=2, sticky="e", padx=8, pady=8)
+        ttk.Button(buttons, text="Cancel", command=self.destroy).pack(side="right", padx=(4, 0))
+        ttk.Button(buttons, text="OK", command=self._ok).pack(side="right")
+        self.bind("<Escape>", lambda e: self.destroy())
+        self.bind("<Control-Return>", lambda e: self._ok())
+        self._centre_over(parent)
+        timer.log("dialog built")
+        self._take_input_grab(timer)
+        self.lift()
+        (key_entry if key_editable else self.text).focus_set()
+        timer.log("dialog shown")
+        self.wait_window(self)
+        timer.log("dialog closed")
+
+    def _centre_over(self, parent) -> None:
+        self.update_idletasks()
+        x = parent.winfo_rootx() + max(0, (parent.winfo_width() - self.winfo_reqwidth()) // 2)
+        y = parent.winfo_rooty() + max(0, (parent.winfo_height() - self.winfo_reqheight()) // 3)
+        self.geometry("+%d+%d" % (x, y))
+
+    def _take_input_grab(self, timer: StepTimer) -> None:
+        # Only once the window is really on screen: grabbing an unmapped window
+        # can stall on X11.
+        try:
+            self.wait_visibility()
+            self.grab_set()
+        except tk.TclError:
+            # The dialog still works without a grab; it is just not modal.
+            timer.log("no input grab available")
+
+    def _ok(self):
+        self.result = (self.key_var.get().strip(), self.text.get("1.0", "end-1c"))
+        self.destroy()
+
+
+class App(tk.Tk):
+    """The main window: a table of keys and values with buttons to change them."""
+
+    def __init__(self, path: Optional[str], timer: StepTimer):
+        super().__init__()
+        self.title(WINDOW_TITLE)
+        self.geometry("760x460")
+        self.minsize(520, 300)
+        self.editor = MetadataEditor()
+        self.timer = timer
+        self._build_file_bar()
+        self._build_table()
+        self._build_buttons()
+        self.protocol("WM_DELETE_WINDOW", self.close)
+        self.bind("<Control-s>", lambda e: self.save())
+        if path:
+            self.load(path)
+        self._refresh()
+
+    def _build_file_bar(self) -> None:
+        top = ttk.Frame(self)
+        top.pack(fill="x", padx=8, pady=(8, 4))
+        self.path_var = tk.StringVar(value="No file open")
+        ttk.Label(top, textvariable=self.path_var).pack(side="left", fill="x", expand=True)
+        ttk.Button(top, text="Open...", command=self.open_dialog).pack(side="right")
+
+    def _build_table(self) -> None:
+        middle = ttk.Frame(self)
+        middle.pack(fill="both", expand=True, padx=8, pady=4)
+        self.tree = ttk.Treeview(middle, columns=("key", "value"), show="headings",
+                                 selectmode="browse")
+        self.tree.heading("key", text="Key")
+        self.tree.heading("value", text="Value")
+        self.tree.column("key", width=260, stretch=False)
+        self.tree.column("value", width=460)
+        scroll = ttk.Scrollbar(middle, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=scroll.set)
+        self.tree.pack(side="left", fill="both", expand=True)
+        scroll.pack(side="right", fill="y")
+        self.tree.bind("<Double-1>", lambda e: self.edit())
+        self.tree.bind("<Delete>", lambda e: self.delete())
+
+    def _build_buttons(self) -> None:
+        bottom = ttk.Frame(self)
+        bottom.pack(fill="x", padx=8, pady=(4, 8))
+        ttk.Button(bottom, text="Add", command=self.add).pack(side="left")
+        ttk.Button(bottom, text="Edit", command=self.edit).pack(side="left", padx=4)
+        ttk.Button(bottom, text="Delete", command=self.delete).pack(side="left")
+        ttk.Button(bottom, text="Delete all", command=self.clear).pack(side="left", padx=4)
+        self.save_button = ttk.Button(bottom, text="Save", command=self.save)
+        self.save_button.pack(side="right")
+        ttk.Button(bottom, text="Revert", command=self.reload).pack(side="right", padx=4)
+        self.status = tk.StringVar()
+        ttk.Label(self, textvariable=self.status, foreground="#666").pack(
+            fill="x", padx=8, pady=(0, 6))
+
+    def open_dialog(self):
+        if not self._confirm_discard():
+            return
+        path = filedialog.askopenfilename(title="Choose a file")
+        if path:
+            self.load(path)
+
+    def load(self, path):
+        self.timer.log("reading %s" % path)
+        try:
+            self.editor.load(path)
+        except (ImprintError, OSError) as exc:
+            messagebox.showerror(WINDOW_TITLE, str(exc), parent=self)
+            return
+        self.path_var.set(os.path.abspath(path))
+        self.status.set("Stored as: " + self.editor.storage)
+        self._refresh()
+        self.timer.log("file loaded (%d entries)" % len(self.editor.md.entries))
+
+    def reload(self):
+        if self.editor.path and self._confirm_discard():
+            self.load(self.editor.path)
+
+    def save(self):
+        if not self.editor.path or not self.editor.dirty:
+            return
+        self.timer.log("saving")
+        self.status.set("Saving...")
+        self.update_idletasks()
+        try:
+            self.editor.save()
+        except (ImprintError, OSError) as exc:
+            self.status.set("")
+            messagebox.showerror(WINDOW_TITLE, str(exc), parent=self)
+            return
+        self.timer.log("saved")
+        self.load(self.editor.path)
+        self.status.set("Saved.")
+
+    def close(self):
+        if self._confirm_discard():
+            self.destroy()
+
+    def _confirm_discard(self):
+        if not self.editor.dirty:
+            return True
+        answer = messagebox.askyesnocancel(
+            WINDOW_TITLE, "Save changes before continuing?", parent=self)
+        if answer is None:
+            return False
+        if answer:
+            self.save()
+            return not self.editor.dirty
+        return True
+
+    def _refresh(self):
+        self.tree.delete(*self.tree.get_children())
+        for index, row in enumerate(self.editor.rows()):
+            self.tree.insert("", "end", iid=str(index), values=row)
+        self.save_button.state(["!disabled"] if self.editor.dirty else ["disabled"])
+        self.title(self.editor.title())
+
+    def _selected(self) -> Optional[int]:
+        sel = self.tree.selection()
+        return int(sel[0]) if sel else None
+
+    def _apply(self, change, *args):
+        """Run one of the editor's changes; show the error if the input is refused."""
+        try:
+            change(*args)
+        except ImprintError as exc:
+            messagebox.showerror(WINDOW_TITLE, str(exc), parent=self)
+            return
+        self._refresh()
+
+    def add(self):
+        if not self.editor.path:
+            return
+        dlg = EntryDialog(self, self.timer, "Add metadata")
+        if not dlg.result or not dlg.result[0]:
+            return
+        raw_key, value = dlg.result
+        self._apply(self.editor.add, raw_key, value)
+
+    def edit(self):
+        index = self._selected()
+        if index is None:
+            return
+        key, value = self.editor.rows()[index][0], self.editor.md.entries[index].value
+        dlg = EntryDialog(self, self.timer, "Edit metadata", key, value, key_editable=False)
+        if not dlg.result:
+            return
+        self._apply(self.editor.edit, index, dlg.result[1])
+
+    def delete(self):
+        index = self._selected()
+        if index is None:
+            return
+        self._apply(self.editor.delete, index)
+
+    def clear(self):
+        if not self.editor.path or not self.editor.md.entries:
+            return
+        if messagebox.askyesno(WINDOW_TITLE, "Delete all metadata from this file?",
+                               parent=self):
+            self._apply(self.editor.clear)
+
+
+def run(path: Optional[str], timer: StepTimer) -> int:
+    """Show the window and wait until it is closed. Returns the exit status."""
+    try:
+        app = App(path, timer)
+    except tk.TclError as exc:
+        print("imprint: cannot open a window (%s)" % exc, file=sys.stderr)
+        return 3
+    timer.log("window created")
+    app.after_idle(lambda: timer.log("window on screen"))
+    app.mainloop()
+    return 0

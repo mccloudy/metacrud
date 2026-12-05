@@ -27,6 +27,8 @@ import imprint                                    # noqa: E402
 from imprint import Metadata, ImprintError, parse_key   # noqa: E402
 from imprint.cli import main as cli               # noqa: E402
 from imprint import export, xmp                   # noqa: E402
+from imprint import gui                           # noqa: E402
+from imprint.cli import build_parser              # noqa: E402
 from imprint.handlers import png as png_mod, jpeg as jpeg_mod  # noqa: E402
 
 ALL = ["sample.txt", "sample.csv", "sample.png", "sample.jpg", "sample_exif.jpg",
@@ -721,6 +723,176 @@ class CliTests(Base):
         code, _, err = self.run_cli("list", os.path.join(self.dir, "missing.png"))
         self.assertEqual(code, 2)
         self.assertTrue(err.startswith("imprint:"))
+
+    def test_every_command_parses(self):
+        parser = build_parser()
+        for argv, expected in [
+            (["list", "f", "--json"], {"command": "list", "json": True}),
+            (["ls", "f"], {"file": "f", "json": False}),
+            (["get", "f", "title"], {"key": "title"}),
+            (["set", "f", "a=1", "--prefix", "ex=http://example.org/", "--backup"],
+             {"pairs": ["a=1"], "prefix": ["ex=http://example.org/"], "append": False,
+              "backup": True}),
+            (["add", "f", "a=1", "a=2"], {"pairs": ["a=1", "a=2"], "append": True,
+                                          "backup": False}),
+            (["delete", "f", "a", "b"], {"keys": ["a", "b"], "backup": False}),
+            (["rm", "f", "a"], {"keys": ["a"]}),
+            (["clear", "f", "--backup"], {"backup": True}),
+            (["prefix", "f", "--remove", "ex"], {"pairs": [], "remove": ["ex"]}),
+            (["copy", "a", "b"], {"source": "a", "target": "b", "backup": False}),
+            (["export", "f"], {"format": "turtle"}),
+            (["export", "f", "--format", "json"], {"format": "json"}),
+            (["formats"], {"command": "formats"}),
+            (["gui"], {"file": None, "debug": False}),
+            (["gui", "f", "--debug"], {"file": "f", "debug": True}),
+        ]:
+            with self.subTest(argv=argv):
+                args = vars(parser.parse_args(argv))
+                self.assertTrue(callable(args["func"]))
+                for name, value in expected.items():
+                    self.assertEqual(args[name], value, name)
+
+    def test_read_only_commands_have_no_backup_option(self):
+        parser = build_parser()
+        for argv in (["list", "f"], ["get", "f", "key"], ["export", "f"]):
+            with self.subTest(command=argv[0]):
+                self.assertNotIn("backup", vars(parser.parse_args(argv)))
+
+
+class WindowLogicTests(Base):
+    """The window's editing logic, which needs neither Tkinter nor a display."""
+
+    def open(self, name="sample.csv"):
+        path = self.copy(name)
+        imprint.write(path, self.sample_metadata())
+        editor = gui.MetadataEditor()
+        editor.load(path)
+        return path, editor
+
+    def sample_metadata(self):
+        md = Metadata()
+        md.set("dc:title", ["A title"])
+        md.set("dc:creator", ["Jane Doe", "Bob Roe"])
+        md.set("qudt:hasUnit", ["unit:DEG_C"], ("column", "air_temp"))
+        return md
+
+    def test_nothing_open(self):
+        editor = gui.MetadataEditor()
+        self.assertEqual(editor.rows(), [])
+        self.assertEqual(editor.title(), "File metadata")
+        self.assertFalse(editor.dirty)
+
+    def test_load_shows_rows_storage_and_title(self):
+        path, editor = self.open()
+        self.assertEqual(editor.rows(), [
+            ("dc:title", "A title"),
+            ("dc:creator", "Jane Doe"),
+            ("dc:creator", "Bob Roe"),
+            ("column[air_temp].qudt:hasUnit", "unit:DEG_C"),
+        ])
+        self.assertEqual(editor.storage, imprint.handler_for(path).storage)
+        self.assertEqual(editor.title(), "sample.csv - File metadata")
+        self.assertFalse(editor.dirty)
+
+    def test_changes_mark_the_file_unsaved_until_reloaded(self):
+        path, editor = self.open()
+        editor.add("project", "Apollo")
+        self.assertTrue(editor.dirty)
+        self.assertEqual(editor.title(), "*sample.csv - File metadata")
+        self.assertEqual(imprint.read(path).get("imprint:project"), [])
+        editor.save()
+        editor.load(path)
+        self.assertFalse(editor.dirty)
+        self.assertEqual(imprint.read(path).get("imprint:project"), ["Apollo"])
+
+    def test_add_accepts_aliases_and_scoped_keys(self):
+        _, editor = self.open()
+        editor.add("summary", "Line one\nLine two")
+        editor.add("column[wind].qudt:hasUnit", "unit:M-PER-SEC")
+        self.assertEqual(editor.md.get("dc:description"), ["Line one\nLine two"])
+        self.assertEqual(editor.md.get("qudt:hasUnit", ("column", "wind")), ["unit:M-PER-SEC"])
+        self.assertIn(("dc:description", "Line one / Line two"), editor.rows())
+
+    def test_a_refused_key_changes_nothing(self):
+        _, editor = self.open()
+        before = editor.rows()
+        with self.assertRaises(ImprintError):
+            editor.add("acme:code", "7")
+        self.assertEqual(editor.rows(), before)
+        self.assertFalse(editor.dirty)
+
+    def test_edit_changes_only_the_chosen_row(self):
+        _, editor = self.open()
+        editor.edit(2, "Robert Roe")
+        self.assertEqual(editor.md.get("dc:creator"), ["Jane Doe", "Robert Roe"])
+        editor.edit(3, "unit:K")
+        self.assertEqual(editor.md.get("qudt:hasUnit", ("column", "air_temp")), ["unit:K"])
+        self.assertEqual(editor.md.get("dc:title"), ["A title"])
+        self.assertTrue(editor.dirty)
+
+    def test_delete_and_clear(self):
+        path, editor = self.open()
+        editor.delete(1)
+        self.assertEqual(editor.md.get("dc:creator"), ["Bob Roe"])
+        self.assertTrue(editor.dirty)
+        editor.clear()
+        self.assertEqual(editor.rows(), [])
+        editor.save()
+        self.assertEqual(imprint.read(path).entries, [])
+
+    def test_a_failed_load_keeps_the_open_file(self):
+        path, editor = self.open()
+        editor.add("project", "Apollo")
+        for bad in (os.path.join(self.dir, "missing.csv"), self.copy("sample.csv", "x.unknownext")):
+            with self.subTest(file=os.path.basename(bad)):
+                with self.assertRaises((ImprintError, OSError)):
+                    editor.load(bad)
+                self.assertEqual(editor.path, path)
+                self.assertTrue(editor.dirty)
+
+    def test_debug_timer_prints_only_when_enabled(self):
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled):
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    gui.StepTimer(enabled).log("step")
+                self.assertEqual("step" in err.getvalue(), enabled)
+
+    def test_missing_tkinter_is_explained(self):
+        script = ("import sys; sys.modules['tkinter'] = None; "
+                  "from imprint import gui; sys.exit(gui.main())")
+        done = subprocess.run([sys.executable, "-c", script], cwd=ROOT,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.assertEqual(done.returncode, 3)
+        self.assertIn(b"needs Tkinter", done.stderr)
+        self.assertIn(b"command line", done.stderr)
+
+    def test_window_shows_and_edits_a_file(self):
+        try:
+            from imprint import gui_window
+            import tkinter
+        except ImportError:
+            self.skipTest("Tkinter is not installed")
+        path, _ = self.open()
+        try:
+            app = gui_window.App(path, gui.StepTimer(False))
+        except tkinter.TclError as exc:
+            self.skipTest("no display: %s" % exc)
+        self.addCleanup(app.destroy)
+        app.update()
+        self.assertEqual(app.title(), "sample.csv - File metadata")
+        self.assertEqual([tuple(app.tree.item(row, "values")) for row in app.tree.get_children()],
+                         app.editor.rows())
+        self.assertTrue(app.save_button.instate(["disabled"]))
+        app.tree.selection_set("1")
+        app.delete()
+        self.assertEqual(app.title(), "*sample.csv - File metadata")
+        self.assertEqual(len(app.tree.get_children()), 3)
+        self.assertTrue(app.save_button.instate(["!disabled"]))
+        app.save()
+        self.assertEqual(app.status.get(), "Saved.")
+        self.assertEqual(app.title(), "sample.csv - File metadata")
+        self.assertEqual(imprint.read(path).get("dc:creator"), ["Bob Roe"])
 
 
 class IndependentParserTests(Base):

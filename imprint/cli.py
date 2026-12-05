@@ -180,6 +180,17 @@ def cmd_gui(args) -> int:
     return gui.main(args.file, debug=args.debug)
 
 
+def _add_file_command(sub, name, func, help_text, writes=False, aliases=()):
+    """Add a subcommand that works on one FILE; commands that write also get --backup."""
+    sp = sub.add_parser(name, help=help_text, aliases=list(aliases))
+    sp.add_argument("file", metavar="FILE")
+    if writes:
+        sp.add_argument("--backup", action="store_true",
+                        help="keep the original as FILE.bak")
+    sp.set_defaults(func=func)
+    return sp
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="imprint",
@@ -188,38 +199,30 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--version", action="version", version="imprint " + __version__)
     sub = p.add_subparsers(dest="command", metavar="COMMAND")
 
-    def file_cmd(name, func, help_text, writes=False, aliases=()):
-        sp = sub.add_parser(name, help=help_text, aliases=list(aliases))
-        sp.add_argument("file", metavar="FILE")
-        if writes:
-            sp.add_argument("--backup", action="store_true",
-                            help="keep the original as FILE.bak")
-        sp.set_defaults(func=func)
-        return sp
-
-    sp = file_cmd("list", cmd_list, "show all metadata in a file", aliases=("ls",))
+    sp = _add_file_command(sub, "list", cmd_list, "show all metadata in a file", aliases=("ls",))
     sp.add_argument("--json", action="store_true", help="output JSON")
 
-    sp = file_cmd("get", cmd_get, "print the value(s) of one key")
+    sp = _add_file_command(sub, "get", cmd_get, "print the value(s) of one key")
     sp.add_argument("key", metavar="KEY")
 
-    sp = file_cmd("set", cmd_set, "create or replace keys", writes=True)
+    sp = _add_file_command(sub, "set", cmd_set, "create or replace keys", writes=True)
     sp.add_argument("pairs", metavar="KEY=VALUE", nargs="+")
     sp.add_argument("--prefix", metavar="NAME=IRI", action="append",
                     help="declare a namespace prefix first")
     sp.set_defaults(append=False)
 
-    sp = file_cmd("add", cmd_set, "append a further value to keys", writes=True)
+    sp = _add_file_command(sub, "add", cmd_set, "append a further value to keys", writes=True)
     sp.add_argument("pairs", metavar="KEY=VALUE", nargs="+")
     sp.add_argument("--prefix", metavar="NAME=IRI", action="append")
     sp.set_defaults(append=True)
 
-    sp = file_cmd("delete", cmd_delete, "remove keys", writes=True, aliases=("rm",))
+    sp = _add_file_command(sub, "delete", cmd_delete, "remove keys", writes=True, aliases=("rm",))
     sp.add_argument("keys", metavar="KEY", nargs="+")
 
-    file_cmd("clear", cmd_clear, "remove all metadata", writes=True)
+    _add_file_command(sub, "clear", cmd_clear, "remove all metadata", writes=True)
 
-    sp = file_cmd("prefix", cmd_prefix, "list or declare namespace prefixes", writes=True)
+    sp = _add_file_command(sub, "prefix", cmd_prefix, "list or declare namespace prefixes",
+                           writes=True)
     sp.add_argument("pairs", metavar="NAME=IRI", nargs="*")
     sp.add_argument("--remove", metavar="NAME", action="append")
 
@@ -229,7 +232,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--backup", action="store_true")
     sp.set_defaults(func=cmd_copy)
 
-    sp = file_cmd("export", cmd_export, "convert metadata to Turtle, JSON or plain lines")
+    sp = _add_file_command(sub, "export", cmd_export,
+                           "convert metadata to Turtle, JSON or plain lines")
     sp.add_argument("--format", choices=("turtle", "json", "lines"), default="turtle")
 
     sp = sub.add_parser("formats", help="list supported file formats")
