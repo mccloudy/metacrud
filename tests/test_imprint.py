@@ -894,6 +894,25 @@ class WindowLogicTests(Base):
         self.assertEqual(app.title(), "sample.csv - File metadata")
         self.assertEqual(imprint.read(path).get("dc:creator"), ["Bob Roe"])
 
+    def test_closing_the_window_is_timed(self):
+        try:
+            from imprint import gui_window
+            import tkinter
+        except ImportError:
+            self.skipTest("Tkinter is not installed")
+        path, _ = self.open()
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            try:
+                app = gui_window.App(path, gui.StepTimer(True))
+            except tkinter.TclError as exc:
+                self.skipTest("no display: %s" % exc)
+            app.update()
+            app.close()
+        steps = err.getvalue()
+        self.assertLess(steps.index("close requested"), steps.index("window destroyed"))
+        self.assertEqual(app.children, {})
+
 
 class IndependentParserTests(Base):
     """Files we have written must still open in other software and show our values."""
