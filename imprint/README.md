@@ -9,7 +9,8 @@ The application code. Standard library only.
 | `xmp.py` | Reads, edits and writes XMP packets (used by the PNG, JPG and PDF handlers) |
 | `export.py` | Converts metadata to Turtle and JSON |
 | `cli.py` | The `imprint` command |
-| `gui.py` | The Tkinter window (`imprint gui`) |
+| `gui.py` | The window's entry point (`imprint gui`) and its editing logic, which needs no Tkinter |
+| `gui_window.py` | The window's Tkinter widgets |
 | `handlers/` | One module per format family; see its README |
 
 ## How a write happens
