@@ -1,0 +1,91 @@
+# Format handlers
+
+One module per format family. Each knows where that format keeps metadata and
+how to change it without disturbing anything else.
+
+| Module | Formats | Where the metadata goes |
+|---|---|---|
+| `png.py` | PNG | XMP packet in an `iTXt` chunk |
+| `jpeg.py` | JPG | XMP packet in an APP1 segment |
+| `pdf.py` | PDF | XMP metadata stream, appended as an incremental update |
+| `ooxml.py` | Word, PowerPoint, Excel | `docProps/core.xml` and `docProps/custom.xml` |
+| `text.py` | TXT, CSV, source code, Markdown, HTML, CSS | Comment block at the top of the file |
+
+## The contract
+
+A handler subclasses `registry.Handler` and provides:
+
+- `name`, `description`, `extensions`, `storage`: shown by `imprint formats`.
+- `sniff(head)`: true if the first bytes identify the format. Set
+  `binary = True` so a file with the right extension but the wrong content is
+  refused.
+- `read_bytes(data) -> Metadata`
+- `write_bytes(data, metadata) -> bytes`: the complete new file content.
+
+Rules every handler follows:
+
+1. Change only the metadata slot. Everything else is copied byte for byte.
+2. Preserve metadata written by other software that the handler does not
+   understand.
+3. If the file is damaged, encrypted or uses a structure the handler does not
+   fully understand, raise `ImprintError` instead of guessing.
+4. An empty `Metadata` removes the slot; where possible the result is identical
+   to the file before it was ever tagged.
+
+Handlers work on bytes in memory. Reading the file, verifying the result and
+replacing the original safely are done once, in `registry.write`.
+
+## Adding a format
+
+1. Add a module here (or, for a language with comments, a row in
+   `LINE_FAMILIES` or `BLOCK_FAMILIES` in `text.py`).
+2. Import it in `__init__.py`.
+3. Add a sample file to `tests/fixtures/` and its name to `ALL` in
+   `tests/test_imprint.py`.
+
+The CRUD, idempotence, transfer and command-line tests then cover the new
+format. Add one test of its own showing the file's real content is untouched.
+
+A handler module has this shape:
+
+```python
+from ..registry import Handler, register
+from ..model import Metadata
+from .. import xmp
+
+
+@register
+class ExampleHandler(Handler):
+    name = "example"
+    description = "Example image"
+    extensions = (".exm",)
+    storage = "XMP packet in the metadata block"
+    binary = True                      # refuse files that fail sniff()
+
+    @classmethod
+    def sniff(cls, head: bytes) -> bool:
+        return head[:4] == b"EXM1"
+
+    def read_bytes(self, data: bytes) -> Metadata:
+        return xmp.read_packet(find_packet(data))
+
+    def write_bytes(self, data: bytes, md: Metadata) -> bytes:
+        packet = xmp.update_packet(find_packet(data), md)   # None removes it
+        return replace_packet(data, packet)
+```
+
+`find_packet` and `replace_packet` stand for the format-specific part: locating
+the slot and rebuilding the file around it.
+
+Most formats fit one of three cases:
+
+- **The format has an XMP slot.** Find the packet, call `xmp.read_packet` and
+  `xmp.update_packet`, and put the result back. `png.py` is the shortest
+  example.
+- **Text with comments.** Add the extension to a row of `LINE_FAMILIES` or
+  `BLOCK_FAMILIES` in `text.py`, or add a row for a new comment syntax. If
+  something must stay above the block (as `#!` lines do), add a rule to
+  `_preamble_lines`.
+- **The format has its own name and value store.** Map it to and from
+  `Metadata` directly, as `ooxml.py` does, using the same prefix declarations
+  and scoped-key names as the text form.

@@ -1,0 +1,44 @@
+"""Regenerate tests/fixtures.  Needs Pillow, reportlab, pikepdf, python-docx,
+python-pptx and openpyxl.  The generated files are committed, so the test
+suite itself needs none of these."""
+import os, sys
+from PIL import Image, ImageDraw
+HERE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
+os.makedirs(HERE, exist_ok=True)
+p = lambda n: os.path.join(HERE, n)
+
+img = Image.new("RGB", (64, 48), (30, 90, 160))
+d = ImageDraw.Draw(img); d.rectangle((8, 8, 40, 30), fill=(240, 200, 40)); d.line((0, 47, 63, 0), fill=(255, 255, 255))
+img.save(p("sample.png"))
+img.save(p("sample.jpg"), quality=90)
+exif = Image.Exif(); exif[0x010F] = "TestCam"; exif[0x0110] = "Model 1"
+img.save(p("sample_exif.jpg"), quality=90, exif=exif)
+
+from reportlab.pdfgen import canvas
+c = canvas.Canvas(p("sample.pdf"), pageCompression=0)
+c.setTitle("Original title"); c.setAuthor("Original Author")
+c.drawString(72, 720, "Hello from the sample PDF."); c.showPage()
+c.drawString(72, 720, "Second page."); c.save()
+
+import pikepdf
+with pikepdf.open(p("sample.pdf")) as pdf:
+    pdf.save(p("sample_xrefstream.pdf"), object_stream_mode=pikepdf.ObjectStreamMode.generate, compress_streams=True)
+with pikepdf.open(p("sample.pdf")) as pdf:
+    with pdf.open_metadata() as meta:
+        meta["dc:title"] = "XMP title"; meta["dc:creator"] = ["Ann", "Bob"]; meta["xmp:CreatorTool"] = "fixture"
+    pdf.save(p("sample_with_xmp.pdf"), object_stream_mode=pikepdf.ObjectStreamMode.generate)
+with pikepdf.open(p("sample.pdf")) as pdf:
+    pdf.save(p("sample_encrypted.pdf"), encryption=pikepdf.Encryption(owner="o", user=""))
+
+import docx
+doc = docx.Document(); doc.add_heading("Sample document", 1); doc.add_paragraph("Body text of the sample Word file.")
+doc.save(p("sample.docx"))
+from pptx import Presentation
+prs = Presentation(); s = prs.slides.add_slide(prs.slide_layouts[0]); s.shapes.title.text = "Sample deck"
+prs.save(p("sample.pptx"))
+import openpyxl
+wb = openpyxl.Workbook(); ws = wb.active; ws.append(["a", "b"]); ws.append([1, 2]); wb.save(p("sample.xlsx"))
+
+open(p("sample.csv"), "w", newline="").write("timestamp,air_temp,wind_speed,pressure\r\n2026-12-01T00:00:00Z,-3.2,4.1,1013.6\r\n2026-12-01T01:00:00Z,-3.9,3.7,1013.9\r\n")
+open(p("sample.txt"), "w").write("First line of the note.\nSecond line, with unicode: café ☃\n")
+print(sorted(os.listdir(HERE)))

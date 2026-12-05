@@ -1,0 +1,345 @@
+"""Format-independent metadata model.
+
+Metadata is a list of entries plus a table of prefix declarations.  An entry is
+(scope, key, value):
+
+    scope  None for "the file itself", or (type, name) such as ("column", "air_temp")
+    key    a prefixed name such as "dc:title" or "qudt:hasUnit"
+    value  a string
+
+The same key may appear more than once (multi-valued).  The textual form of an
+entry, used on the command line and in the text-file block, is
+
+    dc:title = Station 12 weather observations
+    column[air_temp].qudt:hasUnit = unit:DEG_C
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Iterable, List, Optional, Tuple, Dict
+
+Scope = Optional[Tuple[str, str]]
+
+
+class ImprintError(Exception):
+    """Any user-facing error raised by imprint."""
+
+
+# Default namespace for bare keys ("project" -> "imprint:project").
+FM_PREFIX = "imprint"
+FM_NS = "urn:imprint:1.0/"
+
+# Files written before the tool was renamed (it was called "filemeta") used this
+# namespace, the prefix "fm" and the block marker "---filemeta 1.0---".  They are
+# still read, and are rewritten in the current form the next time they are saved.
+LEGACY_NS = "urn:" + "file" + "meta:1.0/"
+LEGACY_NAME = "file" + "meta"
+
+# Well-known prefixes.  Declared automatically the first time they are used.
+KNOWN_PREFIXES: Dict[str, str] = {
+    "dc": "http://purl.org/dc/elements/1.1/",
+    "dcterms": "http://purl.org/dc/terms/",
+    "xmp": "http://ns.adobe.com/xap/1.0/",
+    "xmpRights": "http://ns.adobe.com/xap/1.0/rights/",
+    "photoshop": "http://ns.adobe.com/photoshop/1.0/",
+    "pdf": "http://ns.adobe.com/pdf/1.3/",
+    "cp": "http://schemas.openxmlformats.org/package/2006/metadata/core-properties",
+    "qudt": "http://qudt.org/schema/qudt/",
+    "unit": "http://qudt.org/vocab/unit/",
+    "quantitykind": "http://qudt.org/vocab/quantitykind/",
+    "csvw": "http://www.w3.org/ns/csvw#",
+    "schema": "https://schema.org/",
+    "foaf": "http://xmlns.com/foaf/0.1/",
+    "prov": "http://www.w3.org/ns/prov#",
+    "dcat": "http://www.w3.org/ns/dcat#",
+    "skos": "http://www.w3.org/2004/02/skos/core#",
+    "rdfs": "http://www.w3.org/2000/01/rdf-schema#",
+    "xsd": "http://www.w3.org/2001/XMLSchema#",
+    FM_PREFIX: FM_NS,
+}
+
+# Friendly names accepted on input.  Output always shows the prefixed key.
+ALIASES: Dict[str, str] = {
+    "title": "dc:title",
+    "author": "dc:creator",
+    "creator": "dc:creator",
+    "summary": "dc:description",
+    "description": "dc:description",
+    "keywords": "dc:subject",
+    "keyword": "dc:subject",
+    "tags": "dc:subject",
+    "subject": "dc:subject",
+    "rights": "dc:rights",
+    "copyright": "dc:rights",
+    "owner": "xmpRights:Owner",
+    "publisher": "dc:publisher",
+    "contributor": "dc:contributor",
+    "language": "dc:language",
+    "identifier": "dc:identifier",
+    "source": "dc:source",
+    "date": "dc:date",
+}
+
+# Keys that hold exactly one value (XMP language alternatives / single text).
+SINGLE_VALUED = {"dc:title", "dc:description", "dc:rights"}
+
+_NCNAME = r"[A-Za-z_][A-Za-z0-9_.\-]*"
+_KEY_RE = re.compile(r"^(?:(%s):)?(%s)$" % (_NCNAME, _NCNAME))
+_SCOPED_RE = re.compile(
+    r"^(?P<stype>[A-Za-z_][A-Za-z0-9_\-]*)\[(?P<sname>(?:[^\]\\]|\\.)*)\]\.(?P<rest>.*)$",
+    re.S,
+)
+
+
+@dataclass(frozen=True)
+class Entry:
+    scope: Scope
+    key: str
+    value: str
+
+
+def _esc_scope(name: str) -> str:
+    return name.replace("\\", "\\\\").replace("]", "\\]").replace("\n", "\\n")
+
+
+def _unesc_scope(name: str) -> str:
+    out, i = [], 0
+    while i < len(name):
+        c = name[i]
+        if c == "\\" and i + 1 < len(name):
+            nxt = name[i + 1]
+            out.append("\n" if nxt == "n" else nxt)
+            i += 2
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+
+def normalise_key(key: str) -> str:
+    """Resolve aliases and bare names: 'title' -> 'dc:title', 'project' -> 'imprint:project'."""
+    key = key.strip()
+    if ":" not in key:
+        if key.lower() in ALIASES:
+            return ALIASES[key.lower()]
+        key = "%s:%s" % (FM_PREFIX, key)
+    if not _KEY_RE.match(key):
+        raise ImprintError(
+            "invalid key %r: use prefix:name with letters, digits, '_', '-' or '.' "
+            "(the name must not start with a digit)" % key
+        )
+    return key
+
+
+def parse_key(text: str) -> Tuple[Scope, str]:
+    """Parse 'column[air_temp].qudt:hasUnit' -> (('column','air_temp'), 'qudt:hasUnit')."""
+    text = text.strip()
+    m = _SCOPED_RE.match(text)
+    if m:
+        scope = (m.group("stype"), _unesc_scope(m.group("sname")))
+        return scope, normalise_key(m.group("rest"))
+    return None, normalise_key(text)
+
+
+def format_key(scope: Scope, key: str) -> str:
+    if scope is None:
+        return key
+    return "%s[%s].%s" % (scope[0], _esc_scope(scope[1]), key)
+
+
+def escape_value(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("\r", "\\r").replace("\n", "\\n")
+
+
+def unescape_value(value: str) -> str:
+    out, i = [], 0
+    while i < len(value):
+        c = value[i]
+        if c == "\\" and i + 1 < len(value):
+            nxt = value[i + 1]
+            out.append({"n": "\n", "r": "\r", "\\": "\\"}.get(nxt, "\\" + nxt))
+            i += 2
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+
+def format_line(entry: Entry) -> str:
+    """One 'key = value' line (no comment marker)."""
+    return "%s = %s" % (format_key(entry.scope, entry.key), escape_value(entry.value))
+
+
+def parse_line(line: str) -> Tuple[str, str]:
+    """Split a 'key = value' line on the first '=' outside a [scope].  Returns raw (key, value)."""
+    m = _SCOPED_RE.match(line)
+    offset = 0
+    if m:
+        offset = m.start("rest")
+    eq = line.find("=", offset)
+    if eq < 0:
+        raise ImprintError("not a key = value line: %r" % line)
+    key = line[:eq].strip()
+    value = line[eq + 1:]
+    if value.startswith(" "):
+        value = value[1:]
+    return key, unescape_value(value.rstrip("\r\n"))
+
+
+class Metadata:
+    """Ordered collection of entries and prefix declarations."""
+
+    def __init__(self) -> None:
+        self.entries: List[Entry] = []
+        self.prefixes: Dict[str, str] = {}
+        # Keys present in the file that imprint cannot edit (structured XMP values).
+        self.opaque: List[str] = []
+
+    # -- prefixes -----------------------------------------------------------
+    def declare_prefix(self, prefix: str, iri: str) -> None:
+        if not re.match("^%s$" % _NCNAME, prefix):
+            raise ImprintError("invalid prefix %r" % prefix)
+        if prefix in ("xml", "xmlns", "rdf", "x"):
+            raise ImprintError("prefix %r is reserved" % prefix)
+        iri = iri.strip()
+        if iri.startswith("<") and iri.endswith(">"):
+            iri = iri[1:-1]
+        if not iri or any(c.isspace() for c in iri):
+            raise ImprintError("invalid namespace IRI %r" % iri)
+        self.prefixes[prefix] = iri
+
+    def ensure_prefix(self, key: str) -> None:
+        prefix = key.split(":", 1)[0]
+        if prefix in self.prefixes:
+            return
+        if prefix in KNOWN_PREFIXES:
+            self.prefixes[prefix] = KNOWN_PREFIXES[prefix]
+            return
+        raise ImprintError(
+            "unknown prefix %r: declare it first, e.g. "
+            "imprint prefix FILE %s=http://example.org/ns/" % (prefix, prefix)
+        )
+
+    def _ensure_value_prefix(self, value: str) -> None:
+        """Auto-declare a well-known prefix used in a value such as 'unit:DEG_C'."""
+        m = re.match(r"^(%s):[^\s/][^\s]*$" % _NCNAME, value)
+        if m and m.group(1) not in self.prefixes and m.group(1) in KNOWN_PREFIXES:
+            self.prefixes[m.group(1)] = KNOWN_PREFIXES[m.group(1)]
+
+    # -- CRUD ---------------------------------------------------------------
+    def get(self, key: str, scope: Scope = None) -> List[str]:
+        return [e.value for e in self.entries if e.key == key and e.scope == scope]
+
+    def set(self, key: str, values: Iterable[str], scope: Scope = None) -> None:
+        """Replace every value of key (within scope) with the given values."""
+        values = [str(v) for v in values]
+        if key in SINGLE_VALUED and len(values) > 1:
+            raise ImprintError("%s holds a single value" % key)
+        self.ensure_prefix(key)
+        for v in values:
+            if re.search("[\x00-\x08\x0b\x0c\x0e-\x1f￾￿]", v):
+                raise ImprintError("value for %s contains control characters" % key)
+            self._ensure_value_prefix(v)
+        new = [Entry(scope, key, v) for v in values]
+        out, placed = [], False
+        for e in self.entries:
+            if e.key == key and e.scope == scope:
+                if not placed:
+                    out.extend(new)
+                    placed = True
+            else:
+                out.append(e)
+        if not placed:
+            out.extend(new)
+        self.entries = out
+
+    def add(self, key: str, value: str, scope: Scope = None) -> None:
+        """Append one more value for key."""
+        existing = self.get(key, scope)
+        if value in existing:
+            return
+        self.set(key, existing + [value], scope)
+
+    def delete(self, key: str, scope: Scope = None, value: Optional[str] = None) -> int:
+        before = len(self.entries)
+        self.entries = [
+            e for e in self.entries
+            if not (e.key == key and e.scope == scope and (value is None or e.value == value))
+        ]
+        return before - len(self.entries)
+
+    def clear(self) -> None:
+        self.entries = []
+        self.prefixes = {}
+
+    def is_empty(self) -> bool:
+        return not self.entries and not self.prefixes
+
+    # -- helpers ------------------------------------------------------------
+    def used_prefixes(self) -> Dict[str, str]:
+        """Declared prefixes, guaranteed to cover every key in use."""
+        out = dict(self.prefixes)
+        for e in self.entries:
+            p = e.key.split(":", 1)[0]
+            if p not in out and p in KNOWN_PREFIXES:
+                out[p] = KNOWN_PREFIXES[p]
+        return out
+
+    def lines(self) -> List[str]:
+        """The canonical text form: prefix lines, then entry lines."""
+        out = ["@prefix %s = %s" % (p, iri) for p, iri in self.used_prefixes().items()]
+        out.extend(format_line(e) for e in self.entries)
+        return out
+
+    @classmethod
+    def from_lines(cls, lines: Iterable[str]) -> "Metadata":
+        md = cls()
+        for raw in lines:
+            line = raw.rstrip("\r\n")
+            if not line.strip():
+                continue
+            if line.startswith("@prefix"):
+                body = line[len("@prefix"):].strip()
+                name, _, iri = body.partition("=")
+                iri = iri.strip()
+                if iri.startswith("<") and iri.endswith(">"):
+                    iri = iri[1:-1]
+                if name.strip() and iri:
+                    md.prefixes[name.strip().rstrip(":")] = iri
+                continue
+            key, value = parse_line(line)
+            try:
+                scope, k = parse_key(key)
+            except ImprintError:
+                continue  # tolerate lines we do not understand
+            md.entries.append(Entry(scope, k, value))
+        return md
+
+    def migrate_legacy(self) -> "Metadata":
+        """Rename keys from the pre-rename default namespace to the current one."""
+        for prefix, iri in list(self.prefixes.items()):
+            if iri != LEGACY_NS:
+                continue
+            old = prefix + ":"
+            self.entries = [
+                Entry(e.scope, FM_PREFIX + ":" + e.key[len(old):], e.value)
+                if e.key.startswith(old) else e
+                for e in self.entries
+            ]
+            del self.prefixes[prefix]
+            self.prefixes[FM_PREFIX] = FM_NS
+        return self
+
+    def copy(self) -> "Metadata":
+        md = Metadata()
+        md.entries = list(self.entries)
+        md.prefixes = dict(self.prefixes)
+        md.opaque = list(self.opaque)
+        return md
+
+    def __eq__(self, other) -> bool:
+        return (
+            isinstance(other, Metadata)
+            and sorted(map(format_line, self.entries)) == sorted(map(format_line, other.entries))
+        )

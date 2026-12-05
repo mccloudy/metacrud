@@ -1,0 +1,2 @@
+First line of the note.
+Second line, with unicode: café ☃

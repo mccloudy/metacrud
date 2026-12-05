@@ -1,0 +1,273 @@
+"""Command-line interface.
+
+    imprint list   FILE [--json]
+    imprint get    FILE KEY
+    imprint set    FILE KEY=VALUE [KEY=VALUE ...]     replace the key's values
+    imprint add    FILE KEY=VALUE [KEY=VALUE ...]     append another value
+    imprint delete FILE KEY [KEY ...]
+    imprint clear  FILE
+    imprint prefix FILE [NAME=IRI ...] [--remove NAME]
+    imprint copy   SOURCE TARGET
+    imprint export FILE [--format turtle|json|lines]
+    imprint formats
+    imprint gui    [FILE] [--debug]
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+from typing import List, Optional, Tuple
+
+from . import __version__
+from .model import Metadata, ImprintError, parse_key, format_key
+from .registry import read, write, handler_for, supported_formats
+from . import export
+
+
+def _pairs(items: List[str]) -> List[Tuple[str, str]]:
+    out = []
+    for item in items:
+        # Split on the first '=' that is outside a [scope].
+        depth, split = 0, -1
+        i = 0
+        while i < len(item):
+            c = item[i]
+            if c == "\\":
+                i += 2
+                continue
+            if c == "[":
+                depth += 1
+            elif c == "]":
+                depth = max(0, depth - 1)
+            elif c == "=" and depth == 0:
+                split = i
+                break
+            i += 1
+        if split < 0:
+            raise ImprintError("expected KEY=VALUE, got %r" % item)
+        out.append((item[:split].strip(), item[split + 1:]))
+    return out
+
+
+def _print_listing(md: Metadata, stream) -> None:
+    if not md.entries:
+        print("(no metadata)", file=stream)
+    else:
+        keys = [format_key(e.scope, e.key) for e in md.entries]
+        width = min(max(len(k) for k in keys), 48)
+        for k, e in zip(keys, md.entries):
+            value = e.value.replace("\n", "\\n")
+            print("%-*s  %s" % (width, k, value), file=stream)
+    if md.opaque:
+        print("", file=stream)
+        print("Also present, not editable by imprint: %s" % ", ".join(sorted(set(md.opaque))),
+              file=stream)
+
+
+def cmd_list(args) -> int:
+    md = read(args.file)
+    if args.json:
+        print(export.to_json(md))
+    else:
+        _print_listing(md, sys.stdout)
+    return 0
+
+
+def cmd_get(args) -> int:
+    md = read(args.file)
+    scope, key = parse_key(args.key)
+    values = md.get(key, scope)
+    if not values:
+        return 1
+    for v in values:
+        print(v)
+    return 0
+
+
+def cmd_set(args) -> int:
+    md = read(args.file)
+    for name, iri in _pairs(args.prefix or []):
+        md.declare_prefix(name, iri)
+    grouped = {}
+    for key, value in _pairs(args.pairs):
+        grouped.setdefault(parse_key(key), []).append(value)
+    for (scope, key), values in grouped.items():
+        if args.append:
+            for v in values:
+                md.add(key, v, scope)
+        else:
+            md.set(key, values, scope)
+    write(args.file, md, backup=args.backup)
+    return 0
+
+
+def cmd_delete(args) -> int:
+    md = read(args.file)
+    missing = 0
+    for raw in args.keys:
+        scope, key = parse_key(raw)
+        if md.delete(key, scope) == 0:
+            print("imprint: %s: no such key %s" % (args.file, format_key(scope, key)),
+                  file=sys.stderr)
+            missing += 1
+    write(args.file, md, backup=args.backup)
+    return 1 if missing else 0
+
+
+def cmd_clear(args) -> int:
+    md = read(args.file)
+    md.clear()
+    write(args.file, md, backup=args.backup)
+    return 0
+
+
+def cmd_prefix(args) -> int:
+    md = read(args.file)
+    changed = False
+    for name, iri in _pairs(args.pairs):
+        md.declare_prefix(name, iri)
+        changed = True
+    for name in args.remove or []:
+        if any(e.key.startswith(name + ":") for e in md.entries):
+            raise ImprintError("prefix %r is in use; delete its keys first" % name)
+        md.prefixes.pop(name, None)
+        changed = True
+    if changed:
+        write(args.file, md, backup=args.backup)
+    else:
+        for name, iri in md.used_prefixes().items():
+            print("%-14s %s" % (name, iri))
+    return 0
+
+
+def cmd_copy(args) -> int:
+    src = read(args.source)
+    dst = read(args.target)
+    for name, iri in src.used_prefixes().items():
+        dst.prefixes.setdefault(name, iri)
+    seen = set()
+    for e in src.entries:
+        ident = (e.scope, e.key)
+        if ident in seen:
+            continue
+        seen.add(ident)
+        dst.set(e.key, src.get(e.key, e.scope), e.scope)
+    write(args.target, dst, backup=args.backup)
+    return 0
+
+
+def cmd_export(args) -> int:
+    md = read(args.file)
+    if args.format == "json":
+        print(export.to_json(md))
+    elif args.format == "turtle":
+        sys.stdout.write(export.to_turtle(md))
+    else:
+        for line in md.lines():
+            print(line)
+    return 0
+
+
+def cmd_formats(args) -> int:
+    for cls in supported_formats():
+        print("%-8s %-44s %s" % (cls.name, cls.description, " ".join(cls.extensions)))
+        print("%-8s   stored as: %s" % ("", cls.storage))
+    return 0
+
+
+def cmd_gui(args) -> int:
+    from . import gui
+    return gui.main(args.file, debug=args.debug)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="imprint",
+        description="Embed key-value metadata inside files, in each format's native slot.",
+    )
+    p.add_argument("--version", action="version", version="imprint " + __version__)
+    sub = p.add_subparsers(dest="command", metavar="COMMAND")
+
+    def file_cmd(name, func, help_text, writes=False, aliases=()):
+        sp = sub.add_parser(name, help=help_text, aliases=list(aliases))
+        sp.add_argument("file", metavar="FILE")
+        if writes:
+            sp.add_argument("--backup", action="store_true",
+                            help="keep the original as FILE.bak")
+        sp.set_defaults(func=func)
+        return sp
+
+    sp = file_cmd("list", cmd_list, "show all metadata in a file", aliases=("ls",))
+    sp.add_argument("--json", action="store_true", help="output JSON")
+
+    sp = file_cmd("get", cmd_get, "print the value(s) of one key")
+    sp.add_argument("key", metavar="KEY")
+
+    sp = file_cmd("set", cmd_set, "create or replace keys", writes=True)
+    sp.add_argument("pairs", metavar="KEY=VALUE", nargs="+")
+    sp.add_argument("--prefix", metavar="NAME=IRI", action="append",
+                    help="declare a namespace prefix first")
+    sp.set_defaults(append=False)
+
+    sp = file_cmd("add", cmd_set, "append a further value to keys", writes=True)
+    sp.add_argument("pairs", metavar="KEY=VALUE", nargs="+")
+    sp.add_argument("--prefix", metavar="NAME=IRI", action="append")
+    sp.set_defaults(append=True)
+
+    sp = file_cmd("delete", cmd_delete, "remove keys", writes=True, aliases=("rm",))
+    sp.add_argument("keys", metavar="KEY", nargs="+")
+
+    file_cmd("clear", cmd_clear, "remove all metadata", writes=True)
+
+    sp = file_cmd("prefix", cmd_prefix, "list or declare namespace prefixes", writes=True)
+    sp.add_argument("pairs", metavar="NAME=IRI", nargs="*")
+    sp.add_argument("--remove", metavar="NAME", action="append")
+
+    sp = sub.add_parser("copy", help="copy metadata from one file to another")
+    sp.add_argument("source", metavar="SOURCE")
+    sp.add_argument("target", metavar="TARGET")
+    sp.add_argument("--backup", action="store_true")
+    sp.set_defaults(func=cmd_copy)
+
+    sp = file_cmd("export", cmd_export, "convert metadata to Turtle, JSON or plain lines")
+    sp.add_argument("--format", choices=("turtle", "json", "lines"), default="turtle")
+
+    sp = sub.add_parser("formats", help="list supported file formats")
+    sp.set_defaults(func=cmd_formats)
+
+    sp = sub.add_parser("gui", help="open the metadata window")
+    sp.add_argument("file", metavar="FILE", nargs="?")
+    sp.add_argument("--debug", action="store_true",
+                    help="print step timings, to find out where the window is slow")
+    sp.set_defaults(func=cmd_gui)
+    return p
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if not getattr(args, "func", None):
+        parser.print_help()
+        return 2
+    try:
+        return args.func(args)
+    except ImprintError as exc:
+        print("imprint: %s" % exc, file=sys.stderr)
+        return 2
+    except FileNotFoundError as exc:
+        print("imprint: %s: no such file" % exc.filename, file=sys.stderr)
+        return 2
+    except PermissionError as exc:
+        print("imprint: %s: permission denied" % exc.filename, file=sys.stderr)
+        return 2
+    except BrokenPipeError:
+        return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

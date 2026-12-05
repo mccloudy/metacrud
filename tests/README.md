@@ -1,0 +1,76 @@
+# Tests
+
+```
+python -m unittest discover -s tests -v
+```
+
+Standard library only. Runs in a few seconds and writes only to temporary
+folders.
+
+## What is covered
+
+| Test class | Checks |
+|---|---|
+| `ModelTests` | Key parsing, the text form, prefixes, Turtle export |
+| `CrudTests` | Create, read, update, delete on every sample file; idempotent writes; clearing restores the original bytes |
+| `PayloadIntegrityTests` | Image data, PDF bytes, Office parts and text bodies are unchanged; other software's metadata is kept |
+| `SourceAndMarkdownTests` | `#!`, `<?php`, front matter and similar stay first; tagged programs still run and compile; config files still parse; Markdown renders the same |
+| `LegacyNameTests` | Files tagged by the earlier `filemeta` versions still read and are upgraded on save |
+| `SafetyTests` | Encrypted, truncated, mislabelled and unsupported files are refused and left unchanged |
+| `TransferTests` | Metadata survives a content-only copy, a ZIP round trip and a TAR round trip |
+| `CliTests` | The same operations through the `imprint` command |
+| `IndependentParserTests` | Tagged files open in other libraries and show the values |
+
+Some checks use other software when it is installed and are skipped when it is
+not: Pillow, pypdf, python-docx, python-pptx, openpyxl, PyYAML, markdown-it-py,
+qpdf, and the interpreters and compilers for the source samples (sh, node, php,
+ruby, perl, make, gcc, rustc, go, javac).
+
+## Sample files
+
+`fixtures/` holds one real file per format or comment style. The `legacy_*`
+files were written by version 1.1 under the old name and must not be
+regenerated.
+
+`make_fixtures.py` recreates the binary samples (images, PDFs, Office files).
+It needs Pillow, reportlab, pikepdf, python-docx, python-pptx and openpyxl; the
+tests themselves do not.
+
+## Adding a format
+
+Add a sample to `fixtures/` and its name to `ALL` (or `TEXT_FAMILY`) at the top
+of `test_imprint.py`. The CRUD, idempotence, transfer and command-line tests
+then cover it. Add one test of its own showing the file's real content is
+untouched.
+
+## Not covered here
+
+The suite opens the window only where Tkinter and a display are present, and
+never opens its dialogs. The right-click entries and other software's view of
+a tagged file need a desktop. Check these by hand.
+
+On Linux:
+
+1. `sh integration/linux/install.sh`, then `imprint set` and `imprint list` on
+   your own files.
+2. `imprint gui somefile.png`: add, edit, delete, save, close and reopen.
+3. Right-click a file in the file manager and choose "Show metadata" (GNOME
+   Files: under Scripts).
+4. Open an edited PDF, `.docx` and `.pptx` in your usual viewers.
+
+On Windows:
+
+1. `powershell -ExecutionPolicy Bypass -File integration\windows\install.ps1 -AddToPath`.
+2. Right-click a file and choose "Show metadata" (Windows 11: under "Show more
+   options").
+3. Explorer > Properties > Details shows title, authors and tags for an edited
+   `.jpg` and `.docx`.
+4. Open an edited `.docx` and `.pptx` in Word and PowerPoint: no repair
+   prompt, and File > Info > Properties > Advanced Properties > Custom lists
+   the custom keys. Save from Word, then `imprint list` again.
+5. Open an edited PDF in Acrobat or Edge: Document Properties shows the title
+   and author.
+
+Across systems: tag files on one system, copy them to the other (USB stick,
+network share, `scp`, email), and run `imprint list` there. Edit on the second
+system, copy back, and list again.

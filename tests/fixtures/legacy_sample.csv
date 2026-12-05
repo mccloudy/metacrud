@@ -1,0 +1,14 @@
+# ---filemeta 1.0---
+# @prefix dc = http://purl.org/dc/elements/1.1/
+# @prefix fm = urn:filemeta:1.0/
+# @prefix qudt = http://qudt.org/schema/qudt/
+# @prefix unit = http://qudt.org/vocab/unit/
+# dc:title = Legacy title
+# fm:project = Apollo
+# fm:note = written by filemeta 1.1
+# column[air_temp].qudt:hasUnit = unit:DEG_C
+# column[air_temp].fm:note = scoped default-namespace key
+# ---end---
+timestamp,air_temp,wind_speed,pressure
+2026-12-01T00:00:00Z,-3.2,4.1,1013.6
+2026-12-01T01:00:00Z,-3.9,3.7,1013.9

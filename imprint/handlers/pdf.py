@@ -1,0 +1,638 @@
+"""PDF: the XMP packet lives in a metadata stream referenced from the catalog.
+
+Writing uses an *incremental update*: new objects, a new cross-reference
+section and a new trailer are appended to the end of the file.  Not one byte
+of the original document is changed, which is how PDF is designed to be
+edited (it is also how signatures and form filling work).
+
+The four classic Info-dictionary fields (Title, Author, Subject, Keywords) are
+kept in step with the XMP so every PDF viewer shows them.
+
+Only the standard library is used, so this module contains a small PDF object
+parser.  If it meets a structure it does not fully understand it refuses to
+write rather than risk damaging the document.
+"""
+from __future__ import annotations
+
+import re
+import zlib
+from typing import Dict, List, Optional, Tuple, Any
+
+from ..model import Metadata, Entry, ImprintError
+from ..registry import Handler, register
+from .. import xmp
+
+WS = b"\x00\t\n\x0c\r "
+DELIMS = b"()<>[]{}/%"
+
+
+class Unsupported(ImprintError):
+    def __init__(self, why: str):
+        super().__init__("this PDF cannot be edited safely (%s); file left unchanged" % why)
+
+
+class Name(str):
+    """A PDF name such as /Type (stored without the slash)."""
+
+
+class Ref(tuple):
+    """An indirect reference: (object number, generation)."""
+    def __new__(cls, num: int, gen: int):
+        return tuple.__new__(cls, (num, gen))
+
+
+class PdfDict(dict):
+    """A dictionary that also remembers the raw bytes of each value."""
+    def __init__(self):
+        super().__init__()
+        self.raw: Dict[str, bytes] = {}
+        self.raw_name: Dict[str, bytes] = {}
+
+
+class PdfString(bytes):
+    pass
+
+
+_REF_RE = re.compile(rb"(\d+)[\x00\t\n\x0c\r ]+(\d+)[\x00\t\n\x0c\r ]+R(?![^\x00\t\n\x0c\r ()<>\[\]{}/%])")
+_NUM_RE = re.compile(rb"[+-]?(?:\d+\.?\d*|\.\d+)")
+_OBJ_RE = re.compile(rb"(\d+)[\x00\t\n\x0c\r ]+(\d+)[\x00\t\n\x0c\r ]+obj")
+
+
+def skip_ws(data: bytes, pos: int) -> int:
+    n = len(data)
+    while pos < n:
+        c = data[pos]
+        if c in WS:
+            pos += 1
+        elif c == 0x25:  # % comment
+            while pos < n and data[pos] not in b"\r\n":
+                pos += 1
+        else:
+            break
+    return pos
+
+
+def _decode_name(raw: bytes) -> str:
+    return re.sub(rb"#([0-9A-Fa-f]{2})", lambda m: bytes([int(m.group(1), 16)]), raw).decode("latin-1")
+
+
+def parse_value(data: bytes, pos: int) -> Tuple[Any, int]:
+    pos = skip_ws(data, pos)
+    if pos >= len(data):
+        raise Unsupported("unexpected end of data")
+    c = data[pos:pos + 1]
+    if data[pos:pos + 2] == b"<<":
+        return parse_dict(data, pos)
+    if c == b"/":
+        end = pos + 1
+        while end < len(data) and data[end] not in WS and data[end] not in DELIMS:
+            end += 1
+        return Name(_decode_name(data[pos + 1:end])), end
+    if c == b"(":
+        depth, i, out = 1, pos + 1, bytearray()
+        while i < len(data):
+            ch = data[i]
+            if ch == 0x5C:  # backslash
+                i += 1
+                esc = data[i:i + 1]
+                table = {b"n": b"\n", b"r": b"\r", b"t": b"\t", b"b": b"\b", b"f": b"\f",
+                         b"(": b"(", b")": b")", b"\\": b"\\"}
+                if esc in table:
+                    out += table[esc]
+                    i += 1
+                elif esc in (b"\r", b"\n"):
+                    i += 2 if data[i:i + 2] == b"\r\n" else 1
+                elif esc.isdigit():
+                    m = re.match(rb"[0-7]{1,3}", data[i:i + 3])
+                    out.append(int(m.group(0), 8) & 0xFF)
+                    i += len(m.group(0))
+                else:
+                    out += esc
+                    i += 1
+                continue
+            if ch == 0x28:
+                depth += 1
+            elif ch == 0x29:
+                depth -= 1
+                if depth == 0:
+                    return PdfString(bytes(out)), i + 1
+            out.append(ch)
+            i += 1
+        raise Unsupported("unterminated string")
+    if c == b"<":
+        end = data.find(b">", pos)
+        if end < 0:
+            raise Unsupported("unterminated hex string")
+        hexdigits = re.sub(rb"[^0-9A-Fa-f]", b"", data[pos + 1:end])
+        if len(hexdigits) % 2:
+            hexdigits += b"0"
+        return PdfString(bytes.fromhex(hexdigits.decode("ascii"))), end + 1
+    if c == b"[":
+        items, pos = [], pos + 1
+        while True:
+            pos = skip_ws(data, pos)
+            if data[pos:pos + 1] == b"]":
+                return items, pos + 1
+            item, pos = parse_value(data, pos)
+            items.append(item)
+    m = _REF_RE.match(data, pos)
+    if m:
+        return Ref(int(m.group(1)), int(m.group(2))), m.end()
+    m = _NUM_RE.match(data, pos)
+    if m:
+        text = m.group(0)
+        return (float(text) if b"." in text else int(text)), m.end()
+    for word, value in ((b"true", True), (b"false", False), (b"null", None)):
+        if data.startswith(word, pos):
+            return value, pos + len(word)
+    raise Unsupported("unrecognised syntax at byte %d" % pos)
+
+
+def parse_dict(data: bytes, pos: int) -> Tuple[PdfDict, int]:
+    d = PdfDict()
+    pos += 2
+    while True:
+        pos = skip_ws(data, pos)
+        if data[pos:pos + 2] == b">>":
+            return d, pos + 2
+        if data[pos:pos + 1] != b"/":
+            raise Unsupported("malformed dictionary at byte %d" % pos)
+        key_start = pos
+        key, pos = parse_value(data, pos)
+        raw_key = data[key_start + 1:pos]
+        vstart = skip_ws(data, pos)
+        value, pos = parse_value(data, vstart)
+        d[str(key)] = value
+        d.raw[str(key)] = data[vstart:pos]
+        d.raw_name[str(key)] = raw_key
+
+
+def _png_unpredict(data: bytes, columns: int, bpp: int) -> bytes:
+    row_len = columns * bpp
+    out = bytearray()
+    prev = bytearray(row_len)
+    for start in range(0, len(data), row_len + 1):
+        ftype = data[start]
+        row = bytearray(data[start + 1:start + 1 + row_len])
+        if len(row) < row_len:
+            row.extend(bytes(row_len - len(row)))
+        if ftype == 1:
+            for i in range(bpp, row_len):
+                row[i] = (row[i] + row[i - bpp]) & 0xFF
+        elif ftype == 2:
+            for i in range(row_len):
+                row[i] = (row[i] + prev[i]) & 0xFF
+        elif ftype == 3:
+            for i in range(row_len):
+                left = row[i - bpp] if i >= bpp else 0
+                row[i] = (row[i] + ((left + prev[i]) >> 1)) & 0xFF
+        elif ftype == 4:
+            for i in range(row_len):
+                a = row[i - bpp] if i >= bpp else 0
+                b = prev[i]
+                c = prev[i - bpp] if i >= bpp else 0
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                pred = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                row[i] = (row[i] + pred) & 0xFF
+        elif ftype != 0:
+            raise Unsupported("unknown predictor in cross-reference stream")
+        out += row
+        prev = row
+    return bytes(out)
+
+
+class Document:
+    """Just enough of a PDF reader to find the catalog, Info and metadata stream."""
+
+    def __init__(self, data: bytes):
+        self.data = data
+        if not data.startswith(b"%PDF-"):
+            raise ImprintError("not a PDF file")
+        idx = data.rfind(b"startxref")
+        if idx < 0:
+            raise Unsupported("no cross-reference pointer found")
+        m = re.match(rb"startxref[\x00\t\n\x0c\r ]+(\d+)", data[idx:idx + 64])
+        if not m:
+            raise Unsupported("malformed cross-reference pointer")
+        self.startxref = int(m.group(1))
+        self.xref: Dict[int, Tuple] = {}
+        self.trailer: Optional[PdfDict] = None
+        self.uses_xref_stream = False
+        self._objstm_cache: Dict[int, Dict[int, bytes]] = {}
+        self._load_xref_chain()
+        if self.trailer is None or not isinstance(self.trailer.get("Root"), Ref):
+            raise Unsupported("no document catalog found")
+        if "Encrypt" in self.trailer:
+            raise Unsupported("the document is encrypted")
+
+    # -- cross-reference ----------------------------------------------------
+    def _load_xref_chain(self) -> None:
+        offset, seen, first = self.startxref, set(), True
+        while offset is not None:
+            if offset in seen or offset >= len(self.data):
+                raise Unsupported("damaged cross-reference chain")
+            seen.add(offset)
+            pos = skip_ws(self.data, offset)
+            if self.data.startswith(b"xref", pos):
+                trailer = self._load_classic(pos)
+                is_stream = False
+            else:
+                trailer = self._load_stream(pos)
+                is_stream = True
+            if first:
+                self.trailer = trailer
+                self.uses_xref_stream = is_stream
+                first = False
+            else:
+                for k in ("Root", "Info", "ID", "Encrypt"):
+                    if k not in self.trailer and k in trailer:
+                        self.trailer[k] = trailer[k]
+                        self.trailer.raw[k] = trailer.raw[k]
+                        self.trailer.raw_name[k] = trailer.raw_name[k]
+            if not is_stream and isinstance(trailer.get("XRefStm"), int):
+                if trailer["XRefStm"] not in seen:
+                    seen.add(trailer["XRefStm"])
+                    self._load_stream(skip_ws(self.data, trailer["XRefStm"]))
+            prev = trailer.get("Prev")
+            offset = prev if isinstance(prev, int) else None
+
+    def _load_classic(self, pos: int) -> PdfDict:
+        data = self.data
+        pos = skip_ws(data, pos + 4)
+        while not data.startswith(b"trailer", pos):
+            m = re.match(rb"(\d+)[\x00\t\n\x0c\r ]+(\d+)", data[pos:pos + 40])
+            if not m:
+                raise Unsupported("malformed cross-reference table")
+            first, count = int(m.group(1)), int(m.group(2))
+            pos = skip_ws(data, pos + m.end())
+            for i in range(count):
+                m = re.match(rb"(\d{10}) (\d{5}) ([nf])", data[pos:pos + 20])
+                if not m:
+                    raise Unsupported("malformed cross-reference entry")
+                num = first + i
+                if num not in self.xref:
+                    if m.group(3) == b"n":
+                        self.xref[num] = ("n", int(m.group(1)), int(m.group(2)))
+                    else:
+                        self.xref[num] = ("f",)
+                pos = skip_ws(data, pos + m.end())
+        pos = skip_ws(data, pos + len(b"trailer"))
+        if data[pos:pos + 2] != b"<<":
+            raise Unsupported("malformed trailer")
+        trailer, _ = parse_dict(data, pos)
+        return trailer
+
+    def _load_stream(self, pos: int) -> PdfDict:
+        d, stream, _, _ = self._object_at(pos)
+        if not isinstance(d, PdfDict) or d.get("Type") != "XRef" or stream is None:
+            raise Unsupported("cross-reference data not found where expected")
+        body = self._decode_stream(d, stream)
+        w = d.get("W")
+        if not (isinstance(w, list) and len(w) == 3 and all(isinstance(x, int) for x in w)):
+            raise Unsupported("malformed cross-reference stream")
+        index = d.get("Index") or [0, d.get("Size", 0)]
+        row = sum(w)
+        if row == 0:
+            raise Unsupported("malformed cross-reference stream")
+        p = 0
+        for first, count in zip(index[0::2], index[1::2]):
+            for i in range(count):
+                if p + row > len(body):
+                    raise Unsupported("truncated cross-reference stream")
+                f = [int.from_bytes(body[p + sum(w[:k]):p + sum(w[:k + 1])], "big") for k in range(3)]
+                p += row
+                kind = f[0] if w[0] else 1
+                num = first + i
+                if num in self.xref:
+                    continue
+                if kind == 1:
+                    self.xref[num] = ("n", f[1], f[2])
+                elif kind == 2:
+                    self.xref[num] = ("c", f[1], f[2])
+                else:
+                    self.xref[num] = ("f",)
+        return d
+
+    # -- objects ------------------------------------------------------------
+    def _object_at(self, pos: int):
+        """Parse 'N G obj ...' at pos.  Returns (value, stream bytes or None, num, gen)."""
+        data = self.data
+        m = _OBJ_RE.match(data, skip_ws(data, pos))
+        if not m:
+            raise Unsupported("object not found at byte %d" % pos)
+        num, gen = int(m.group(1)), int(m.group(2))
+        value, end = parse_value(data, m.end())
+        end = skip_ws(data, end)
+        stream = None
+        if isinstance(value, PdfDict) and data.startswith(b"stream", end):
+            start = end + 6
+            if data[start:start + 2] == b"\r\n":
+                start += 2
+            elif data[start:start + 1] in (b"\n", b"\r"):
+                start += 1
+            length = value.get("Length")
+            if isinstance(length, Ref):
+                length = self.resolve(length)
+            if not isinstance(length, int) or not data[start + length:start + length + 32].lstrip(WS).startswith(b"endstream"):
+                stop = data.find(b"endstream", start)
+                if stop < 0:
+                    raise Unsupported("unterminated stream")
+                length = stop - start
+                # Trim the end-of-line that precedes 'endstream'.
+                if data[start + length - 2:start + length] == b"\r\n":
+                    length -= 2
+                elif data[start + length - 1:start + length] in (b"\n", b"\r"):
+                    length -= 1
+            stream = data[start:start + length]
+        return value, stream, num, gen
+
+    def get(self, num: int):
+        """Return (value, stream bytes or None, generation) for object num."""
+        entry = self.xref.get(num)
+        if entry is None or entry[0] == "f":
+            return None, None, 0
+        if entry[0] == "n":
+            value, stream, found, gen = self._object_at(entry[1])
+            if found != num:
+                raise Unsupported("cross-reference table does not match the objects")
+            return value, stream, gen
+        stm_num, _ = entry[1], entry[2]
+        objs = self._objstm_cache.get(stm_num)
+        if objs is None:
+            d, stream, _ = self.get(stm_num)
+            if not isinstance(d, PdfDict) or stream is None or d.get("Type") != "ObjStm":
+                raise Unsupported("damaged object stream")
+            body = self._decode_stream(d, stream)
+            n, first = d.get("N"), d.get("First")
+            if not isinstance(n, int) or not isinstance(first, int):
+                raise Unsupported("damaged object stream")
+            nums = [int(x) for x in body[:first].split()]
+            if len(nums) < 2 * n:
+                raise Unsupported("damaged object stream")
+            objs = {}
+            for i in range(n):
+                start = first + nums[2 * i + 1]
+                stop = first + nums[2 * i + 3] if i + 1 < n else len(body)
+                objs[nums[2 * i]] = body[start:stop]
+            self._objstm_cache[stm_num] = objs
+        if num not in objs:
+            raise Unsupported("object missing from object stream")
+        value, _ = parse_value(objs[num], 0)
+        return value, None, 0
+
+    def resolve(self, value):
+        seen = 0
+        while isinstance(value, Ref):
+            value = self.get(value[0])[0]
+            seen += 1
+            if seen > 20:
+                raise Unsupported("circular reference")
+        return value
+
+    def _decode_stream(self, d: PdfDict, stream: bytes) -> bytes:
+        filters = self.resolve(d.get("Filter"))
+        parms = self.resolve(d.get("DecodeParms"))
+        if filters is None:
+            filters = []
+        if not isinstance(filters, list):
+            filters = [filters]
+        if not isinstance(parms, list):
+            parms = [parms]
+        data = stream
+        for i, f in enumerate(filters):
+            if f != "FlateDecode":
+                raise Unsupported("stream uses the %s filter" % f)
+            try:
+                data = zlib.decompress(data)
+            except zlib.error:
+                try:
+                    data = zlib.decompressobj().decompress(data)
+                except zlib.error:
+                    raise Unsupported("a compressed stream is damaged")
+            p = self.resolve(parms[i]) if i < len(parms) else None
+            if isinstance(p, dict):
+                predictor = self.resolve(p.get("Predictor", 1))
+                if predictor >= 10:
+                    columns = self.resolve(p.get("Columns", 1))
+                    colors = self.resolve(p.get("Colors", 1))
+                    bits = self.resolve(p.get("BitsPerComponent", 8))
+                    data = _png_unpredict(data, columns * 1, max(1, colors * bits // 8))
+                elif predictor != 1:
+                    raise Unsupported("stream uses a TIFF predictor")
+        return data
+
+    # -- the parts we care about -------------------------------------------
+    def catalog(self) -> Tuple[PdfDict, int, int]:
+        ref = self.trailer["Root"]
+        value, _, gen = self.get(ref[0])
+        if not isinstance(value, PdfDict):
+            raise Unsupported("document catalog is unreadable")
+        return value, ref[0], gen
+
+    def metadata_stream(self) -> Tuple[Optional[bytes], Optional[int], int]:
+        """Return (XMP packet bytes or None, object number or None, generation)."""
+        cat, _, _ = self.catalog()
+        ref = cat.get("Metadata")
+        if not isinstance(ref, Ref):
+            return None, None, 0
+        d, stream, gen = self.get(ref[0])
+        if not isinstance(d, PdfDict) or stream is None:
+            return None, None, 0
+        return self._decode_stream(d, stream), ref[0], gen
+
+    def info(self) -> Tuple[Optional[PdfDict], Optional[int], int]:
+        ref = self.trailer.get("Info")
+        if not isinstance(ref, Ref):
+            return None, None, 0
+        value, _, gen = self.get(ref[0])
+        if not isinstance(value, PdfDict):
+            return None, None, 0
+        return value, ref[0], gen
+
+    def info_text(self, d: Optional[PdfDict], key: str) -> Optional[str]:
+        if d is None or key not in d:
+            return None
+        value = self.resolve(d[key])
+        if not isinstance(value, bytes):
+            return None
+        return decode_text(value)
+
+
+def decode_text(raw: bytes) -> str:
+    if raw.startswith(b"\xfe\xff"):
+        text = raw[2:].decode("utf-16-be", "replace")
+    elif raw.startswith(b"\xff\xfe"):
+        text = raw[2:].decode("utf-16-le", "replace")
+    elif raw.startswith(b"\xef\xbb\xbf"):
+        text = raw[3:].decode("utf-8", "replace")
+    else:
+        text = raw.decode("latin-1")
+    return text.rstrip("\x00")
+
+
+def encode_text(text: str) -> bytes:
+    if all(32 <= ord(c) < 127 for c in text):
+        esc = text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+        return b"(" + esc.encode("ascii") + b")"
+    return b"<FEFF" + text.encode("utf-16-be").hex().upper().encode("ascii") + b">"
+
+
+# Info dictionary field <- model key
+INFO_FIELDS = (
+    ("Title", "dc:title"),
+    ("Author", "dc:creator"),
+    ("Subject", "dc:description"),
+    ("Keywords", "pdf:Keywords"),
+)
+
+
+def _info_values(md: Metadata) -> Dict[str, Optional[str]]:
+    out: Dict[str, Optional[str]] = {}
+    for field, key in INFO_FIELDS:
+        values = md.get(key)
+        out[field] = "; ".join(values) if values else None
+    return out
+
+
+@register
+class PdfHandler(Handler):
+    name = "pdf"
+    description = "PDF document"
+    extensions = (".pdf",)
+    storage = "XMP metadata stream, added by incremental update"
+    binary = True
+
+    @classmethod
+    def sniff(cls, head: bytes) -> bool:
+        return head.startswith(b"%PDF-")
+
+    def read_bytes(self, data: bytes) -> Metadata:
+        doc = Document(data)
+        packet, _, _ = doc.metadata_stream()
+        md = xmp.read_packet(packet)
+        # Older PDFs carry these only in the Info dictionary.
+        info, _, _ = doc.info()
+        for field, key in INFO_FIELDS:
+            if md.get(key):
+                continue
+            text = doc.info_text(info, field)
+            if text:
+                md.entries.append(Entry(None, key, text))
+                md.prefixes.setdefault(key.split(":")[0],
+                                       xmp.KNOWN_PREFIXES[key.split(":")[0]])
+        return md
+
+    def write_bytes(self, data: bytes, md: Metadata) -> bytes:
+        doc = Document(data)
+        existing, meta_num, meta_gen = doc.metadata_stream()
+        packet = xmp.update_packet(existing, md)
+        cat, cat_num, cat_gen = doc.catalog()
+        info, info_num, info_gen = doc.info()
+
+        size = doc.trailer.get("Size")
+        if not isinstance(size, int):
+            raise Unsupported("trailer has no size")
+        size = max(size, max(doc.xref) + 1 if doc.xref else 0)
+        objects: List[Tuple[int, int, bytes]] = []  # (number, generation, body)
+
+        def new_number() -> int:
+            nonlocal size
+            size += 1
+            return size - 1
+
+        # 1. Metadata stream and catalog.
+        if packet is not None:
+            if existing is not None and packet == existing:
+                pass
+            else:
+                rewrite_catalog = meta_num is None
+                if meta_num is None:
+                    meta_num, meta_gen = new_number(), 0
+                body = (b"<</Type/Metadata/Subtype/XML/Length %d>>\nstream\n" % len(packet)
+                        + packet + b"\nendstream")
+                objects.append((meta_num, meta_gen, body))
+                if rewrite_catalog:
+                    objects.append((cat_num, cat_gen, self._dict_with(
+                        cat, {"Metadata": b"%d %d R" % (meta_num, meta_gen)})))
+        elif "Metadata" in cat:
+            objects.append((cat_num, cat_gen, self._dict_with(cat, {"Metadata": None})))
+
+        # 2. Info dictionary mirror.
+        wanted = _info_values(md)
+        current = {f: doc.info_text(info, f) for f, _ in INFO_FIELDS}
+        info_ref_raw = doc.trailer.raw.get("Info") if info is not None else None
+        if any((wanted[f] or None) != (current[f] or None) for f, _ in INFO_FIELDS):
+            changes = {f: (encode_text(v) if v else None) for f, v in wanted.items()}
+            if info is None:
+                info = PdfDict()
+                info_num, info_gen = new_number(), 0
+            objects.append((info_num, info_gen, self._dict_with(info, changes)))
+            info_ref_raw = b"%d %d R" % (info_num, info_gen)
+
+        if not objects:
+            return data
+
+        # 3. Append the objects, then a cross-reference section and trailer.
+        out = bytearray(data)
+        if not out.endswith((b"\n", b"\r")):
+            out += b"\n"
+        offsets: Dict[int, Tuple[int, int]] = {}
+        for num, gen, body in objects:
+            offsets[num] = (len(out), gen)
+            out += b"%d %d obj\n" % (num, gen) + body + b"\nendobj\n"
+
+        trailer_items = [b"/Root " + doc.trailer.raw["Root"]]
+        if info_ref_raw is not None:
+            trailer_items.append(b"/Info " + info_ref_raw)
+        if "ID" in doc.trailer.raw:
+            trailer_items.append(b"/ID " + doc.trailer.raw["ID"])
+        trailer_items.append(b"/Prev %d" % doc.startxref)
+
+        if doc.uses_xref_stream:
+            xref_num = new_number()
+            xref_offset = len(out)
+            offsets[xref_num] = (xref_offset, 0)
+            width = 4 if xref_offset < 2 ** 32 else 8
+            nums = sorted(offsets)
+            rows = b"".join(b"\x01" + offsets[n][0].to_bytes(width, "big")
+                            + offsets[n][1].to_bytes(2, "big") for n in nums)
+            index = b" ".join(b"%d %d" % (first, count) for first, count in _runs(nums))
+            out += (b"%d 0 obj\n<</Type/XRef/Size %d/W[1 %d 2]/Index[%s]" % (xref_num, size, width, index)
+                    + b"".join(trailer_items) + b"/Length %d>>\nstream\n" % len(rows)
+                    + rows + b"\nendstream\nendobj\n")
+        else:
+            xref_offset = len(out)
+            nums = sorted(offsets)
+            out += b"xref\n"
+            for first, count in _runs(nums):
+                out += b"%d %d\n" % (first, count)
+                for n in range(first, first + count):
+                    out += b"%010d %05d n \n" % offsets[n]
+            out += b"trailer\n<</Size %d" % size + b"".join(trailer_items) + b">>\n"
+        out += b"startxref\n%d\n%%%%EOF\n" % xref_offset
+        return bytes(out)
+
+    @staticmethod
+    def _dict_with(d: PdfDict, changes: Dict[str, Optional[bytes]]) -> bytes:
+        """Serialise d from its original raw values, with some keys replaced or removed."""
+        parts = [b"<<"]
+        for key in d:
+            if key in changes:
+                continue
+            parts.append(b"/" + d.raw_name[key] + b" " + d.raw[key])
+        for key, raw in changes.items():
+            if raw is not None:
+                parts.append(b"/" + key.encode("ascii") + b" " + raw)
+        parts.append(b">>")
+        return b"".join(parts)
+
+
+def _runs(nums: List[int]) -> List[Tuple[int, int]]:
+    runs: List[Tuple[int, int]] = []
+    for n in nums:
+        if runs and runs[-1][0] + runs[-1][1] == n:
+            runs[-1] = (runs[-1][0], runs[-1][1] + 1)
+        else:
+            runs.append((n, 1))
+    return runs
