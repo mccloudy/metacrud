@@ -31,6 +31,7 @@ DC = Namespace("http://purl.org/dc/elements/1.1/")
 DCTERMS = Namespace("http://purl.org/dc/terms/")
 DCAM = Namespace("http://purl.org/dc/dcam/")
 QUDT = Namespace("http://qudt.org/schema/qudt/")
+CSVW = Namespace("http://www.w3.org/ns/csvw#")
 
 # Every specific kind of date in Dublin Core is a sub-property of one of these.
 DATE_PROPERTIES = (DC.date, DCTERMS.date)
@@ -59,6 +60,24 @@ QUDT_RELEASE = "3.5.4"
 # current DCMI Metadata Terms recommendation, which both namespaces belong to.
 DCMI_ISSUED = "2020-01-20"
 DCMI_FILES = "https://www.dublincore.org/specifications/dublin-core/dcmi-terms/"
+# The CSV on the Web namespace document is published under the W3C Document
+# License, which allows portions of a document in software when they carry the
+# document's link, copyright notice and status, and the licence's own notice.
+W3C_DOCUMENT_LICENCE = "W3C Document License (2023)"
+W3C_DOCUMENT_LICENCE_URL = "https://www.w3.org/copyright/document-license-2023/"
+CSVW_DOCUMENT = "https://www.w3.org/ns/csvw"
+# The date the namespace document declares for itself.
+CSVW_ISSUED = "2017-06-06"
+CSVW_ATTRIBUTION = (
+    "Copyright © 2017 W3C® (MIT, ERCIM, Keio, Beihang). W3C liability, trademark and "
+    "permissive document license rules apply (" + W3C_DOCUMENT_LICENCE_URL + "). "
+    "Copyright © 2023 W3C®. This software or document includes material copied from "
+    "or derived from CSVW Namespace Vocabulary Terms (" + CSVW_DOCUMENT + "). "
+    "Status of that document: This document is merely a W3C-internal document. It has "
+    "no official standing of any kind and does not represent consensus of the W3C "
+    "Membership. This index is a selection from it: each property's name, label and "
+    "definition, with the wording unchanged and line breaks folded onto one line."
+)
 # dublincore.org refuses urllib's default client name, so the script gives its own.
 REQUEST_HEADERS = {"Accept": "text/turtle", "User-Agent": "vocabulary-index-builder/1.0"}
 
@@ -112,20 +131,41 @@ def dublin_core_value_kind(graph: Graph, subject: URIRef) -> str:
     return ""
 
 
+def property_entry(graph: Graph, subject: URIRef, namespace: str) -> dict:
+    """A property's name, label and definition, the definition on one line."""
+    return {
+        "name": local_name(subject, namespace),
+        "label": english(graph, subject, RDFS.label),
+        "definition": english(graph, subject, RDFS.comment),
+    }
+
+
 def dublin_core_terms(graph: Graph, source: Source) -> List[dict]:
     """The properties of a Dublin Core namespace. Classes and encoding schemes are not keys."""
     terms = []
     for subject in subjects_in(graph, RDF.Property, source.namespace):
-        term = {
-            "name": local_name(subject, source.namespace),
-            "label": english(graph, subject, RDFS.label),
-            "definition": english(graph, subject, RDFS.comment),
-        }
+        term = property_entry(graph, subject, source.namespace)
         kind = dublin_core_value_kind(graph, subject)
         if kind:
             term["value"] = kind
         terms.append(term)
     return terms
+
+
+def check_csvw_date(graph: Graph, source: Source) -> None:
+    """Refuse a CSV on the Web file that is not the edition the index will claim to be."""
+    declared = sorted(str(date) for date in graph.objects(URIRef(source.namespace), DCTERMS.date))
+    if declared != [source.version]:
+        raise SystemExit("%s: expected the CSV on the Web vocabulary dated %s, but the file "
+                         "declares %s" % (source.filename, source.version,
+                                          ", ".join(declared) or "no date"))
+
+
+def csvw_terms(graph: Graph, source: Source) -> List[dict]:
+    """The properties of CSV on the Web. Classes and datatypes are not keys."""
+    check_csvw_date(graph, source)
+    return [property_entry(graph, subject, source.namespace)
+            for subject in subjects_in(graph, RDF.Property, source.namespace)]
 
 
 def check_qudt_release(graph: Graph, source: Source) -> None:
@@ -169,6 +209,9 @@ def qudt_quantity_kinds(graph: Graph, source: Source) -> List[dict]:
 
 
 SOURCES = (
+    Source("csvw", str(CSVW), "CSVW Namespace Vocabulary Terms", CSVW_ISSUED,
+           CSVW_DOCUMENT + ".ttl", "csvw.ttl", W3C_DOCUMENT_LICENCE,
+           W3C_DOCUMENT_LICENCE_URL, CSVW_ATTRIBUTION, csvw_terms),
     Source("dc", str(DC), "Dublin Core Metadata Element Set, Version 1.1", DCMI_ISSUED,
            DCMI_FILES + "dublin_core_elements.ttl", "dublin_core_elements.ttl",
            CC_BY, CC_BY_URL, DCMI_ATTRIBUTION, dublin_core_terms),
