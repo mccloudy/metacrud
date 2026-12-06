@@ -20,11 +20,12 @@ folders.
 | `TransferTests` | Metadata survives a content-only copy, a ZIP round trip and a TAR round trip |
 | `CliTests` | The same operations through the `imprint` command; every command and option parses |
 | `TemplateTests` | Template files parse or are refused with the line number; missing fields are reported without changing any sample file; suggested values are applied only where a value is lacking |
+| `VocabularyTests` | The bundled vocabularies record their source, version and licence and hold the expected terms; `imprint terms`; the single-file build carries them; the generator script on small samples |
 | `WindowLogicTests` | The window's editing logic without a display; the window itself when Tkinter and a display are present |
 | `IndependentParserTests` | Tagged files open in other libraries and show the values |
 
 Some checks use other software when it is installed and are skipped when it is
-not: Pillow, pypdf, python-docx, python-pptx, openpyxl, PyYAML, markdown-it-py,
+not: Pillow, pypdf, python-docx, python-pptx, openpyxl, PyYAML, markdown-it-py, rdflib,
 qpdf, and the interpreters and compilers for the source samples (sh, node, php,
 ruby, perl, make, gcc, rustc, go, javac).
 

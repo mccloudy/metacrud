@@ -11,6 +11,7 @@
     imprint copy   SOURCE TARGET
     imprint export FILE [--format turtle|json|lines]
     imprint formats
+    imprint terms  [PREFIX] [--json]                  the bundled vocabularies, or one's terms
     imprint gui    [FILE] [--template NAME] [--debug]
 """
 from __future__ import annotations
@@ -23,6 +24,7 @@ from . import __version__
 from .model import Metadata, ImprintError, parse_key, format_key
 from .registry import read, write, handler_for, supported_formats
 from .template import DEFAULT_TEMPLATE, Template, TemplateField, load_template
+from .vocabulary import Term, Vocabulary, load_vocabulary, vocabulary_names
 from . import export
 
 
@@ -232,6 +234,92 @@ def cmd_formats(args) -> int:
     return 0
 
 
+def _vocabulary_document(vocabulary: Vocabulary) -> dict:
+    return {
+        "prefix": vocabulary.prefix,
+        "namespace": vocabulary.namespace,
+        "title": vocabulary.title,
+        "version": vocabulary.version,
+        "source": vocabulary.source,
+        "licence": vocabulary.licence,
+        "licence_url": vocabulary.licence_url,
+        "attribution": vocabulary.attribution,
+        "term_count": len(vocabulary.terms),
+    }
+
+
+def _term_document(term: Term) -> dict:
+    return {
+        "key": term.key(),
+        "label": term.label,
+        "definition": term.definition or None,
+        "value": term.value or None,
+        "symbol": term.symbol or None,
+        "quantity_kinds": list(term.quantity_kinds),
+    }
+
+
+def _term_summary(term: Term) -> str:
+    """What a term means, on one line: label, symbol, definition, expected value."""
+    text = term.label
+    if term.symbol:
+        text += " [%s]" % term.symbol
+    if term.definition:
+        text += ": " + term.definition
+    if term.value:
+        text += " (%s)" % term.value
+    if term.quantity_kinds:
+        text += " (%s)" % ", ".join(term.quantity_kinds)
+    return text
+
+
+def _print_vocabularies(vocabularies: List[Vocabulary], stream) -> None:
+    for vocabulary in vocabularies:
+        print("%-13s %-46s %-11s %5d terms  %s"
+              % (vocabulary.prefix, vocabulary.title, vocabulary.version,
+                 len(vocabulary.terms), vocabulary.licence), file=stream)
+    # Vocabularies from one publisher share a notice; show each notice once.
+    notices = []
+    for vocabulary in vocabularies:
+        if vocabulary.attribution not in notices:
+            notices.append(vocabulary.attribution)
+    for notice in notices:
+        print("", file=stream)
+        print(notice, file=stream)
+
+
+def _print_terms(vocabulary: Vocabulary, stream) -> None:
+    print("%s (%s: = %s)" % (vocabulary.title, vocabulary.prefix, vocabulary.namespace),
+          file=stream)
+    print("Version %s, from %s" % (vocabulary.version, vocabulary.source), file=stream)
+    print("Licence: %s (%s)" % (vocabulary.licence, vocabulary.licence_url), file=stream)
+    print(vocabulary.attribution, file=stream)
+    print("", file=stream)
+    keys = [term.key() for term in vocabulary.terms]
+    width = min(max(len(key) for key in keys), 32)
+    for key, term in zip(keys, vocabulary.terms):
+        print("%-*s  %s" % (width, key, _term_summary(term)), file=stream)
+
+
+def cmd_terms(args) -> int:
+    if args.prefix is None:
+        vocabularies = [load_vocabulary(name) for name in vocabulary_names()]
+        if args.json:
+            print(export.dump_json(
+                {"vocabularies": [_vocabulary_document(v) for v in vocabularies]}))
+        else:
+            _print_vocabularies(vocabularies, sys.stdout)
+        return 0
+    vocabulary = load_vocabulary(args.prefix)
+    if args.json:
+        doc = _vocabulary_document(vocabulary)
+        doc["terms"] = [_term_document(term) for term in vocabulary.terms]
+        print(export.dump_json(doc))
+    else:
+        _print_terms(vocabulary, sys.stdout)
+    return 0
+
+
 def cmd_gui(args) -> int:
     from . import gui
     return gui.main(args.file, debug=args.debug, template=args.template)
@@ -304,6 +392,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("formats", help="list supported file formats")
     sp.set_defaults(func=cmd_formats)
+
+    sp = sub.add_parser("terms", help="list the bundled vocabularies, or the terms of one")
+    sp.add_argument("prefix", metavar="PREFIX", nargs="?",
+                    help="a bundled vocabulary: %s" % ", ".join(vocabulary_names()))
+    sp.add_argument("--json", action="store_true", help="output JSON")
+    sp.set_defaults(func=cmd_terms)
 
     sp = sub.add_parser("gui", help="open the metadata window")
     sp.add_argument("file", metavar="FILE", nargs="?")

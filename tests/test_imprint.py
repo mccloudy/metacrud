@@ -10,6 +10,7 @@ import contextlib
 import hashlib
 import importlib
 import io
+import json
 import os
 import shutil
 import subprocess
@@ -30,6 +31,8 @@ from imprint import export, xmp                   # noqa: E402
 from imprint import gui, load_template, Template, TemplateField   # noqa: E402
 from imprint.cli import build_parser              # noqa: E402
 from imprint.handlers import png as png_mod, jpeg as jpeg_mod  # noqa: E402
+from imprint.model import KNOWN_PREFIXES         # noqa: E402
+import build                                      # noqa: E402
 
 ALL = ["sample.txt", "sample.csv", "sample.png", "sample.jpg", "sample_exif.jpg",
        "sample.pdf", "sample_xrefstream.pdf", "sample_with_xmp.pdf",
@@ -749,6 +752,8 @@ class CliTests(Base):
             (["export", "f"], {"format": "turtle"}),
             (["export", "f", "--format", "json"], {"format": "json"}),
             (["formats"], {"command": "formats"}),
+            (["terms"], {"prefix": None, "json": False}),
+            (["terms", "dc", "--json"], {"prefix": "dc", "json": True}),
             (["gui"], {"file": None, "debug": False, "template": None}),
             (["gui", "f", "--debug"], {"file": "f", "debug": True}),
         ]:
@@ -985,6 +990,271 @@ class TemplateTests(Base):
         self.assertEqual([field.key for field in template.missing(imprint.read(path))],
                          ["dc:source"])
         self.assertEqual(imprint.read(path).get("dc:title"), ["Filled in"])
+
+
+DUBLIN_CORE_SAMPLE = """
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix dcam: <http://purl.org/dc/dcam/> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+
+dcterms:created a rdf:Property ;
+    rdfs:label "Erstellt"@de, "Date Created"@en ;
+    rdfs:comment "Date of creation\\n    of the resource."@en ;
+    rdfs:range rdfs:Literal ;
+    rdfs:subPropertyOf dcterms:date .
+dcterms:license a rdf:Property ;
+    rdfs:label "License"@en ;
+    rdfs:comment "A legal document giving official permission."@en ;
+    dcam:rangeIncludes dcterms:LicenseDocument .
+dcterms:subject a rdf:Property ;
+    rdfs:label "Subject"@en ;
+    rdfs:comment "A topic of the resource."@en .
+dcterms:title a rdf:Property ;
+    rdfs:label "Title"@en ;
+    rdfs:comment "A name given to the resource."@en ;
+    rdfs:range rdfs:Literal .
+dcterms:LicenseDocument a rdfs:Class ;
+    rdfs:label "License Document"@en .
+"""
+
+QUDT_UNIT_SAMPLE = """
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix qudt: <http://qudt.org/schema/qudt/> .
+@prefix unit: <http://qudt.org/vocab/unit/> .
+@prefix quantitykind: <http://qudt.org/vocab/quantitykind/> .
+
+<http://qudt.org/%s/vocab/unit> a owl:Ontology ;
+    owl:versionIRI <http://qudt.org/%s/vocab/unit> .
+unit:DEG_C a qudt:Unit, qudt:DerivedUnit ;
+    rdfs:label "Degree Celsius", "Degree Celsius"@en, "Grad Celsius"@de ;
+    qudt:symbol "°C" ;
+    qudt:ucumCode "Cel" ;
+    qudt:hasQuantityKind quantitykind:Temperature, quantitykind:BoilingPoint .
+unit:NUM a qudt:Unit ;
+    rdfs:label "Number"@en .
+unit:OLD a qudt:Unit ;
+    rdfs:label "Old unit"@en ;
+    qudt:deprecated true .
+"""
+
+
+class VocabularyTests(Base):
+    def test_every_bundled_vocabulary_records_its_source_and_licence(self):
+        self.assertEqual(imprint.vocabulary_names(), ["dc", "dcterms", "quantitykind", "unit"])
+        for prefix in imprint.vocabulary_names():
+            with self.subTest(prefix=prefix):
+                vocabulary = imprint.load_vocabulary(prefix)
+                self.assertEqual(vocabulary.prefix, prefix)
+                self.assertEqual(vocabulary.namespace, KNOWN_PREFIXES[prefix])
+                self.assertTrue(vocabulary.source.startswith("https://"))
+                self.assertTrue(vocabulary.version)
+                self.assertTrue(vocabulary.title)
+                self.assertEqual(vocabulary.licence, "CC BY 4.0")
+                self.assertEqual(vocabulary.licence_url,
+                                 "https://creativecommons.org/licenses/by/4.0/")
+                self.assertIn(vocabulary.licence_url, vocabulary.attribution)
+                names = [term.name for term in vocabulary.terms]
+                self.assertEqual(names, sorted(names))
+                self.assertEqual(len(names), len(set(names)))
+                for term in vocabulary.terms:
+                    self.assertTrue(term.name and term.label, term)
+                    self.assertEqual(term.prefix, prefix)
+
+    def test_attribution_names_the_publisher_and_the_version(self):
+        self.assertIn("Copyright © 2011 DCMI", imprint.load_vocabulary("dc").attribution)
+        self.assertEqual(imprint.load_vocabulary("dc").attribution,
+                         imprint.load_vocabulary("dcterms").attribution)
+        for prefix in ("unit", "quantitykind"):
+            with self.subTest(prefix=prefix):
+                vocabulary = imprint.load_vocabulary(prefix)
+                self.assertIn("QUDT.org", vocabulary.attribution)
+                self.assertIn("release " + vocabulary.version, vocabulary.attribution)
+                self.assertIn("/%s/" % vocabulary.version, vocabulary.source)
+
+    def test_dublin_core_elements_match_the_default_template(self):
+        elements = imprint.load_vocabulary("dc")
+        template_keys = [field.key for field in load_template().fields]
+        self.assertEqual(sorted(term.key() for term in elements.terms), sorted(template_keys))
+        for key in template_keys:
+            with self.subTest(key=key):
+                term = imprint.find_term(key)
+                self.assertEqual(term.key(), key)
+                self.assertTrue(term.definition.endswith("."), term.definition)
+                self.assertNotIn("\n", term.definition)
+
+    def test_dublin_core_terms_say_what_value_they_expect(self):
+        for key, value in [("dc:title", ""), ("dc:date", "date"), ("dcterms:created", "date"),
+                           ("dcterms:modified", "date"), ("dcterms:date", "date"),
+                           ("dcterms:title", "text"), ("dcterms:identifier", "text"),
+                           ("dcterms:license", "resource"), ("dcterms:publisher", "resource"),
+                           ("dcterms:subject", "")]:
+            with self.subTest(key=key):
+                self.assertEqual(imprint.find_term(key).value, value)
+        self.assertEqual(imprint.find_term("dcterms:license").label, "License")
+        # Classes such as dcterms:Agent describe values; they are not keys.
+        self.assertIsNone(imprint.find_term("dcterms:Agent"))
+        self.assertEqual(len(imprint.load_vocabulary("dcterms").terms), 55)
+
+    def test_units_have_symbols_and_known_quantity_kinds(self):
+        celsius = imprint.find_term("unit:DEG_C")
+        self.assertEqual((celsius.label, celsius.symbol), ("Degree Celsius", "°C"))
+        self.assertIn("Temperature", celsius.quantity_kinds)
+        speed = imprint.find_term("unit:M-PER-SEC")
+        self.assertEqual((speed.label, speed.symbol), ("Metre per Second", "m/s"))
+        self.assertIn("Velocity", speed.quantity_kinds)
+        self.assertEqual(imprint.find_term("quantitykind:Velocity").symbol, "v")
+        self.assertEqual(imprint.find_term("quantitykind:Temperature").label, "Temperature")
+        kinds = imprint.load_vocabulary("quantitykind")
+        units = imprint.load_vocabulary("unit")
+        self.assertGreater(len(units.terms), 2000)
+        self.assertGreater(len(kinds.terms), 1000)
+        for unit in units.terms:
+            self.assertTrue(unit.quantity_kinds, unit.key())
+            for kind in unit.quantity_kinds:
+                self.assertIsNotNone(kinds.term(kind), "%s -> %s" % (unit.key(), kind))
+
+    def test_ucum_codes_are_not_bundled(self):
+        for prefix in ("unit", "quantitykind"):
+            with self.subTest(prefix=prefix):
+                path = os.path.join(ROOT, "imprint", "vocabularies", prefix + ".json")
+                self.assertNotIn(b"ucum", rb(path).lower().replace(b"ucum codes are left out", b""))
+
+    def test_lookups_that_find_nothing(self):
+        for key in ("dc:nosuchterm", "unit:NoSuchUnit", "csvw:name", "acme:code", "title", ""):
+            with self.subTest(key=key):
+                self.assertIsNone(imprint.find_term(key))
+        self.assertIsNone(imprint.load_vocabulary("dc").term("nosuchterm"))
+        with self.assertRaises(ImprintError) as caught:
+            imprint.load_vocabulary("csvw")
+        self.assertIn("not bundled", str(caught.exception))
+        self.assertIn(KNOWN_PREFIXES["csvw"], str(caught.exception))
+        with self.assertRaises(ImprintError) as caught:
+            imprint.load_vocabulary("acme")
+        self.assertIn("dc, dcterms, quantitykind, unit", str(caught.exception))
+        self.assertEqual(imprint.load_vocabulary("dc:").prefix, "dc")
+
+    def test_terms_command_lists_the_vocabularies(self):
+        code, out, err = self.run_cli("terms")
+        self.assertEqual((code, err), (0, ""))
+        for prefix in imprint.vocabulary_names():
+            with self.subTest(prefix=prefix):
+                vocabulary = imprint.load_vocabulary(prefix)
+                line = [l for l in out.splitlines() if l.split(" ")[0] == prefix][0]
+                self.assertIn(vocabulary.version, line)
+                self.assertIn("%d terms" % len(vocabulary.terms), line)
+                self.assertIn(vocabulary.licence, line)
+                self.assertEqual(out.count(vocabulary.attribution), 1)
+        code, out, _ = self.run_cli("terms", "--json")
+        doc = json.loads(out)
+        self.assertEqual([v["prefix"] for v in doc["vocabularies"]], imprint.vocabulary_names())
+        self.assertEqual(doc["vocabularies"][0]["term_count"], 15)
+
+    def test_terms_command_lists_one_vocabulary(self):
+        for prefix in imprint.vocabulary_names():
+            with self.subTest(prefix=prefix):
+                vocabulary = imprint.load_vocabulary(prefix)
+                code, out, err = self.run_cli("terms", prefix)
+                self.assertEqual((code, err), (0, ""))
+                for text in (vocabulary.source, vocabulary.version, vocabulary.licence_url,
+                             vocabulary.attribution):
+                    self.assertIn(text, out)
+                listed = [l.split(" ")[0] for l in out.splitlines() if l.startswith(prefix + ":")]
+                self.assertEqual(listed, [term.key() for term in vocabulary.terms])
+        code, out, _ = self.run_cli("terms", "dc")
+        self.assertIn("dc:title        Title: A name given to the resource.\n", out)
+        self.assertIn("dc:date         Date: A point or period of time associated with an "
+                      "event in the lifecycle of the resource. (date)\n", out)
+        code, out, _ = self.run_cli("terms", "unit")
+        self.assertIn("Metre per Second [m/s] (", out)
+
+    def test_terms_command_json_matches_the_api(self):
+        code, out, _ = self.run_cli("terms", "unit", "--json")
+        self.assertEqual(code, 0)
+        doc = json.loads(out)
+        units = imprint.load_vocabulary("unit")
+        self.assertEqual(doc["term_count"], len(units.terms))
+        self.assertEqual((doc["version"], doc["source"], doc["licence"]),
+                         (units.version, units.source, units.licence))
+        celsius = [t for t in doc["terms"] if t["key"] == "unit:DEG_C"][0]
+        self.assertEqual(celsius, {
+            "key": "unit:DEG_C", "label": "Degree Celsius", "definition": None, "value": None,
+            "symbol": "°C",
+            "quantity_kinds": list(imprint.find_term("unit:DEG_C").quantity_kinds)})
+        code, out, _ = self.run_cli("terms", "dcterms", "--json")
+        created = [t for t in json.loads(out)["terms"] if t["key"] == "dcterms:created"][0]
+        self.assertEqual((created["label"], created["value"]), ("Date Created", "date"))
+
+    def test_terms_command_refuses_what_is_not_bundled(self):
+        code, out, err = self.run_cli("terms", "csvw")
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("not bundled", err)
+        self.assertIn("http://www.w3.org/ns/csvw#", err)
+        code, _, err = self.run_cli("terms", "acme")
+        self.assertEqual(code, 2)
+        self.assertIn("no vocabulary 'acme'", err)
+
+    def test_single_file_build_carries_the_vocabularies(self):
+        target = build.build(os.path.join(self.dir, "out", "imprint.pyz"))
+        for argv, expected in ((["terms", "dc"], "dc:title"), (["terms", "unit"], "unit:DEG_C")):
+            with self.subTest(argv=argv):
+                result = subprocess.run([sys.executable, target] + argv, cwd=self.dir,
+                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(expected, result.stdout.decode("utf-8"))
+
+    @unittest.skipUnless(have("rdflib"), "rdflib not installed")
+    def test_generator_reads_dublin_core(self):
+        generator = importlib.import_module("tools.build_vocabularies")
+        rdflib = importlib.import_module("rdflib")
+        graph = rdflib.Graph()
+        graph.parse(data=DUBLIN_CORE_SAMPLE, format="turtle")
+        document = generator.build_document(generator.source_for("dcterms"), graph)
+        self.assertEqual(document["terms"], [
+            {"name": "created", "label": "Date Created",
+             "definition": "Date of creation of the resource.", "value": "date"},
+            {"name": "license", "label": "License",
+             "definition": "A legal document giving official permission.", "value": "resource"},
+            {"name": "subject", "label": "Subject", "definition": "A topic of the resource."},
+            {"name": "title", "label": "Title", "definition": "A name given to the resource.",
+             "value": "text"},
+        ])
+        bundled = imprint.load_vocabulary("dcterms")
+        self.assertEqual(
+            {key: document[key] for key in document if key != "terms"},
+            {"prefix": "dcterms", "namespace": bundled.namespace, "title": bundled.title,
+             "version": bundled.version, "source": bundled.source, "licence": bundled.licence,
+             "licence_url": bundled.licence_url, "attribution": bundled.attribution})
+        rendered = generator.render(document)
+        self.assertEqual(json.loads(rendered), document)
+        self.assertEqual(len(rendered.splitlines()), len(document) + 3 + len(document["terms"]))
+
+    @unittest.skipUnless(have("rdflib"), "rdflib not installed")
+    def test_generator_trims_qudt_and_checks_the_release(self):
+        generator = importlib.import_module("tools.build_vocabularies")
+        rdflib = importlib.import_module("rdflib")
+        source = generator.source_for("unit")
+        graph = rdflib.Graph()
+        graph.parse(data=QUDT_UNIT_SAMPLE % (source.version, source.version), format="turtle")
+        document = generator.build_document(source, graph)
+        self.assertEqual(document["terms"], [
+            {"name": "DEG_C", "label": "Degree Celsius", "symbol": "°C",
+             "quantity_kinds": ["BoilingPoint", "Temperature"]},
+            {"name": "NUM", "label": "Number"},
+        ])
+        kinds = {"prefix": "quantitykind", "terms": [{"name": "Temperature", "label": "T"}]}
+        with self.assertRaises(SystemExit) as caught:
+            generator.check_quantity_kinds({"unit": document, "quantitykind": kinds})
+        self.assertIn("unit:DEG_C", str(caught.exception))
+        self.assertIn("BoilingPoint", str(caught.exception))
+        kinds["terms"].append({"name": "BoilingPoint", "label": "B"})
+        generator.check_quantity_kinds({"unit": document, "quantitykind": kinds})
+        other_release = rdflib.Graph()
+        other_release.parse(data=QUDT_UNIT_SAMPLE % ("0.0.1", "0.0.1"), format="turtle")
+        with self.assertRaises(SystemExit) as caught:
+            generator.build_document(source, other_release)
+        self.assertIn("expected QUDT release " + source.version, str(caught.exception))
 
 
 class WindowLogicTests(Base):
