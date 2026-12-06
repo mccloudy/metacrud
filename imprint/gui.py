@@ -10,9 +10,11 @@ from __future__ import annotations
 import os
 import sys
 import time
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
-from .model import Metadata, parse_key, format_key
+from .keys import KeyChoice, complete_key, describe_key, known_keys, matching_keys, \
+    near_miss_note
+from .model import Metadata, parse_key, format_key, split_scope
 from .registry import write, handler_for
 from .template import Template, TemplateField, load_template
 
@@ -24,6 +26,95 @@ HELP_BUTTONS: Tuple[Tuple[str, str], ...] = (
     ("examples", "Examples"),
     ("template", "Starter template"),
 )
+
+
+def filter_choices(text: str, choices: List[KeyChoice]) -> List[KeyChoice]:
+    """The choices to list for what has been typed so far in the key box.
+
+    A choice is kept when the typed text occurs in its key or its label, so
+    "creat" finds dc:creator and the short name author, whose label is Creator.  Case is ignored, a
+    scope such as "column[air_temp]." in front is ignored, and with nothing
+    typed every choice is listed.
+    """
+    wanted = split_scope(text.strip())[1].lower()
+    return [choice for choice in choices
+            if wanted in choice.key.lower() or wanted in choice.label.lower()]
+
+
+def grouped_choices(choices: List[KeyChoice]) -> List[Tuple[str, List[KeyChoice]]]:
+    """The choices under their group names, groups in order of first appearance."""
+    groups: Dict[str, List[KeyChoice]] = {}
+    for choice in choices:
+        groups.setdefault(choice.group, []).append(choice)
+    return list(groups.items())
+
+
+def picked_key(text: str, choice: KeyChoice) -> str:
+    """The key box's new text when a choice is picked: a typed scope stays in front."""
+    head = split_scope(text.strip())[0]
+    if head and not split_scope(choice.key)[0]:
+        return head + choice.key
+    return choice.key
+
+
+def key_description(raw: str, choices: Optional[List[KeyChoice]] = None) -> str:
+    """What to show under the key box about the key in it.
+
+    The key's label, definition and how many values it holds; or, while it is
+    the start of known keys, how to complete it; or, for a key that looks like
+    a slip, the likely intended one; or nothing.
+    """
+    if not raw.strip():
+        return ""
+    known = describe_key(raw)
+    if known is not None:
+        return known.description()
+    matches = matching_keys(raw.strip(), choices or [])
+    if len(matches) == 1:
+        return "Press Tab for %s." % matches[0]
+    if matches:
+        return ("%d known keys start with this. Press Tab to complete it as far as they "
+                "agree, and again to step through them." % len(matches))
+    return near_miss_note(raw) or ""
+
+
+class KeyCompleter:
+    """What the Tab key does in the key box, press after press.
+
+    As in a terminal: the first press extends the typed text as far as the
+    known keys agree.  When several keys still match, further presses step
+    through them one at a time, and go round again after the last.
+    """
+
+    def __init__(self, choices: List[KeyChoice]) -> None:
+        self.choices = choices
+        self.typed = ""
+        self.matches: Tuple[str, ...] = ()
+        self.index = 0
+
+    def press(self, text: str) -> Optional[str]:
+        """The key box's new text after Tab, or None if nothing can be completed."""
+        if self.stepping(text):
+            self.index = (self.index + 1) % len(self.matches)
+            return self.matches[self.index]
+        self.matches = ()
+        result = complete_key(text, self.choices)
+        if result.text != text:
+            return result.text
+        if not [match for match in result.matches if match != text]:
+            return None
+        self.typed, self.matches, self.index = text, result.matches, 0
+        if self.matches[0] == text:
+            self.index = 1
+        return self.matches[self.index]
+
+    def stepping(self, text: str) -> bool:
+        """Whether the text is the match Tab last put in the box, untouched since."""
+        return bool(self.matches) and text == self.matches[self.index]
+
+    def listing_text(self, text: str) -> str:
+        """The text the list of choices should match: what was typed before stepping began."""
+        return self.typed if self.stepping(text) else text
 
 
 def _missing_tk_message() -> str:
@@ -112,6 +203,10 @@ class MetadataEditor:
         if not self.path:
             return []
         return self.template.missing(self.md)
+
+    def key_choices(self) -> List[KeyChoice]:
+        """The keys to offer when one is added: the template's, the known ones, the file's."""
+        return known_keys(self.template, self.md)
 
     def has_suggestions(self) -> bool:
         """Whether the template suggests a value for any field the file lacks."""

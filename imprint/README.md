@@ -12,6 +12,9 @@ The application code. Standard library only.
 | `vocabulary.py` | The bundled vocabularies: what the terms of Dublin Core, CSV on the Web and QUDT are |
 | `guide.py` | The built-in help: reads the guide, the worked examples and the starter template, and turns their Markdown into plain text for the terminal |
 | `help/` | Those texts: `guide.md`, `examples.md`, `starter.template` |
+| `keys.py` | Known keys: the ones to offer, what each means, completing a half-typed key, and the likely intended key for a near miss |
+| `completion.py` | Shell completion: what Tab offers for a half-typed command (`imprint complete`), and the scripts for bash, zsh and PowerShell |
+| `shell/` | Those scripts: `imprint.bash`, `_imprint`, `imprint.ps1` |
 | `vocabularies/` | The bundled indexes, one JSON file per prefix; generated, not edited by hand |
 | `cli.py` | The `imprint` command |
 | `gui.py` | The window's entry point (`imprint gui`) and its editing logic, which needs no Tkinter |
@@ -85,6 +88,23 @@ for topic, description in imprint.help_topics():   # syntax, examples, template
 guide = imprint.help_text("syntax")                # the guide, as plain text
 source = imprint.help_text("syntax", markdown=True)  # the Markdown it is written in
 ```
+
+Known keys can be listed, described, completed and suggested, as the window
+and shell completion do:
+
+```python
+choices = imprint.known_keys()                        # KeyChoice: key, label, definition, group, single
+imprint.describe_key("author").description()          # "Creator  Short for dc:creator.  An entity ..."
+imprint.complete_key("dc:cre", choices).text          # "dc:creator"
+imprint.suggest_key("dc:creater")                     # "dc:creator"; None when nothing is close
+script = imprint.completion_script("bash")            # also "zsh", "powershell"
+```
+
+`known_keys` also takes a template and a file's metadata, whose keys are then
+offered too. None of this restricts what can be stored: a key that is not
+known is still accepted. The completion scripts hold no knowledge of their
+own; each passes the words typed so far to `imprint complete`, which answers
+from `completion.py`, so the three shells always offer the same things.
 
 There is one copy of each help text, in `help/`, written in Markdown. The
 plain text for the terminal is made from it by `plain_text` in `guide.py`, so

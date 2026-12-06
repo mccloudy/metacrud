@@ -18,6 +18,8 @@ sh integration/linux/uninstall.sh
 |---|---|
 | Application | `~/.local/share/imprint/imprint.pyz` |
 | Command | `~/.local/bin/imprint` |
+| bash completion | `~/.local/share/bash-completion/completions/imprint` |
+| zsh completion | `~/.local/share/zsh/site-functions/_imprint` |
 | GNOME Files | `~/.local/share/nautilus/scripts/Show metadata` (right-click, Scripts) |
 | Nemo | `~/.local/share/nemo/actions/imprint.nemo_action` |
 | KDE Dolphin | `~/.local/share/kio/servicemenus/imprint.desktop` |
@@ -25,6 +27,12 @@ sh integration/linux/uninstall.sh
 Requires `python3`. The window also needs Tkinter (`python3-tk` on Debian and
 Ubuntu, `python3-tkinter` on Fedora). If `~/.local/bin` is not on your `PATH`,
 the installer says so. Restart the file manager if the entry does not appear.
+
+Tab completion works in a new bash terminal where the `bash-completion`
+package is installed; without it, add `eval "$(imprint completion bash)"` to
+`~/.bashrc`. For zsh, add
+`fpath=(~/.local/share/zsh/site-functions $fpath)` to `~/.zshrc` before
+`compinit`, or add `eval "$(imprint completion zsh)"` after it.
 
 ## Windows
 
@@ -42,6 +50,10 @@ powershell -ExecutionPolicy Bypass -File integration\windows\uninstall.ps1
 Requires Python 3 from python.org (the installer looks for `python.exe`, then
 the `py` launcher, and ignores the Microsoft Store stub). On Windows 11 the
 entry is under **Show more options**.
+
+For Tab completion in PowerShell, add this line to your profile
+(`notepad $PROFILE`):
+`imprint completion powershell | Out-String | Invoke-Expression`
 
 ## Upgrading from filemeta
 

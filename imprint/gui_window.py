@@ -5,10 +5,12 @@ import os
 import sys
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
-from typing import Optional
+from typing import Dict, List, Optional, Tuple
 
-from .gui import HELP_BUTTONS, HELP_TITLE, MetadataEditor, StepTimer, WINDOW_TITLE
+from .gui import (HELP_BUTTONS, HELP_TITLE, MetadataEditor, StepTimer, WINDOW_TITLE,
+                  KeyCompleter, filter_choices, grouped_choices, key_description, picked_key)
 from .guide import help_text
+from .keys import KeyChoice
 from .model import ImprintError
 from .template import Template, TemplateField
 
@@ -17,43 +19,89 @@ MISSING_ROW = "missing:"
 
 
 class EntryDialog(tk.Toplevel):
-    """Ask for a key and a value. `result` is (key, value), or None if cancelled."""
+    """Ask for a key and a value.
 
-    def __init__(self, parent, timer: StepTimer, title, key="", value="", key_editable=True):
+    With choices, the key can be typed freely, completed with Tab, or picked
+    from a list of known keys that narrows as it is typed.  `ask` shows the
+    dialog and returns (key, value), or None if it was cancelled.
+    """
+
+    def __init__(self, parent, timer: StepTimer, title, key="", value="",
+                 choices: Optional[List[KeyChoice]] = None):
         super().__init__(parent)
         self.title(title)
         self.transient(parent)
+        self.timer = timer
         self.result = None
+        self.choices = choices
+        self.completer = KeyCompleter(choices or [])
+        self.listed: Dict[str, KeyChoice] = {}
         self.columnconfigure(1, weight=1)
-        self.rowconfigure(1, weight=1)
-        ttk.Label(self, text="Key").grid(row=0, column=0, sticky="w", padx=8, pady=(8, 4))
         self.key_var = tk.StringVar(value=key)
-        key_entry = ttk.Entry(self, textvariable=self.key_var, width=50)
-        key_entry.grid(row=0, column=1, sticky="ew", padx=8, pady=(8, 4))
-        if not key_editable:
-            key_entry.state(["readonly"])
-        ttk.Label(self, text="Value").grid(row=1, column=0, sticky="nw", padx=8, pady=4)
-        self.text = tk.Text(self, width=50, height=6, wrap="word")
-        self.text.grid(row=1, column=1, sticky="nsew", padx=8, pady=4)
-        self.text.insert("1.0", value)
-        hint = ("Examples:  title    dc:creator    qudt:hasUnit    "
-                "column[air_temp].qudt:hasUnit")
-        ttk.Label(self, text=hint, foreground="#666").grid(
-            row=2, column=0, columnspan=2, sticky="w", padx=8)
-        buttons = ttk.Frame(self)
-        buttons.grid(row=3, column=0, columnspan=2, sticky="e", padx=8, pady=8)
-        ttk.Button(buttons, text="Cancel", command=self.destroy).pack(side="right", padx=(4, 0))
-        ttk.Button(buttons, text="OK", command=self._ok).pack(side="right")
+        self.description = tk.StringVar()
+        self._build_key_row()
+        if choices is not None:
+            self._build_key_list()
+        self._build_value_rows(value)
         self.bind("<Escape>", lambda e: self.destroy())
         self.bind("<Control-Return>", lambda e: self._ok())
+        self.key_var.trace_add("write", lambda *args: self._key_changed())
+        self._key_changed()
         self._centre_over(parent)
         timer.log("dialog built")
-        self._take_input_grab(timer)
+
+    def ask(self) -> Optional[Tuple[str, str]]:
+        """Show the dialog, wait until it is closed, and return its result."""
+        self._take_input_grab()
         self.lift()
-        (key_entry if key_editable else self.text).focus_set()
-        timer.log("dialog shown")
+        (self.key_entry if self.choices is not None else self.text).focus_set()
+        self.timer.log("dialog shown")
         self.wait_window(self)
-        timer.log("dialog closed")
+        self.timer.log("dialog closed")
+        return self.result
+
+    def _build_key_row(self) -> None:
+        ttk.Label(self, text="Key").grid(row=0, column=0, sticky="w", padx=8, pady=(8, 4))
+        self.key_entry = ttk.Entry(self, textvariable=self.key_var, width=60)
+        self.key_entry.grid(row=0, column=1, sticky="ew", padx=8, pady=(8, 4))
+        if self.choices is None:
+            self.key_entry.state(["readonly"])
+            return
+        # Tab completes here, as in a terminal, so Enter is the way on to the value.
+        self.key_entry.bind("<Tab>", lambda e: self._complete())
+        self.key_entry.bind("<Return>", lambda e: self._to_value())
+        self.key_entry.bind("<Down>", lambda e: self._enter_list())
+
+    def _build_key_list(self) -> None:
+        frame = ttk.Frame(self)
+        frame.grid(row=1, column=1, sticky="nsew", padx=8)
+        frame.columnconfigure(0, weight=1)
+        self.key_list = ttk.Treeview(frame, columns=("label",), show="tree", height=8,
+                                     selectmode="browse")
+        self.key_list.column("#0", width=260, stretch=False)
+        self.key_list.column("label", width=220)
+        scroll = ttk.Scrollbar(frame, orient="vertical", command=self.key_list.yview)
+        self.key_list.configure(yscrollcommand=scroll.set)
+        self.key_list.grid(row=0, column=0, sticky="nsew")
+        scroll.grid(row=0, column=1, sticky="ns")
+        self.key_list.bind("<<TreeviewSelect>>", lambda e: self._describe_selected())
+        self.key_list.bind("<Return>", lambda e: self._pick())
+        self.key_list.bind("<Double-1>", lambda e: self._pick())
+
+    def _build_value_rows(self, value: str) -> None:
+        # A fixed height, so the dialog does not change size as the text changes.
+        tk.Label(self, textvariable=self.description, foreground="#555", height=3,
+                 anchor="nw", justify="left", wraplength=470).grid(
+            row=2, column=1, sticky="ew", padx=8, pady=(4, 0))
+        ttk.Label(self, text="Value").grid(row=3, column=0, sticky="nw", padx=8, pady=4)
+        self.text = tk.Text(self, width=60, height=6, wrap="word")
+        self.text.grid(row=3, column=1, sticky="nsew", padx=8, pady=4)
+        self.text.insert("1.0", value)
+        self.rowconfigure(3, weight=1)
+        buttons = ttk.Frame(self)
+        buttons.grid(row=4, column=0, columnspan=2, sticky="e", padx=8, pady=8)
+        ttk.Button(buttons, text="Cancel", command=self.destroy).pack(side="right", padx=(4, 0))
+        ttk.Button(buttons, text="OK", command=self._ok).pack(side="right")
 
     def _centre_over(self, parent) -> None:
         self.update_idletasks()
@@ -61,7 +109,7 @@ class EntryDialog(tk.Toplevel):
         y = parent.winfo_rooty() + max(0, (parent.winfo_height() - self.winfo_reqheight()) // 3)
         self.geometry("+%d+%d" % (x, y))
 
-    def _take_input_grab(self, timer: StepTimer) -> None:
+    def _take_input_grab(self) -> None:
         # Only once the window is really on screen: grabbing an unmapped window
         # can stall on X11.
         try:
@@ -69,7 +117,79 @@ class EntryDialog(tk.Toplevel):
             self.grab_set()
         except tk.TclError:
             # The dialog still works without a grab; it is just not modal.
-            timer.log("no input grab available")
+            self.timer.log("no input grab available")
+
+    def _key_changed(self) -> None:
+        """Show what is known about the typed key, and the choices that match it."""
+        self.description.set(key_description(self.key_var.get(), self.choices))
+        if self.choices is None:
+            return
+        self.key_list.delete(*self.key_list.get_children())
+        self.listed = {}
+        typed = self.completer.listing_text(self.key_var.get())
+        groups = grouped_choices(filter_choices(typed, self.choices))
+        for number, (group, choices) in enumerate(groups):
+            parent = self.key_list.insert("", "end", iid="group:%d" % number, text=group,
+                                          open=True)
+            for choice in choices:
+                row = self.key_list.insert(parent, "end", text=choice.key,
+                                           values=(choice.label,))
+                self.listed[row] = choice
+        if typed != self.key_var.get():
+            self._show_in_list(self.key_var.get())
+
+    def _show_in_list(self, key: str) -> None:
+        """Select the row of a key, so stepping through matches can be followed."""
+        for row, choice in self.listed.items():
+            if picked_key(key, choice) == key:
+                self.key_list.selection_set(row)
+                self.key_list.see(row)
+                return
+
+    def _selected_choice(self) -> Optional[KeyChoice]:
+        selection = self.key_list.selection()
+        return self.listed.get(selection[0]) if selection else None
+
+    def _describe_selected(self) -> None:
+        choice = self._selected_choice()
+        if choice is not None:
+            self.description.set(choice.description())
+
+    def _complete(self) -> str:
+        """Tab in the key box: complete the key, or step to the next match.
+
+        The cursor never leaves the box; with nothing to complete, the bell sounds.
+        """
+        completed = self.completer.press(self.key_var.get())
+        if completed is None:
+            self.bell()
+        else:
+            self.key_var.set(completed)
+            self.key_entry.icursor("end")
+        return "break"
+
+    def _to_value(self) -> str:
+        """Enter in the key box: go on to the value."""
+        self.text.focus_set()
+        return "break"
+
+    def _enter_list(self) -> str:
+        """Down in the key box: move to the first key in the list."""
+        if self.listed:
+            first = next(iter(self.listed))
+            self.key_list.focus_set()
+            self.key_list.selection_set(first)
+            self.key_list.focus(first)
+            self.key_list.see(first)
+        return "break"
+
+    def _pick(self) -> str:
+        """Put the key selected in the list into the key box, ready for its value."""
+        choice = self._selected_choice()
+        if choice is not None:
+            self.key_var.set(picked_key(self.key_var.get(), choice))
+            self.text.focus_set()
+        return "break"
 
     def _ok(self):
         self.result = (self.key_var.get().strip(), self.text.get("1.0", "end-1c"))
@@ -288,11 +408,11 @@ class App(tk.Tk):
     def add(self):
         if not self.editor.path:
             return
-        dlg = EntryDialog(self, self.timer, "Add metadata")
-        if not dlg.result or not dlg.result[0]:
+        result = EntryDialog(self, self.timer, "Add metadata",
+                             choices=self.editor.key_choices()).ask()
+        if not result or not result[0]:
             return
-        raw_key, value = dlg.result
-        self._apply(self.editor.add, raw_key, value)
+        self._apply(self.editor.add, *result)
 
     def edit(self):
         field = self._selected_missing()
@@ -303,16 +423,15 @@ class App(tk.Tk):
         if index is None:
             return
         key, value = self.editor.rows()[index][0], self.editor.md.entries[index].value
-        dlg = EntryDialog(self, self.timer, "Edit metadata", key, value, key_editable=False)
-        if not dlg.result:
-            return
-        self._apply(self.editor.edit, index, dlg.result[1])
+        result = EntryDialog(self, self.timer, "Edit metadata", key, value).ask()
+        if result:
+            self._apply(self.editor.edit, index, result[1])
 
     def _fill(self, field: TemplateField):
-        dlg = EntryDialog(self, self.timer, "Set metadata", field.label(), field.suggestion,
-                          key_editable=False)
-        if dlg.result:
-            self._apply(self.editor.fill, field, dlg.result[1])
+        result = EntryDialog(self, self.timer, "Set metadata", field.label(),
+                             field.suggestion).ask()
+        if result:
+            self._apply(self.editor.fill, field, result[1])
 
     def apply_suggestions(self):
         self._apply(self.editor.apply_suggestions)

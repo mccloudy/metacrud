@@ -35,6 +35,7 @@ from imprint import gui, load_template, Template, TemplateField   # noqa: E402
 from imprint.cli import build_parser              # noqa: E402
 from imprint.handlers import png as png_mod, jpeg as jpeg_mod  # noqa: E402
 from imprint.model import KNOWN_PREFIXES         # noqa: E402
+from imprint import completion, keys              # noqa: E402
 import build                                      # noqa: E402
 
 ALL = ["sample.txt", "sample.csv", "sample.png", "sample.jpg", "sample_exif.jpg",
@@ -760,6 +761,7 @@ class CliTests(Base):
             (["help"], {"command": "help", "topic": None}),
             (["help", "syntax"], {"topic": "syntax", "markdown": False}),
             (["help", "examples", "--markdown"], {"topic": "examples", "markdown": True}),
+            (["completion", "bash"], {"command": "completion", "shell": "bash"}),
             (["gui"], {"file": None, "debug": False, "template": None}),
             (["gui", "f", "--debug"], {"file": "f", "debug": True}),
         ]:
@@ -1264,7 +1266,10 @@ class VocabularyTests(Base):
         for argv, expected in ((["terms", "dc"], "dc:title"), (["terms", "unit"], "unit:DEG_C"),
                                (["help", "syntax"], "THE IMPRINT GUIDE\n=================\n"),
                                (["help", "syntax", "--markdown"], "# The imprint guide\n"),
-                               (["help", "template"], "dc:title")):
+                               (["help", "template"], "dc:title"),
+                               (["completion", "zsh"], "#compdef imprint"),
+                               (["complete", "--", "set", "f.csv", "dcterms:lic"],
+                                "dcterms:license=\n")):
             with self.subTest(argv=argv):
                 result = subprocess.run([sys.executable, target] + argv, cwd=self.dir,
                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -1454,13 +1459,16 @@ class GuideTests(Base):
                 self.assertEqual(rb(os.path.join(folder, name)),
                                  rb(os.path.join(EXAMPLES, "after", name)))
 
+    # The guide shows these on purpose: a half-typed key and a misspelt one.
+    SHOWN_AS_NOT_TERMS = {"dc:cre", "dc:creater"}
+
     def test_terms_named_in_the_help_exist(self):
         bundled = "|".join(imprint.vocabulary_names())
         for topic, _ in imprint.help_topics():
             named = set(re.findall(r"\b(?:%s):[A-Za-z][A-Za-z0-9_-]*" % bundled,
                                    imprint.help_text(topic)))
             self.assertTrue(named, topic)
-            for key in sorted(named):
+            for key in sorted(named - self.SHOWN_AS_NOT_TERMS):
                 with self.subTest(topic=topic, key=key):
                     self.assertIsNotNone(imprint.find_term(key))
 
@@ -1562,6 +1570,355 @@ class GuideTests(Base):
         uncommented = Template.from_lines("starter", examples)
         self.assertEqual(len(uncommented.fields), 5)
         self.assertEqual(uncommented.prefixes, {"acme": "http://acme.example/ns/"})
+
+
+# The characters bash splits words at unless a user has changed them.
+BASH_WORD_BREAKS = " \t\n\"'><=;|&(:"
+
+
+class KeyTests(Base):
+    """Known keys: offering, completing and suggesting them, and shell completion."""
+
+    def choices(self):
+        return imprint.known_keys(load_template())
+
+    def csv_with_columns(self):
+        path = self.copy("sample.csv")
+        md = Metadata()
+        md.set("dc:title", ["A title"])
+        md.set("qudt:hasUnit", ["unit:DEG_C"], ("column", "air_temp"))
+        md.set("dc:description", ["Pressure"], ("column", "pressure"))
+        imprint.write(path, md)
+        return path
+
+    def test_known_keys_are_offered_once_in_order(self):
+        md = Metadata()
+        md.declare_prefix("acme", "http://acme.example/ns/")
+        md.set("acme:code", ["7"])
+        md.set("dc:title", ["A title"])
+        template = Template.from_lines("team", ["dc:publisher", "column[a].dc:description"])
+        choices = imprint.known_keys(template, md)
+        found = [choice.key for choice in choices]
+        self.assertEqual(len(found), len(set(found)))
+        self.assertEqual(found[:2], ["dc:publisher", "column[a].dc:description"])
+        self.assertEqual(choices[0], imprint.KeyChoice(
+            "dc:publisher", "Publisher", "An entity responsible for making the resource "
+            "available.", "Template team", False))
+        self.assertEqual(found[-1], "acme:code")
+        self.assertEqual(choices[-1].group, "In this file")
+        for prefix in ("dc", "dcterms", "csvw"):
+            for term in imprint.load_vocabulary(prefix).terms:
+                with self.subTest(term=term.key()):
+                    self.assertIn(term.key(), found)
+        for key in ("author", "title", "qudt:hasUnit", "qudt:hasQuantityKind",
+                    "xmpRights:Owner"):
+            with self.subTest(key=key):
+                self.assertIn(key, found)
+        # Units and quantity kinds are values, not keys.
+        self.assertFalse([key for key in found if key.startswith(("unit:", "quantitykind:"))])
+        by_key = {choice.key: choice for choice in choices}
+        self.assertEqual(by_key["dc:title"].group,
+                         "Dublin Core Metadata Element Set, Version 1.1")
+        self.assertTrue(by_key["dc:title"].single)
+        self.assertEqual(by_key["author"].group, "Short names")
+        self.assertEqual(by_key["author"].definition,
+                         "Short for dc:creator.  An entity primarily responsible for making "
+                         "the resource.")
+        self.assertEqual(imprint.known_keys()[0].key, "title")
+
+    def test_every_offered_key_can_be_used(self):
+        for choice in self.choices():
+            with self.subTest(key=choice.key):
+                md = Metadata()
+                scope, key = parse_key(choice.key)
+                md.set(key, ["x"], scope)
+
+    def test_describe_key(self):
+        creator = "An entity primarily responsible for making the resource."
+        for raw, label, definition, single in [
+            ("dc:creator", "Creator", creator, False),
+            ("author", "Creator", "Short for dc:creator.  " + creator, False),
+            ("Author", "Creator", "Short for dc:creator.  " + creator, False),
+            ("dc:title", "Title", "A name given to the resource.", True),
+            ("column[air_temp].dc:title", "Title", "A name given to the resource.", True),
+            ("csvw:datatype", "datatype", None, False),
+            ("qudt:hasUnit", "unit", None, False),
+        ]:
+            with self.subTest(raw=raw):
+                found = imprint.describe_key(raw)
+                self.assertEqual((found.label, found.single), (label, single))
+                if definition is not None:
+                    self.assertEqual(found.definition, definition)
+        for raw in ("project", "acme:code", "dc:creater", "unit:DEG_C", "not a key", ""):
+            with self.subTest(raw=raw):
+                self.assertIsNone(imprint.describe_key(raw))
+        self.assertEqual(imprint.describe_key("dc:title").description(),
+                         "Title  A name given to the resource.  Holds one value.")
+        self.assertEqual(imprint.KeyChoice("acme:code").description(),
+                         "Can hold several values.")
+
+    def test_complete_key(self):
+        choices = self.choices()
+        for typed, expected, matches in [
+            ("dc:cre", "dc:creator", 1),
+            ("DC:CRE", "dc:creator", 1),
+            ("dc:creator", "dc:creator", 1),
+            ("auth", "author", 1),
+            ("dcterms:is", "dcterms:is", 7),
+            ("dcterms:isR", "dcterms:isRe", 3),
+            ("dcterms:accr", "dcterms:accrual", 3),
+            ("column[air_temp].dc:de", "column[air_temp].dc:description", 1),
+            ("column[a b].qudt:hasQ", "column[a b].qudt:hasQuantityKind", 1),
+            ("column[a \\] b].dc:cov", "column[a \\] b].dc:coverage", 1),
+            ("dc:", "dc:", 15),
+            ("zzz", "zzz", 0),
+            ("dc:zzz", "dc:zzz", 0),
+            ("", "", len(choices)),
+        ]:
+            with self.subTest(typed=typed):
+                result = imprint.complete_key(typed, choices)
+                self.assertEqual((result.text, len(result.matches)), (expected, matches))
+        scoped = [imprint.KeyChoice("column[air_temp].qudt:hasUnit"),
+                  imprint.KeyChoice("column[air_temp].dc:description")]
+        self.assertEqual(imprint.complete_key("col", scoped).text, "column[air_temp].")
+        self.assertEqual(imprint.complete_key("column[air_temp].q", scoped).text,
+                         "column[air_temp].qudt:hasUnit")
+
+    def test_suggest_key(self):
+        for typed, expected in [
+            ("dc:creater", "dc:creator"),
+            ("dc:Creator", "dc:creator"),
+            ("dc:license", "dcterms:license"),
+            ("dcterms:licence", "dcterms:license"),
+            ("csvw:titles", "csvw:title"),
+            ("column[air_temp].dc:titel", "column[air_temp].dc:title"),
+            ("contributer", "contributor"),
+            ("titel", "title"),
+            ("coverage", "dc:coverage"),
+            ("license", "dcterms:license"),
+            ("qudt:hasUnits", "qudt:hasUnit"),
+            ("dc:creator", None),
+            ("author", None),
+            ("project", None),
+            ("dc:zzzz", None),
+            ("schema:name", None),
+            ("acme:creater", None),
+            ("imprint:title", None),
+            ("", None),
+        ]:
+            with self.subTest(typed=typed):
+                self.assertEqual(imprint.suggest_key(typed), expected)
+
+    def test_near_miss_notes(self):
+        for typed, expected in [
+            ("dc:creater", "dc:creater is not a dc term; did you mean dc:creator?"),
+            ("dc:zzzz", "dc:zzzz is not a dc term (to list them: imprint terms dc)"),
+            ("contributer",
+             "contributer is stored as imprint:contributer; did you mean contributor?"),
+            ("column[a].coverage",
+             "column[a].coverage is stored as column[a].imprint:coverage; "
+             "did you mean column[a].dc:coverage?"),
+            ("qudt:hasUnits", "qudt:hasUnits: did you mean qudt:hasUnit?"),
+            ("dc:creator", None),
+            ("project", None),
+            ("schema:name", None),
+        ]:
+            with self.subTest(typed=typed):
+                self.assertEqual(keys.near_miss_note(typed), expected)
+
+    def test_unknown_prefix_error_suggests_a_close_prefix(self):
+        md = Metadata()
+        md.declare_prefix("acme", "http://acme.example/ns/")
+        for key, expected in [
+            ("dcterm:license", "unknown prefix 'dcterm': did you mean dcterms:license? "
+                               "Otherwise declare it first, e.g. "
+                               "imprint prefix FILE dcterm=http://example.org/ns/"),
+            ("acmee:code", "unknown prefix 'acmee': did you mean acme:code? Otherwise "
+                           "declare it first, e.g. "
+                           "imprint prefix FILE acmee=http://example.org/ns/"),
+            ("zzz:code", "unknown prefix 'zzz': declare it first, e.g. "
+                         "imprint prefix FILE zzz=http://example.org/ns/"),
+        ]:
+            with self.subTest(key=key):
+                with self.assertRaises(ImprintError) as caught:
+                    md.set(key, ["x"])
+                self.assertEqual(str(caught.exception), expected)
+
+    def test_set_stores_a_near_miss_and_says_so(self):
+        path = self.copy("sample.csv")
+        code, out, err = self.run_cli("set", path, "dc:creater=Jane", "title=T",
+                                      "contributer=Bob", "project=Apollo")
+        self.assertEqual((code, out), (0, ""))
+        self.assertEqual(err.splitlines(), [
+            "imprint: note: dc:creater is not a dc term; did you mean dc:creator?",
+            "imprint: note: contributer is stored as imprint:contributer; "
+            "did you mean contributor?",
+        ])
+        md = imprint.read(path)
+        self.assertEqual(md.get("dc:creater"), ["Jane"])
+        self.assertEqual(md.get("imprint:contributer"), ["Bob"])
+        code, _, err = self.run_cli("add", path, "dc:creater=Bob", "dc:creater=Al")
+        self.assertEqual(code, 0)
+        self.assertEqual(len(err.splitlines()), 1)
+        code, _, err = self.run_cli("set", path, "dc:creator=Jane")
+        self.assertEqual((code, err), (0, ""))
+        before = sha(path)
+        code, _, err = self.run_cli("set", path, "dcterm:license=x")
+        self.assertEqual(code, 2)
+        self.assertIn("did you mean dcterms:license?", err)
+        self.assertEqual(sha(path), before)
+
+    def test_complete_words(self):
+        path = self.csv_with_columns()
+        parser = build_parser()
+        for words, expected in [
+            (["se"], ["set"]),
+            (["l"], ["list", "ls"]),
+            (["--v"], ["--version"]),
+            (["set", ""], []),
+            (["set", path, "dc:cre"], ["dc:creator="]),
+            (["set", path, "DC:CRE"], ["dc:creator="]),
+            (["add", path, "auth"], ["author="]),
+            (["set", path, "--backup", "dc:cov"], ["dc:coverage="]),
+            (["set", path, "--prefix", "a=http://a/", "dc:cov"], ["dc:coverage="]),
+            (["set", path, "--prefix", "dc:cov"], []),
+            (["set", path, "column[air_temp].q"],
+             ["column[air_temp].qudt:hasUnit=", "column[air_temp].qudt:hasQuantityKind="]),
+            (["set", path, "column[x].dcterms:lic"], ["column[x].dcterms:license="]),
+            (["set", path, "dc:creator=Ja"], []),
+            (["set", "no-such-file.csv", "dcterms:lic"], ["dcterms:license="]),
+            (["set", path, "zzz"], []),
+            (["get", path, "column[p"], ["column[pressure].dc:description"]),
+            (["get", path, "dc:title", "dc"], []),
+            (["delete", path, "dc:title", "col"],
+             ["column[air_temp].qudt:hasUnit", "column[pressure].dc:description"]),
+            (["rm", path, "dc:"], ["dc:title"]),
+            (["get", "no-such-file.csv", ""], []),
+            (["list", path, "--"], ["--help", "--json", "--template"]),
+            (["set", path, "--"], ["--backup", "--help", "--prefix"]),
+            (["list", path, "--template", ""], ["dublin-core"]),
+            (["apply", path, "--template", "d"], ["dublin-core"]),
+            (["export", path, "--format", ""], ["turtle", "json", "lines"]),
+            (["export", path, "--format", "j"], ["json"]),
+            (["terms", ""], ["csvw", "dc", "dcterms", "quantitykind", "unit"]),
+            (["terms", "dc", ""], []),
+            (["help", "s"], ["syntax"]),
+            (["completion", ""], ["bash", "zsh", "powershell"]),
+            (["list", ""], []),
+            (["nosuch", ""], []),
+            ([], []),
+        ]:
+            with self.subTest(words=words):
+                self.assertEqual(completion.complete_words(words, parser), expected)
+
+    def test_split_line(self):
+        for line, expected in [
+            ("imprint set f.csv dc:cre", (["imprint", "set", "f.csv", "dc:cre"], False)),
+            ("imprint set f.csv ", (["imprint", "set", "f.csv", ""], False)),
+            ('imprint set "my file.csv" "column[a b].dc',
+             (["imprint", "set", "my file.csv", "column[a b].dc"], True)),
+            ("imprint set f.csv 'column[a].", (["imprint", "set", "f.csv", "column[a]."], True)),
+            ('imprint set f.csv "', (["imprint", "set", "f.csv", ""], True)),
+            ("imprint set my\\ file.csv t", (["imprint", "set", "my file.csv", "t"], False)),
+            ("", ([""], False)),
+        ]:
+            with self.subTest(line=line):
+                self.assertEqual(completion.split_line(line), expected)
+
+    def test_bash_line_gets_the_piece_after_the_last_word_break(self):
+        path = self.csv_with_columns()
+        parser = build_parser()
+        for line, breaks, expected in [
+            ("imprint set %s dc:cre" % path, BASH_WORD_BREAKS, ["creator="]),
+            ("imprint set %s dc:cre" % path, " \t\n", ["dc:creator="]),
+            ("imprint set %s aut" % path, BASH_WORD_BREAKS, ["author="]),
+            ('imprint set %s "column[x].dcterms:lic' % path, BASH_WORD_BREAKS,
+             ["column[x].dcterms:license="]),
+            ("imprint get %s column[p" % path, BASH_WORD_BREAKS,
+             ["column[pressure].dc:description"]),
+            ("imprint get %s column[pressure].dc:d" % path, BASH_WORD_BREAKS, ["description"]),
+            ("imprint help ", BASH_WORD_BREAKS, ["syntax", "examples", "template"]),
+            ("imprint se", BASH_WORD_BREAKS, ["set"]),
+        ]:
+            with self.subTest(line=line, breaks=breaks):
+                self.assertEqual(completion.complete_bash_line(line, breaks, parser), expected)
+
+    def test_complete_command_prints_candidates_and_never_fails(self):
+        path = self.csv_with_columns()
+        for argv, expected in [
+            (["complete", "--", "set", path, "dc:cre"], "dc:creator=\n"),
+            (["complete", "set", path, "dc:cre"], "dc:creator=\n"),
+            (["complete", "--", "list", path, "--te"], "--template\n"),
+            (["complete", "--bash-line", "imprint set %s dc:cre" % path, BASH_WORD_BREAKS],
+             "creator=\n"),
+            (["complete", "--", "nosuch", "--x"], ""),
+            (["complete"], ""),
+        ]:
+            with self.subTest(argv=argv):
+                self.assertEqual(self.run_cli(*argv), (0, expected, ""))
+
+    def test_completion_scripts(self):
+        self.assertEqual(completion.shell_names(), ["bash", "zsh", "powershell"])
+        for shell, expected in [("bash", "complete -o default -F _imprint_complete imprint"),
+                                ("zsh", "#compdef imprint"),
+                                ("powershell", "Register-ArgumentCompleter")]:
+            with self.subTest(shell=shell):
+                script = imprint.completion_script(shell)
+                self.assertIn(expected, script)
+                self.assertIn("imprint complete", script)
+                self.assertEqual(self.run_cli("completion", shell), (0, script, ""))
+        with self.assertRaises(ImprintError) as caught:
+            imprint.completion_script("fish")
+        self.assertEqual(str(caught.exception),
+                         "no completion script for 'fish' (shells: bash, zsh, powershell)")
+        code, out, err = self.run_cli("completion", "fish")
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("no completion script for 'fish'", err)
+
+    def command_on_path(self):
+        """A folder holding an `imprint` command that runs this source tree."""
+        folder = os.path.join(self.dir, "bin")
+        os.makedirs(folder, exist_ok=True)
+        command = os.path.join(folder, "imprint")
+        with open(command, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write('#!/bin/sh\nPYTHONPATH="%s" exec "%s" -m imprint "$@"\n'
+                         % (ROOT, sys.executable))
+        os.chmod(command, 0o755)
+        return dict(os.environ, PATH=folder + os.pathsep + os.environ["PATH"], HOME=self.dir)
+
+    @unittest.skipUnless(os.name == "posix" and shutil.which("bash"), "bash not available")
+    def test_bash_script_completes_in_bash(self):
+        path = self.csv_with_columns()
+        script = ('eval "$(imprint completion bash)"\n'
+                  'COMP_LINE=$1; COMP_POINT=${#1}\n'
+                  '_imprint_complete 2>/dev/null\n'
+                  'printf "%s\\n" "${COMPREPLY[@]}"\n'
+                  'complete -p imprint\n')
+        registered = "complete -o default -F _imprint_complete imprint"
+        for line, expected in [
+            ("imprint set %s dc:cre" % path, ["creator=", registered]),
+            ("imprint set %s dcterms:isR" % path,
+             ["isReferencedBy=", "isReplacedBy=", "isRequiredBy=", registered]),
+            ('imprint get %s "column[p' % path, ["column[pressure].dc:description", registered]),
+            ("imprint help s", ["syntax", registered]),
+        ]:
+            with self.subTest(line=line):
+                result = subprocess.run(["bash", "--norc", "--noprofile", "-c", script, "bash",
+                                         line], env=self.command_on_path(), cwd=self.dir,
+                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.decode("utf-8").splitlines(), expected)
+
+    @unittest.skipUnless(os.name == "posix" and shutil.which("zsh"), "zsh not available")
+    def test_zsh_script_loads_in_zsh(self):
+        dump = os.path.join(self.dir, "zcompdump")
+        script = ('autoload -Uz compinit && compinit -u -d "$1" && '
+                  'eval "$(imprint completion zsh)" && print -r -- "$_comps[imprint]"')
+        result = subprocess.run(["zsh", "-f", "-c", script, "zsh", dump],
+                                env=self.command_on_path(), cwd=self.dir,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.decode("utf-8"), "_imprint\n")
 
 
 class WindowLogicTests(Base):
@@ -1676,6 +2033,186 @@ class WindowLogicTests(Base):
         self.assertEqual([topic for topic, _ in gui.HELP_BUTTONS],
                          [topic for topic, _ in imprint.help_topics()])
         self.assertEqual(len({label for _, label in gui.HELP_BUTTONS}), len(gui.HELP_BUTTONS))
+
+    def test_key_list_narrows_as_the_key_is_typed(self):
+        _, editor = self.open()
+        choices = editor.key_choices()
+        self.assertEqual(choices, imprint.known_keys(editor.template, editor.md))
+        self.assertEqual(gui.filter_choices("", choices), choices)
+        for typed, expected in [
+            ("dc:cov", ["dc:coverage"]),
+            ("DC:COV", ["dc:coverage"]),
+            ("creat", ["dc:creator", "author", "creator", "dcterms:created",
+                       "dcterms:creator"]),
+            ("column[pressure].dc:cov", ["dc:coverage"]),
+            ("  dc:cov ", ["dc:coverage"]),
+            ("acme:thing", []),
+        ]:
+            with self.subTest(typed=typed):
+                self.assertEqual([c.key for c in gui.filter_choices(typed, choices)], expected)
+        groups = gui.grouped_choices(choices)
+        self.assertEqual([name for name, _ in groups], [
+            "Template dublin-core", "Short names", "DCMI Metadata Terms",
+            "CSVW Namespace Vocabulary Terms", "Other well-known keys", "In this file"])
+        self.assertEqual(sum(len(members) for _, members in groups), len(choices))
+        self.assertEqual([c.key for c in groups[-1][1]], ["column[air_temp].qudt:hasUnit"])
+
+    def test_tab_completes_then_steps_through_the_matches(self):
+        _, editor = self.open()
+        choices = editor.key_choices()
+        for typed, presses in [
+            ("dc:cre", ["dc:creator", None, None]),
+            ("dcterms:isR", ["dcterms:isRe", "dcterms:isReferencedBy", "dcterms:isReplacedBy",
+                             "dcterms:isRequiredBy", "dcterms:isReferencedBy"]),
+            ("dcterms:date", ["dcterms:dateAccepted", "dcterms:dateCopyrighted",
+                              "dcterms:dateSubmitted", "dcterms:date",
+                              "dcterms:dateAccepted"]),
+            ("column[a].dcterms:isRe", ["column[a].dcterms:isReferencedBy",
+                                        "column[a].dcterms:isReplacedBy"]),
+            ("zzz", [None, None]),
+            ("acme:thing", [None]),
+        ]:
+            with self.subTest(typed=typed):
+                completer = gui.KeyCompleter(choices)
+                text, seen = typed, []
+                for _ in presses:
+                    result = completer.press(text)
+                    seen.append(result)
+                    text = result or text
+                self.assertEqual(seen, presses)
+        # The list keeps matching what was typed while Tab steps through the matches.
+        completer = gui.KeyCompleter(choices)
+        self.assertEqual(completer.listing_text("dcterms:isRe"), "dcterms:isRe")
+        first = completer.press("dcterms:isRe")
+        self.assertEqual(completer.listing_text(first), "dcterms:isRe")
+        # Typing anything ends the stepping: the next Tab starts from the new text.
+        self.assertEqual(completer.listing_text(first + "x"), first + "x")
+        self.assertEqual(completer.press("dc:cov"), "dc:coverage")
+
+    def test_picked_key_keeps_a_typed_scope(self):
+        coverage = imprint.KeyChoice("dc:coverage")
+        scoped = imprint.KeyChoice("column[a].dc:title")
+        for typed, choice, expected in [
+            ("", coverage, "dc:coverage"),
+            ("dc:cr", coverage, "dc:coverage"),
+            ("column[air_temp].cov", coverage, "column[air_temp].dc:coverage"),
+            ("column[air_temp].", scoped, "column[a].dc:title"),
+        ]:
+            with self.subTest(typed=typed):
+                self.assertEqual(gui.picked_key(typed, choice), expected)
+
+    def test_key_description(self):
+        _, editor = self.open()
+        choices = editor.key_choices()
+        for typed, expected in [
+            ("", ""),
+            ("dc:title", "Title  A name given to the resource.  Holds one value."),
+            ("dc:cov", "Press Tab for dc:coverage."),
+            ("dcterms:is", "7 known keys start with this. Press Tab to complete it as far "
+                           "as they agree, and again to step through them."),
+            ("dc:creater", "dc:creater is not a dc term; did you mean dc:creator?"),
+            ("acme:thing", ""),
+            ("project", ""),
+        ]:
+            with self.subTest(typed=typed):
+                self.assertEqual(gui.key_description(typed, choices), expected)
+        self.assertEqual(gui.key_description("dc:cov"),
+                         "dc:cov is not a dc term (to list them: imprint terms dc)")
+
+    def listed_keys(self, dialog):
+        return [dialog.key_list.item(row, "text")
+                for group in dialog.key_list.get_children()
+                for row in dialog.key_list.get_children(group)]
+
+    def test_window_add_dialog_offers_completes_and_picks_keys(self):
+        try:
+            from imprint import gui_window
+            import tkinter
+        except ImportError:
+            self.skipTest("Tkinter is not installed")
+        path, _ = self.open()
+        try:
+            app = gui_window.App(path, gui.StepTimer(False), load_template())
+        except tkinter.TclError as exc:
+            self.skipTest("no display: %s" % exc)
+        self.addCleanup(app.destroy)
+        app.update()
+        choices = app.editor.key_choices()
+        dialog = gui_window.EntryDialog(app, app.timer, "Add metadata", choices=choices)
+        dialog.update()
+        self.assertEqual(self.listed_keys(dialog), [choice.key for choice in choices])
+        self.assertEqual(dialog.description.get(), "")
+        # Typing narrows the list; Tab completes and never leaves the key box.
+        dialog.key_var.set("dc:cov")
+        self.assertEqual(self.listed_keys(dialog), ["dc:coverage"])
+        self.assertEqual(dialog.description.get(), "Press Tab for dc:coverage.")
+        dialog.key_entry.focus_force()
+        dialog.update()
+        dialog.key_entry.event_generate("<Tab>")
+        dialog.update()
+        self.assertEqual(dialog.key_var.get(), "dc:coverage")
+        self.assertIs(dialog.focus_get(), dialog.key_entry)
+        self.assertTrue(dialog.description.get().startswith("Coverage  The spatial"))
+        # With nothing left to complete it changes nothing and stays in the key box.
+        dialog.key_entry.event_generate("<Tab>")
+        dialog.update()
+        self.assertEqual(dialog.key_var.get(), "dc:coverage")
+        self.assertIs(dialog.focus_get(), dialog.key_entry)
+        # Several matches: Tab goes as far as they agree, then steps through them
+        # and round again, while the list keeps showing all of them.
+        dialog.key_var.set("dcterms:isR")
+        stepped = []
+        for _ in range(5):
+            dialog.key_entry.event_generate("<Tab>")
+            dialog.update()
+            stepped.append(dialog.key_var.get())
+        self.assertEqual(stepped, ["dcterms:isRe", "dcterms:isReferencedBy",
+                                   "dcterms:isReplacedBy", "dcterms:isRequiredBy",
+                                   "dcterms:isReferencedBy"])
+        self.assertIs(dialog.focus_get(), dialog.key_entry)
+        self.assertEqual(self.listed_keys(dialog), ["dcterms:isReferencedBy",
+                                                    "dcterms:isReplacedBy",
+                                                    "dcterms:isRequiredBy"])
+        self.assertEqual(dialog.key_list.item(dialog.key_list.selection()[0], "text"),
+                         "dcterms:isReferencedBy")
+        self.assertTrue(dialog.description.get().startswith("Is Referenced By  "))
+        # Enter in the key box goes on to the value.
+        dialog.key_entry.event_generate("<Return>")
+        dialog.update()
+        self.assertIs(dialog.focus_get(), dialog.text)
+        dialog.key_entry.focus_force()
+        dialog.update()
+        # A key can be picked from the list without typing its name.
+        dialog.key_var.set("")
+        dialog._enter_list()
+        dialog.update()
+        self.assertIs(dialog.focus_get(), dialog.key_list)
+        self.assertEqual(dialog.description.get(),
+                         "Title  A name given to the resource.  Holds one value.")
+        dialog._pick()
+        dialog.update()
+        self.assertEqual(dialog.key_var.get(), "dc:title")
+        self.assertIs(dialog.focus_get(), dialog.text)
+        # Anything else can still be typed by hand.
+        dialog.key_var.set("project")
+        self.assertEqual(self.listed_keys(dialog), [])
+        self.assertEqual(dialog.description.get(), "")
+        dialog.key_var.set("dc:creater")
+        self.assertEqual(dialog.description.get(),
+                         "dc:creater is not a dc term; did you mean dc:creator?")
+        dialog.text.insert("1.0", "Jane")
+        dialog._ok()
+        self.assertEqual(dialog.result, ("dc:creater", "Jane"))
+        app.editor.add(*dialog.result)
+        self.assertEqual(app.editor.md.get("dc:creater"), ["Jane"])
+        # Editing an existing entry shows what its key means and offers no list.
+        edit = gui_window.EntryDialog(app, app.timer, "Edit metadata", "dc:title", "A title")
+        edit.update()
+        self.assertEqual(edit.description.get(),
+                         "Title  A name given to the resource.  Holds one value.")
+        self.assertTrue(edit.key_entry.instate(["readonly"]))
+        self.assertFalse(hasattr(edit, "key_list"))
+        edit.destroy()
 
     def test_window_help_button_shows_the_help(self):
         try:

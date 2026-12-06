@@ -15,6 +15,7 @@ entry, used on the command line and in the text-file block, is
 """
 from __future__ import annotations
 
+import difflib
 import re
 from dataclasses import dataclass
 from typing import Iterable, List, Optional, Tuple, Dict
@@ -142,6 +143,18 @@ def parse_key(text: str) -> Tuple[Scope, str]:
     return None, normalise_key(text)
 
 
+def split_scope(text: str) -> Tuple[str, str]:
+    """Split a key as typed into its scope text and the rest.
+
+    'column[air_temp].dc:de' gives ('column[air_temp].', 'dc:de'); a key with
+    no scope gives ('', text).  Nothing is checked or normalised.
+    """
+    m = _SCOPED_RE.match(text)
+    if not m:
+        return "", text
+    return text[:m.start("rest")], m.group("rest")
+
+
 def format_key(scope: Scope, key: str) -> str:
     if scope is None:
         return key
@@ -217,9 +230,19 @@ class Metadata:
             self.prefixes[prefix] = KNOWN_PREFIXES[prefix]
             return
         raise ImprintError(
-            "unknown prefix %r: declare it first, e.g. "
-            "imprint prefix FILE %s=http://example.org/ns/" % (prefix, prefix)
+            "unknown prefix %r: %sdeclare it first, e.g. "
+            "imprint prefix FILE %s=http://example.org/ns/"
+            % (prefix, self._prefix_hint(key), prefix)
         )
+
+    def _prefix_hint(self, key: str) -> str:
+        """'did you mean ...? Otherwise ' when the key's prefix is close to a usable one."""
+        prefix, _, name = key.partition(":")
+        usable = sorted(set(self.prefixes) | set(KNOWN_PREFIXES))
+        close = difflib.get_close_matches(prefix, usable, n=1, cutoff=0.75)
+        if not close:
+            return ""
+        return "did you mean %s:%s? Otherwise " % (close[0], name)
 
     def _ensure_value_prefix(self, value: str) -> None:
         """Auto-declare a well-known prefix used in a value such as 'unit:DEG_C'."""

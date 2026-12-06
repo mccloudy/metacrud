@@ -46,7 +46,18 @@ imprint formats                       supported formats
 imprint terms  [PREFIX] [--json]      the bundled vocabularies, or the terms of one
 imprint gui    [FILE]                 open the window
 imprint help   [TOPIC] [--markdown]   the guide, worked examples, a starter template
+imprint completion SHELL              a Tab-completion script: bash, zsh or powershell
 ```
+
+**Help with keys.** You can type any key, but you do not have to remember
+them. In the window, the Add dialog lists the known keys as you type, shows
+what each means, and completes a half-typed key when you press Tab. On the
+command line, Tab completes commands, options and keys once completion is
+loaded for your shell: `eval "$(imprint completion bash)"` (or `zsh`), or in
+PowerShell `imprint completion powershell | Out-String | Invoke-Expression`.
+The Linux installer sets it up for bash and zsh. A key that looks like a slip
+is stored as typed with a note (`dc:creater is not a dc term; did you mean
+dc:creator?`), and an unknown prefix is refused with the nearest known one.
 
 `set`, `add`, `delete`, `clear`, `prefix`, `apply` and `copy` accept `--backup`
 to keep the original as `FILE.bak`.
@@ -210,6 +221,7 @@ unzip -p report.docx docProps/core.xml docProps/custom.xml
 | `tests/` | Test suite and sample files ([README](tests/README.md)) |
 | `integration/` | Right-click installers for Windows and Linux ([README](integration/README.md)) |
 | `build.py` | Builds `dist/imprint.pyz` |
+| `imprint/shell/` | The Tab-completion scripts for bash, zsh and PowerShell, as printed by `imprint completion` |
 | `imprint/help/` | The guide, the worked examples and the starter template, as shown by `imprint help` |
 | `docs/examples/` | The files the worked examples act on, before and after ([README](docs/examples/README.md)) |
 | `tools/` | Development scripts: `build_vocabularies.py` regenerates the bundled vocabulary indexes |

@@ -5,12 +5,16 @@ Public API:
     from imprint import load_template, Template, TemplateField
     from imprint import load_vocabulary, vocabulary_names, find_term, Vocabulary, Term
     from imprint import help_text, help_topics
+    from imprint import known_keys, describe_key, complete_key, suggest_key, KeyChoice
+    from imprint import completion_script
 """
 from .model import Metadata, Entry, ImprintError, parse_key, format_key
 from .registry import handler_for, read, write, supported_formats
 from .template import Template, TemplateField, load_template
 from .vocabulary import Term, Vocabulary, find_term, load_vocabulary, vocabulary_names
 from .guide import help_text, help_topics
+from .keys import KeyChoice, complete_key, describe_key, known_keys, suggest_key
+from .completion import completion_script
 
 __version__ = "1.2.0"
 __all__ = [
@@ -18,5 +22,7 @@ __all__ = [
     "handler_for", "read", "write", "supported_formats",
     "Template", "TemplateField", "load_template",
     "Term", "Vocabulary", "find_term", "load_vocabulary", "vocabulary_names",
-    "help_text", "help_topics", "__version__",
+    "help_text", "help_topics",
+    "KeyChoice", "complete_key", "describe_key", "known_keys", "suggest_key",
+    "completion_script", "__version__",
 ]

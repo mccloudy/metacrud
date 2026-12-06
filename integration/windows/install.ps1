@@ -58,3 +58,5 @@ if ($AddToPath) {
 Write-Host "Installed to $dir"
 Write-Host "Command:  `"$dir\imprint.cmd`" list <file>"
 Write-Host 'Right-click any file and choose "Show metadata".'
+Write-Host 'Tab completion in PowerShell: add this line to your profile (notepad $PROFILE):'
+Write-Host '  imprint completion powershell | Out-String | Invoke-Expression'
