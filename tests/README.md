@@ -21,6 +21,7 @@ folders.
 | `CliTests` | The same operations through the `imprint` command; every command and option parses |
 | `TemplateTests` | Template files parse or are refused with the line number; missing fields are reported without changing any sample file; suggested values are applied only where a value is lacking |
 | `VocabularyTests` | The bundled vocabularies record their source, version and licence and hold the expected terms; `imprint terms`; the single-file build carries them; the generator script on small samples |
+| `GuideTests` | `imprint help`; every command shown in the guide and the worked examples is run on copies of `docs/examples/before/` and must print what the text shows; the results match `docs/examples/after/`; every vocabulary term the help names exists; the starter template is valid |
 | `WindowLogicTests` | The window's editing logic without a display; the window itself when Tkinter and a display are present |
 | `IndependentParserTests` | Tagged files open in other libraries and show the values |
 

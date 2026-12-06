@@ -12,6 +12,8 @@ import importlib
 import io
 import json
 import os
+import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -23,6 +25,7 @@ import zipfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 FIXTURES = os.path.join(ROOT, "tests", "fixtures")
+EXAMPLES = os.path.join(ROOT, "docs", "examples")
 
 import imprint                                    # noqa: E402
 from imprint import Metadata, ImprintError, parse_key   # noqa: E402
@@ -754,6 +757,9 @@ class CliTests(Base):
             (["formats"], {"command": "formats"}),
             (["terms"], {"prefix": None, "json": False}),
             (["terms", "dc", "--json"], {"prefix": "dc", "json": True}),
+            (["help"], {"command": "help", "topic": None}),
+            (["help", "syntax"], {"topic": "syntax", "markdown": False}),
+            (["help", "examples", "--markdown"], {"topic": "examples", "markdown": True}),
             (["gui"], {"file": None, "debug": False, "template": None}),
             (["gui", "f", "--debug"], {"file": "f", "debug": True}),
         ]:
@@ -1255,7 +1261,10 @@ class VocabularyTests(Base):
 
     def test_single_file_build_carries_the_vocabularies(self):
         target = build.build(os.path.join(self.dir, "out", "imprint.pyz"))
-        for argv, expected in ((["terms", "dc"], "dc:title"), (["terms", "unit"], "unit:DEG_C")):
+        for argv, expected in ((["terms", "dc"], "dc:title"), (["terms", "unit"], "unit:DEG_C"),
+                               (["help", "syntax"], "THE IMPRINT GUIDE\n=================\n"),
+                               (["help", "syntax", "--markdown"], "# The imprint guide\n"),
+                               (["help", "template"], "dc:title")):
             with self.subTest(argv=argv):
                 result = subprocess.run([sys.executable, target] + argv, cwd=self.dir,
                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -1336,6 +1345,223 @@ class VocabularyTests(Base):
             generator.build_document(source, other_date)
         self.assertIn("dated " + source.version, str(caught.exception))
         self.assertIn("2001-01-01", str(caught.exception))
+
+
+def console_blocks(text):
+    """The console blocks of a help document: a list of (command, expected output) pairs.
+
+    A console block is fenced with ```console.  A line starting with "$ " is a
+    command; the lines after it, up to the next command, are its output.
+    """
+    pairs, inside = [], False
+    for line in text.splitlines():
+        if line.startswith("```"):
+            inside = line == "```console"
+        elif inside and line.startswith("$ "):
+            pairs.append((line[2:], ""))
+        elif inside:
+            command, output = pairs[-1]
+            pairs[-1] = (command, output + line + "\n")
+    return pairs
+
+
+def markdown_headings(text):
+    """The headings of a Markdown document, in order, leaving out code blocks."""
+    headings, inside = [], False
+    for line in text.splitlines():
+        if line.startswith("```"):
+            inside = not inside
+        elif not inside and line.startswith("#"):
+            headings.append(line.lstrip("#").strip())
+    return headings
+
+
+def split_command(command):
+    """Split a documented command into (imprint arguments, grep text, file to write).
+
+    The documents use two pieces of shell: `| grep -F TEXT` keeps the lines
+    containing TEXT, and `> NAME` saves the output in a file.
+    """
+    words = shlex.split(command)
+    target = None
+    if ">" in words:
+        at = words.index(">")
+        (target,) = words[at + 1:]
+        words = words[:at]
+    wanted = None
+    if "|" in words:
+        at = words.index("|")
+        grep, flag, wanted = words[at + 1:]
+        if (grep, flag) != ("grep", "-F"):
+            raise ValueError("only `| grep -F TEXT` is understood: %s" % command)
+        words = words[:at]
+    if words[0] != "imprint":
+        raise ValueError("not an imprint command: %s" % command)
+    return words[1:], wanted, target
+
+
+class GuideTests(Base):
+    """The built-in help, and that every command it shows does what it says."""
+
+    DOCUMENTS = ("syntax", "examples")
+    EXAMPLE_FILES = ("report.docx", "weather.csv", "ingest.py", "photo.jpg")
+
+    def example_folder(self):
+        """A temporary folder holding the starting files the documents work on."""
+        folder = os.path.join(self.dir, "examples")
+        shutil.copytree(os.path.join(EXAMPLES, "before"), folder)
+        shutil.copyfile(os.path.join(EXAMPLES, "team.template"),
+                        os.path.join(folder, "team.template"))
+        return folder
+
+    def run_documented(self, folder, command):
+        """Run one documented command on the files in folder; return what it prints."""
+        argv, wanted, target = split_command(command)
+        argv = [os.path.join(folder, word) if os.path.exists(os.path.join(folder, word))
+                else word for word in argv]
+        _, out, err = self.run_cli(*argv)
+        if wanted is not None:
+            out = "".join(line for line in out.splitlines(True) if wanted in line)
+        if target is not None:
+            with open(os.path.join(folder, target), "w", encoding="utf-8", newline="") as fh:
+                fh.write(out)
+            out = ""
+        return out + err
+
+    def run_document(self, topic):
+        """Run every command of one help document, checking each output; return the folder."""
+        folder = self.example_folder()
+        pairs = console_blocks(imprint.help_text(topic, markdown=True))
+        self.assertTrue(pairs, "%s shows no commands" % topic)
+        for command, expected in pairs:
+            with self.subTest(topic=topic, command=command):
+                self.assertEqual(self.run_documented(folder, command), expected)
+        return folder
+
+    def test_every_command_in_the_guide_does_what_it_shows(self):
+        self.run_document("syntax")
+
+    def test_the_examples_turn_the_before_files_into_the_after_files(self):
+        folder = self.run_document("examples")
+        for name in self.EXAMPLE_FILES:
+            with self.subTest(name=name):
+                made = os.path.join(folder, name)
+                kept = os.path.join(EXAMPLES, "after", name)
+                self.assertEqual(imprint.read(made).lines(), imprint.read(kept).lines())
+                self.assertNotEqual(sha(made), sha(os.path.join(EXAMPLES, "before", name)))
+        for name in ("weather.csv", "ingest.py"):
+            with self.subTest(name=name, check="bytes"):
+                self.assertEqual(rb(os.path.join(folder, name)),
+                                 rb(os.path.join(EXAMPLES, "after", name)))
+
+    def test_terms_named_in_the_help_exist(self):
+        bundled = "|".join(imprint.vocabulary_names())
+        for topic, _ in imprint.help_topics():
+            named = set(re.findall(r"\b(?:%s):[A-Za-z][A-Za-z0-9_-]*" % bundled,
+                                   imprint.help_text(topic)))
+            self.assertTrue(named, topic)
+            for key in sorted(named):
+                with self.subTest(topic=topic, key=key):
+                    self.assertIsNotNone(imprint.find_term(key))
+
+    def test_help_topics_and_text(self):
+        self.assertEqual([name for name, _ in imprint.help_topics()],
+                         ["syntax", "examples", "template"])
+        for name, description in imprint.help_topics():
+            with self.subTest(topic=name):
+                self.assertTrue(description)
+                for markdown, argv in ((False, ["help", name]),
+                                       (True, ["help", name, "--markdown"])):
+                    text = imprint.help_text(name, markdown=markdown)
+                    self.assertTrue(text.endswith("\n"))
+                    self.assertNotIn("\r", text)
+                    self.assertEqual(self.run_cli(*argv), (0, text, ""))
+        self.assertEqual(imprint.help_text("template"),
+                         imprint.help_text("template", markdown=True))
+        with self.assertRaises(ImprintError) as caught:
+            imprint.help_text("nosuch")
+        self.assertIn("syntax, examples, template", str(caught.exception))
+
+    def test_help_is_plain_text_unless_markdown_is_asked_for(self):
+        for topic in self.DOCUMENTS:
+            source = imprint.help_text(topic, markdown=True)
+            plain = imprint.help_text(topic)
+            with self.subTest(topic=topic):
+                self.assertIn("```console\n", source)
+                self.assertTrue(source.startswith("# "))
+                for mark in ("```", "**", "|---", "\n#", "]("):
+                    self.assertNotIn(mark, plain, mark)
+                self.assertNotIn("\x1b", plain)
+                # Every command and every line of its output is there, indented.
+                for command, output in console_blocks(source):
+                    shown = "".join("    " + line if line.strip() else line
+                                    for line in ("$ " + command + "\n" + output).splitlines(True))
+                    self.assertIn(shown, plain)
+                # Prose and tables fit an 80-column terminal; only command output may be wider.
+                wide = [line for line in plain.splitlines()
+                        if len(line) > 78 and not line.startswith("    ")]
+                self.assertEqual(wide, [])
+
+    def test_plain_text_and_markdown_help_have_the_same_sections(self):
+        # The plain text is made from the Markdown, so a section added to one
+        # is in the other.
+        for topic in self.DOCUMENTS:
+            headings = markdown_headings(imprint.help_text(topic, markdown=True))
+            plain = imprint.help_text(topic).splitlines()
+            underlined = [plain[at - 1] for at, line in enumerate(plain)
+                          if at and line and set(line) <= set("=-~")
+                          and len(line) == len(plain[at - 1])]
+            with self.subTest(topic=topic):
+                self.assertGreater(len(headings), 4)
+                self.assertEqual([heading.lower() for heading in underlined],
+                                 [heading.lower() for heading in headings])
+
+    def test_plain_text_lays_out_headings_code_and_tables(self):
+        from_markdown = imprint.guide.plain_text("\n".join([
+            "# The title", "", "## A **bold** section", "", "### Detail", "",
+            "See [the guide](help/guide.md), and `code` stays.", "",
+            "```text", "kept  as | typed **here**", "```", "",
+            "| Key | Means |", "|---|---|", "| `a` | first |", "| `bb` | second |", "",
+            "| Kind | Where it is kept |", "|---|---|",
+            "| Photos | " + "a long explanation " * 5 + "|", "| PDF | short |", ""]))
+        self.assertEqual(from_markdown, "\n".join([
+            "THE TITLE", "=========", "", "A bold section", "--------------", "",
+            "Detail", "~~~~~~", "",
+            "See the guide, and `code` stays.", "",
+            "    kept  as | typed **here**", "",
+            "Key   Means", "----  ------", "`a`   first", "`bb`  second", "",
+            "Photos",
+            "    Where it is kept: a long explanation a long explanation a long explanation",
+            "      a long explanation a long explanation",
+            "",
+            "PDF",
+            "    Where it is kept: short", ""]))
+
+    def test_help_command_lists_topics_and_refuses_unknown_ones(self):
+        code, out, err = self.run_cli("help")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual([line.split()[:3] for line in out.splitlines()],
+                         [["imprint", "help", name] for name, _ in imprint.help_topics()])
+        code, out, err = self.run_cli("help", "nosuch")
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("no help topic 'nosuch'", err)
+
+    def test_starter_template_is_a_valid_template(self):
+        path = os.path.join(self.dir, "starter.template")
+        with open(path, "w", encoding="utf-8", newline="") as fh:
+            fh.write(imprint.help_text("template"))
+        template = load_template(path)
+        self.assertEqual([field.label() for field in template.fields],
+                         ["dc:title", "dc:creator", "dc:description", "dc:date"])
+        self.assertEqual([field.suggestion for field in template.fields], ["", "", "", ""])
+        # Every commented-out example line is valid once its "# " is removed.
+        lines = imprint.help_text("template").splitlines()
+        examples = [line[2:] for line in lines
+                    if re.match(r"# (@prefix |[A-Za-z\[\]_.]+:[A-Za-z]+ = )", line)]
+        self.assertEqual(len(examples), 6)
+        uncommented = Template.from_lines("starter", examples)
+        self.assertEqual(len(uncommented.fields), 5)
+        self.assertEqual(uncommented.prefixes, {"acme": "http://acme.example/ns/"})
 
 
 class WindowLogicTests(Base):

@@ -1,0 +1,29 @@
+# ---imprint 1.0---
+# @prefix dc = http://purl.org/dc/elements/1.1/
+# @prefix dcterms = http://purl.org/dc/terms/
+# @prefix csvw = http://www.w3.org/ns/csvw#
+# @prefix qudt = http://qudt.org/schema/qudt/
+# @prefix unit = http://qudt.org/vocab/unit/
+# @prefix acme = http://acme.example/ns/
+# dc:title = Station 12 weather observations
+# dc:creator = Jane Doe
+# dcterms:license = https://creativecommons.org/licenses/by/4.0/
+# column[timestamp].dc:description = Start of the hour, UTC
+# column[timestamp].csvw:datatype = dateTime
+# column[air_temp].dc:description = Air temperature at 2 m
+# column[air_temp].qudt:hasUnit = unit:DEG_C
+# column[air_temp].csvw:datatype = decimal
+# column[wind_speed].dc:description = Mean wind speed at 10 m
+# column[wind_speed].qudt:hasUnit = unit:M-PER-SEC
+# column[wind_speed].csvw:datatype = decimal
+# column[pressure].dc:description = Pressure at station level
+# column[pressure].qudt:hasUnit = unit:HectoPA
+# column[pressure].csvw:datatype = decimal
+# dc:publisher = Example Weather Service
+# dc:rights = CC BY 4.0
+# acme:reviewed = no
+# ---end---
+timestamp,air_temp,wind_speed,pressure
+2026-12-01T00:00:00Z,-3.2,4.1,1013.6
+2026-12-01T01:00:00Z,-3.9,3.7,1013.9
+2026-12-01T02:00:00Z,-4.4,5.0,1014.2

@@ -10,6 +10,8 @@ The application code. Standard library only.
 | `export.py` | Converts metadata to Turtle and JSON |
 | `template.py` | Templates: the fields a file is expected to have, and their suggested values |
 | `vocabulary.py` | The bundled vocabularies: what the terms of Dublin Core, CSV on the Web and QUDT are |
+| `guide.py` | The built-in help: reads the guide, the worked examples and the starter template, and turns their Markdown into plain text for the terminal |
+| `help/` | Those texts: `guide.md`, `examples.md`, `starter.template` |
 | `vocabularies/` | The bundled indexes, one JSON file per prefix; generated, not edited by hand |
 | `cli.py` | The `imprint` command |
 | `gui.py` | The window's entry point (`imprint gui`) and its editing logic, which needs no Tkinter |
@@ -75,6 +77,20 @@ for prefix in imprint.vocabulary_names():          # csvw, dc, dcterms, quantity
     print(vocabulary.title, vocabulary.version, vocabulary.licence, len(vocabulary.terms))
 ```
 
+The built-in help is available as text:
+
+```python
+for topic, description in imprint.help_topics():   # syntax, examples, template
+    print(topic, description)
+guide = imprint.help_text("syntax")                # the guide, as plain text
+source = imprint.help_text("syntax", markdown=True)  # the Markdown it is written in
+```
+
+There is one copy of each help text, in `help/`, written in Markdown. The
+plain text for the terminal is made from it by `plain_text` in `guide.py`, so
+the two versions always have the same sections and wording. To change the
+help, edit the Markdown; never keep a separate terminal version.
+
 `value` is what the vocabulary says a property expects: `text`, a `date`, a
 `resource` (something described in its own right, such as a person or a
 licence, given by name or IRI), or empty where the vocabulary does not say.
@@ -97,6 +113,9 @@ To move to a newer release, change the version and address in the script's
 table in the top-level README, and commit the JSON files.
 
 ## Key syntax
+
+A short reference. [The guide](help/guide.md) explains the same things step by
+step, with examples.
 
 | Form | Meaning |
 |---|---|
