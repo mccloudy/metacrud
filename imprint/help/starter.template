@@ -1,0 +1,40 @@
+# A starter template for imprint.
+#
+# A template lists the fields every file of some kind should have. It never
+# changes a file by itself: it shows which fields are still missing, and can
+# suggest values for them.
+#
+# Save this text and edit it:
+#     imprint help template > team.template
+# Use it:
+#     imprint list  FILE --template team.template     show what is missing
+#     imprint apply FILE --template team.template     write the suggested values
+#     imprint gui   FILE --template team.template     the same, in the window
+#
+# The rules:
+#   - A line starting with # is a comment.
+#   - A key on its own is a field that should be filled in.
+#   - "key = value" also suggests a value. A suggestion is only stored in a
+#     file when someone asks for it, and never replaces a value already there.
+#   - List each key once.
+#   - `imprint help syntax` explains keys and prefixes.
+
+# Fields to fill in for every file.
+dc:title
+dc:creator
+dc:description
+dc:date
+
+# Fields that usually have the same value. Remove the leading "# " and put
+# your own value after the "=".
+# dc:publisher = Example Ltd
+# dc:rights = Copyright Example Ltd. All rights reserved.
+# dc:language = en
+
+# A field of your own. A prefix that imprint does not already know has to be
+# declared first, with the address your organisation uses for its own terms.
+# @prefix acme = http://acme.example/ns/
+# acme:reviewed = no
+
+# A field about one column of a table.
+# column[air_temp].qudt:hasUnit = unit:DEG_C

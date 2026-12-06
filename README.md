@@ -7,6 +7,12 @@ gives the same view of all of them.
 
 Needs Python 3.8 or later (tested on 3.13). No packages to install.
 
+New to this? Read [the guide](imprint/help/guide.md): it goes from a first
+labelled file to a data table with units and a template for a team, and
+[the worked examples](imprint/help/examples.md) show complete cases. Both are
+also in the tool itself, as plain text for the terminal: `imprint help syntax`
+and `imprint help examples`.
+
 ## Run it
 
 ```
@@ -38,6 +44,7 @@ imprint export FILE --format turtle   Turtle, json or lines
 imprint formats                       supported formats
 imprint terms  [PREFIX] [--json]      the bundled vocabularies, or the terms of one
 imprint gui    [FILE]                 open the window
+imprint help   [TOPIC] [--markdown]   the guide, worked examples, a starter template
 ```
 
 `set`, `add`, `delete`, `clear`, `prefix`, `apply` and `copy` accept `--backup`
@@ -83,6 +90,10 @@ window shows the same fields as grey rows below the stored ones; double-click a
 grey row to fill it in.
 
 ### Writing your own template
+
+The guide has a fuller section on templates, and `imprint help template`
+prints a commented starter to save and edit
+(`imprint help template > team.template`).
 
 A template is a small text file, one field per line, in the same form as the
 metadata itself:
@@ -198,6 +209,8 @@ unzip -p report.docx docProps/core.xml docProps/custom.xml
 | `tests/` | Test suite and sample files ([README](tests/README.md)) |
 | `integration/` | Right-click installers for Windows and Linux ([README](integration/README.md)) |
 | `build.py` | Builds `dist/imprint.pyz` |
+| `imprint/help/` | The guide, the worked examples and the starter template, as shown by `imprint help` |
+| `docs/examples/` | The files the worked examples act on, before and after ([README](docs/examples/README.md)) |
 | `tools/` | Development scripts: `build_vocabularies.py` regenerates the bundled vocabulary indexes |
 
 ## Tests

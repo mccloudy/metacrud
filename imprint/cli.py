@@ -13,6 +13,7 @@
     imprint formats
     imprint terms  [PREFIX] [--json]                  the bundled vocabularies, or one's terms
     imprint gui    [FILE] [--template NAME] [--debug]
+    imprint help   [TOPIC] [--markdown]               the guide, examples, a starter template
 """
 from __future__ import annotations
 
@@ -25,6 +26,7 @@ from .model import Metadata, ImprintError, parse_key, format_key
 from .registry import read, write, handler_for, supported_formats
 from .template import DEFAULT_TEMPLATE, Template, TemplateField, load_template
 from .vocabulary import Term, Vocabulary, load_vocabulary, vocabulary_names
+from .guide import help_text, help_topics
 from . import export
 
 
@@ -320,6 +322,15 @@ def cmd_terms(args) -> int:
     return 0
 
 
+def cmd_help(args) -> int:
+    if args.topic is None:
+        for name, description in help_topics():
+            print("imprint help %-9s %s" % (name, description))
+        return 0
+    sys.stdout.write(help_text(args.topic, markdown=args.markdown))
+    return 0
+
+
 def cmd_gui(args) -> int:
     from . import gui
     return gui.main(args.file, debug=args.debug, template=args.template)
@@ -407,6 +418,13 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--debug", action="store_true",
                     help="print step timings, to find out where the window is slow")
     sp.set_defaults(func=cmd_gui)
+
+    sp = sub.add_parser("help", help="show the guide, worked examples or a starter template")
+    sp.add_argument("topic", metavar="TOPIC", nargs="?",
+                    help="one of: %s" % ", ".join(name for name, _ in help_topics()))
+    sp.add_argument("--markdown", action="store_true",
+                    help="print the guide or the examples as Markdown, not as plain text")
+    sp.set_defaults(func=cmd_help)
     return p
 
 

@@ -1,0 +1,11 @@
+# Fields every dataset from the weather team should have.
+@prefix acme = http://acme.example/ns/
+
+dc:title
+dc:creator
+dc:description
+dc:publisher = Example Weather Service
+dc:rights = CC BY 4.0
+dcterms:license = https://creativecommons.org/licenses/by/4.0/
+acme:reviewed = no
+column[air_temp].qudt:hasUnit = unit:DEG_C
