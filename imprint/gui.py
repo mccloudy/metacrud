@@ -17,6 +17,13 @@ from .registry import write, handler_for
 from .template import Template, TemplateField, load_template
 
 WINDOW_TITLE = "File metadata"
+HELP_TITLE = "imprint help"
+# The buttons of the help window: a help topic and the words on its button.
+HELP_BUTTONS: Tuple[Tuple[str, str], ...] = (
+    ("syntax", "Guide"),
+    ("examples", "Examples"),
+    ("template", "Starter template"),
+)
 
 
 def _missing_tk_message() -> str:

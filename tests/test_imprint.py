@@ -1672,6 +1672,46 @@ class WindowLogicTests(Base):
         self.assertIn(b"needs Tkinter", done.stderr)
         self.assertIn(b"command line", done.stderr)
 
+    def test_help_buttons_cover_every_help_topic(self):
+        self.assertEqual([topic for topic, _ in gui.HELP_BUTTONS],
+                         [topic for topic, _ in imprint.help_topics()])
+        self.assertEqual(len({label for _, label in gui.HELP_BUTTONS}), len(gui.HELP_BUTTONS))
+
+    def test_window_help_button_shows_the_help(self):
+        try:
+            from imprint import gui_window
+            import tkinter
+        except ImportError:
+            self.skipTest("Tkinter is not installed")
+        path, _ = self.open()
+        try:
+            app = gui_window.App(path, gui.StepTimer(False), load_template())
+        except tkinter.TclError as exc:
+            self.skipTest("no display: %s" % exc)
+        self.addCleanup(app.destroy)
+        app.update()
+        self.assertIsNone(app.help_window)
+        app.show_help()
+        app.update()
+        window = app.help_window
+        self.assertEqual(window.title(), "imprint help")
+        self.assertEqual(window.text.get("1.0", "end-1c"), imprint.help_text("syntax"))
+        self.assertEqual(str(window.text.cget("state")), "disabled")
+        for topic, _ in gui.HELP_BUTTONS:
+            with self.subTest(topic=topic):
+                window.show(topic)
+                self.assertEqual(window.text.get("1.0", "end-1c"), imprint.help_text(topic))
+        # Asking again brings the same window forward; it does not open a second one.
+        app.show_help()
+        self.assertIs(app.help_window, window)
+        # The help stays out of the way of editing: nothing is marked as changed.
+        self.assertEqual(app.title(), "sample.csv - File metadata")
+        window.destroy()
+        app.update()
+        app.show_help()
+        self.assertIsNot(app.help_window, window)
+        self.assertTrue(app.help_window.winfo_exists())
+
     def test_window_shows_and_edits_a_file(self):
         try:
             from imprint import gui_window

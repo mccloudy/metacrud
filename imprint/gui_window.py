@@ -7,7 +7,8 @@ import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 from typing import Optional
 
-from .gui import MetadataEditor, StepTimer, WINDOW_TITLE
+from .gui import HELP_BUTTONS, HELP_TITLE, MetadataEditor, StepTimer, WINDOW_TITLE
+from .guide import help_text
 from .model import ImprintError
 from .template import Template, TemplateField
 
@@ -75,6 +76,51 @@ class EntryDialog(tk.Toplevel):
         self.destroy()
 
 
+class HelpWindow(tk.Toplevel):
+    """The built-in help as scrolling, read-only text.
+
+    It is not modal, so it can stay open beside the main window.
+    """
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.title(HELP_TITLE)
+        self.geometry("760x560")
+        self.minsize(420, 240)
+        self.topic = ""
+        bar = ttk.Frame(self)
+        bar.pack(fill="x", padx=8, pady=(8, 4))
+        for topic, label in HELP_BUTTONS:
+            ttk.Button(bar, text=label, command=lambda t=topic: self.show(t)).pack(
+                side="left", padx=(0, 4))
+        ttk.Button(bar, text="Close", command=self.destroy).pack(side="right")
+        body = ttk.Frame(self)
+        body.pack(fill="both", expand=True, padx=8, pady=(4, 8))
+        body.rowconfigure(0, weight=1)
+        body.columnconfigure(0, weight=1)
+        # A fixed-width font keeps the help's columns aligned; long output lines
+        # are not wrapped, so there is a horizontal scrollbar too.
+        self.text = tk.Text(body, wrap="none", font="TkFixedFont", padx=6, pady=4)
+        down = ttk.Scrollbar(body, orient="vertical", command=self.text.yview)
+        across = ttk.Scrollbar(body, orient="horizontal", command=self.text.xview)
+        self.text.configure(yscrollcommand=down.set, xscrollcommand=across.set)
+        self.text.grid(row=0, column=0, sticky="nsew")
+        down.grid(row=0, column=1, sticky="ns")
+        across.grid(row=1, column=0, sticky="ew")
+        self.bind("<Escape>", lambda e: self.destroy())
+        self.show(HELP_BUTTONS[0][0])
+
+    def show(self, topic: str) -> None:
+        """Replace the text with one help topic, scrolled to its start."""
+        self.topic = topic
+        self.text.configure(state="normal")
+        self.text.delete("1.0", "end")
+        self.text.insert("1.0", help_text(topic))
+        self.text.configure(state="disabled")
+        self.text.yview_moveto(0)
+        self.text.xview_moveto(0)
+
+
 class App(tk.Tk):
     """The main window: a table of keys and values with buttons to change them."""
 
@@ -85,11 +131,13 @@ class App(tk.Tk):
         self.minsize(520, 300)
         self.editor = MetadataEditor(template)
         self.timer = timer
+        self.help_window: Optional[HelpWindow] = None
         self._build_file_bar()
         self._build_table()
         self._build_buttons()
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.bind("<Control-s>", lambda e: self.save())
+        self.bind("<F1>", lambda e: self.show_help())
         if path:
             self.load(path)
         self._refresh()
@@ -99,6 +147,7 @@ class App(tk.Tk):
         top.pack(fill="x", padx=8, pady=(8, 4))
         self.path_var = tk.StringVar(value="No file open")
         ttk.Label(top, textvariable=self.path_var).pack(side="left", fill="x", expand=True)
+        ttk.Button(top, text="Help", command=self.show_help).pack(side="right", padx=(4, 0))
         ttk.Button(top, text="Open...", command=self.open_dialog).pack(side="right")
 
     def _build_table(self) -> None:
@@ -134,6 +183,15 @@ class App(tk.Tk):
         self.status = tk.StringVar()
         ttk.Label(self, textvariable=self.status, foreground="#666").pack(
             fill="x", padx=8, pady=(0, 6))
+
+    def show_help(self):
+        """Open the help window, or bring it forward if it is already open."""
+        if self.help_window is not None and self.help_window.winfo_exists():
+            self.help_window.lift()
+            self.help_window.focus_set()
+            return
+        self.help_window = HelpWindow(self)
+        self.timer.log("help shown")
 
     def open_dialog(self):
         if not self._confirm_discard():
