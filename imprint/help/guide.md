@@ -14,7 +14,8 @@ imprint help template    a starter template to save and edit
 ```
 
 In a terminal these print plain text. Add `--markdown` to get the Markdown
-this page is written in.
+this page is written in. In the window, the Help button (or F1) shows the
+same three texts.
 
 Contents:
 

@@ -11,7 +11,8 @@ New to this? Read [the guide](imprint/help/guide.md): it goes from a first
 labelled file to a data table with units and a template for a team, and
 [the worked examples](imprint/help/examples.md) show complete cases. Both are
 also in the tool itself, as plain text for the terminal: `imprint help syntax`
-and `imprint help examples`.
+and `imprint help examples`. The window has a Help button (or press F1) that
+shows them.
 
 ## Run it
 
