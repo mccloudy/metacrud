@@ -1,0 +1,234 @@
+"""Shell completion: what the Tab key offers for a half-typed imprint command.
+
+The completion scripts for bash, zsh and PowerShell (in imprint/shell/) are
+thin: each hands the words typed so far to `imprint complete`, which answers
+with one candidate per line.  Everything that decides what to offer is here,
+so the three shells offer the same things.
+
+    first word              the commands
+    a word starting "-"     the command's options
+    set, add                known keys, each followed by "="
+    get, delete             the keys in the named file
+    terms, help, completion their vocabularies, topics and shells
+    --template, --format    built-in template names, the formats
+
+Where nothing is offered the shell falls back to file names.
+"""
+from __future__ import annotations
+
+import argparse
+import pkgutil
+import shlex
+from typing import Callable, Dict, List, Optional, Tuple
+
+from .guide import help_topics
+from .keys import known_keys, matching_keys
+from .model import ImprintError, Metadata, format_key, split_scope
+from .registry import read
+from .template import template_names
+from .vocabulary import vocabulary_names
+
+# Shell name and the script's file name inside imprint/shell/.
+SHELLS: Tuple[Tuple[str, str], ...] = (
+    ("bash", "imprint.bash"),
+    ("zsh", "_imprint"),
+    ("powershell", "imprint.ps1"),
+)
+
+
+def shell_names() -> List[str]:
+    """The shells a completion script exists for."""
+    return [name for name, _ in SHELLS]
+
+
+def completion_script(shell: str) -> str:
+    """Return the completion script for a shell.  Raises ImprintError for an unknown one."""
+    for name, filename in SHELLS:
+        if name == shell:
+            return _read(filename)
+    raise ImprintError("no completion script for %r (shells: %s)"
+                       % (shell, ", ".join(shell_names())))
+
+
+def _read(filename: str) -> str:
+    try:
+        data = pkgutil.get_data(__package__, "shell/" + filename)
+    except OSError as exc:
+        raise ImprintError("the completion script %s cannot be read (%s); reinstall imprint"
+                           % (filename, exc))
+    if data is None:
+        raise ImprintError("the completion script %s cannot be read; reinstall imprint"
+                           % filename)
+    return data.decode("utf-8")
+
+
+def complete_words(words: List[str], parser: argparse.ArgumentParser) -> List[str]:
+    """The candidates for the last of the words typed after "imprint".
+
+    The last word is the one being completed and may be empty.  Each candidate
+    is a whole word.  An empty list means there is nothing to offer.
+    """
+    if not words:
+        return []
+    current = words[-1]
+    commands = _commands(parser)
+    if len(words) == 1:
+        if current.startswith("-"):
+            return _starting(current, _options(parser))
+        return _starting(current, sorted(commands))
+    command = commands.get(words[0])
+    if command is None:
+        return []
+    if current.startswith("-"):
+        return _starting(current, _options(command))
+    option = _option(command, words[-2])
+    if option is not None and option.nargs != 0:
+        return _starting(current, _option_values(option))
+    complete = _POSITIONAL.get(command.prog.split()[-1])
+    if complete is None:
+        return []
+    return complete(current, _positionals(command, words[1:-1]))
+
+
+def complete_bash_line(line: str, word_breaks: str,
+                       parser: argparse.ArgumentParser) -> List[str]:
+    """The candidates for the end of a command line as bash holds it.
+
+    bash splits words at the characters of COMP_WORDBREAKS, usually including
+    ":" and "=", and replaces only the piece after the last of them.  So the
+    candidates are returned without the part of the word before that point,
+    unless the word is inside quotes, where bash does not split.
+    """
+    words, quoted = split_line(line)
+    replies = complete_words(words[1:], parser)
+    if quoted or not words:
+        return replies
+    start = _last_break(words[-1], word_breaks)
+    return [reply[start:] for reply in replies]
+
+
+def split_line(line: str) -> Tuple[List[str], bool]:
+    """Split a partly typed command line into words, as a POSIX shell would.
+
+    Returns the words and whether the last one is inside an unclosed quote.
+    A line ending in a space ends with an empty word: the one about to be typed.
+    """
+    for closing in ("", '"', "'"):
+        try:
+            words = shlex.split(line + closing)
+        except ValueError:
+            continue
+        if closing:
+            return words, True
+        if not line or line[-1].isspace():
+            words.append("")
+        return words, False
+    return [], False
+
+
+def _last_break(word: str, word_breaks: str) -> int:
+    """The position just after the last word-break character in a word, or 0."""
+    return max(word.rfind(char) for char in word_breaks or " ") + 1
+
+
+def _starting(text: str, candidates: List[str]) -> List[str]:
+    return [candidate for candidate in candidates if candidate.startswith(text)]
+
+
+def _commands(parser: argparse.ArgumentParser) -> Dict[str, argparse.ArgumentParser]:
+    """The subcommands of the parser, aliases included, each with its own parser."""
+    # argparse has no public way to list subcommands; this is how completion
+    # tools read them.
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            return dict(action.choices)
+    return {}
+
+
+def _options(parser: argparse.ArgumentParser) -> List[str]:
+    """The long options a parser accepts."""
+    return sorted(name for action in parser._actions for name in action.option_strings
+                  if name.startswith("--"))
+
+
+def _option(parser: argparse.ArgumentParser, word: str) -> Optional[argparse.Action]:
+    """The option a word names, or None if it is not one of the parser's options."""
+    for action in parser._actions:
+        if word in action.option_strings:
+            return action
+    return None
+
+
+def _option_values(option: argparse.Action) -> List[str]:
+    """What can follow an option: its fixed choices, or the built-in template names."""
+    if option.choices:
+        return list(option.choices)
+    if option.dest == "template":
+        return template_names()
+    return []
+
+
+def _positionals(parser: argparse.ArgumentParser, words: List[str]) -> List[str]:
+    """The words that are arguments, not options or the values of options."""
+    found = []
+    previous: Optional[argparse.Action] = None
+    for word in words:
+        takes_this = previous is not None and previous.nargs not in (0, "?")
+        previous = _option(parser, word)
+        if previous is None and not takes_this and not word.startswith("-"):
+            found.append(word)
+    return found
+
+
+def _stored(path: str) -> Optional[Metadata]:
+    """The metadata of the file being typed about, or None if it cannot be read."""
+    try:
+        return read(path)
+    except (ImprintError, OSError):
+        return None
+
+
+def _keys_to_set(current: str, before: List[str]) -> List[str]:
+    """After the file: the known keys and the file's own, each followed by "="."""
+    if not before or "=" in split_scope(current)[1]:
+        return []
+    choices = known_keys(md=_stored(before[0]))
+    return [key + "=" for key in matching_keys(current, choices)]
+
+
+def _keys_in_file(current: str, before: List[str]) -> List[str]:
+    """After the file: the keys it holds."""
+    md = _stored(before[0]) if before else None
+    if md is None:
+        return []
+    keys = [format_key(entry.scope, entry.key) for entry in md.entries]
+    return _starting(current, list(dict.fromkeys(keys)))
+
+
+def _one_key_in_file(current: str, before: List[str]) -> List[str]:
+    return _keys_in_file(current, before) if len(before) == 1 else []
+
+
+def _vocabularies(current: str, before: List[str]) -> List[str]:
+    return [] if before else _starting(current, vocabulary_names())
+
+
+def _topics(current: str, before: List[str]) -> List[str]:
+    return [] if before else _starting(current, [name for name, _ in help_topics()])
+
+
+def _shells(current: str, before: List[str]) -> List[str]:
+    return [] if before else _starting(current, shell_names())
+
+
+# What to offer for a command's arguments: given the word being typed and the
+# arguments before it, the candidates.
+_POSITIONAL: Dict[str, Callable[[str, List[str]], List[str]]] = {
+    "set": _keys_to_set,
+    "add": _keys_to_set,
+    "get": _one_key_in_file,
+    "delete": _keys_in_file,
+    "terms": _vocabularies,
+    "help": _topics,
+    "completion": _shells,
+}

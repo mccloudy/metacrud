@@ -1,0 +1,267 @@
+"""Known keys: what can be offered, completed and suggested while a key is typed.
+
+The window's Add dialog, the command line and shell completion all ask here,
+so they offer the same keys and describe them in the same words.  A key that
+is not known is never refused: these functions only help.
+"""
+from __future__ import annotations
+
+import difflib
+import os
+from dataclasses import dataclass
+from typing import Dict, List, Optional, Tuple
+
+from .model import ALIASES, ImprintError, Metadata, SINGLE_VALUED, format_key, parse_key, \
+    split_scope
+from .template import Template
+from .vocabulary import Term, Vocabulary, load_vocabulary
+
+# The bundled vocabularies whose terms are keys.  The others (unit,
+# quantitykind) hold values.
+KEY_VOCABULARIES: Tuple[str, ...] = ("dc", "dcterms", "csvw")
+
+GROUP_SHORT_NAMES = "Short names"
+GROUP_OTHER = "Other well-known keys"
+GROUP_FILE = "In this file"
+
+# Keys in common use whose vocabulary is not bundled: key, label, and a
+# description in this project's own words.
+_OTHER_KEYS: Tuple[Tuple[str, str, str], ...] = (
+    ("qudt:hasUnit", "unit",
+     "The unit a value is measured in, as a QUDT unit such as unit:DEG_C "
+     "(to find one: imprint terms unit)."),
+    ("qudt:hasQuantityKind", "quantity kind",
+     "The kind of quantity measured, as a QUDT quantity kind such as "
+     "quantitykind:Temperature (to find one: imprint terms quantitykind)."),
+    ("xmpRights:Owner", "Owner", "The owner of the rights in the file."),
+)
+
+# How alike a typed name and a known one must be before the known one is suggested.
+_CLOSE = 0.8
+
+
+@dataclass(frozen=True)
+class KeyChoice:
+    """A key that can be offered, with the words that describe it."""
+
+    key: str
+    label: str = ""
+    definition: str = ""
+    group: str = ""
+    single: bool = False
+
+    def description(self) -> str:
+        """The label, the definition and how many values the key takes, as one line."""
+        parts = [part for part in (self.label, self.definition) if part]
+        parts.append("Holds one value." if self.single else "Can hold several values.")
+        return "  ".join(parts)
+
+
+@dataclass(frozen=True)
+class Completion:
+    """The result of completing a half-typed key: the new text and what matched."""
+
+    text: str
+    matches: Tuple[str, ...]
+
+
+def known_keys(template: Optional[Template] = None,
+               md: Optional[Metadata] = None) -> List[KeyChoice]:
+    """The keys to offer, each once, in the order they are shown.
+
+    The template's fields come first, then the short names, the terms of the
+    bundled vocabularies, a few other well-known keys, and the keys the
+    metadata already uses.
+    """
+    choices: List[KeyChoice] = []
+    if template is not None:
+        group = "Template %s" % template.name
+        choices.extend(_described(field.label(), group) for field in template.fields)
+    choices.extend(_alias_choice(alias, key) for alias, key in ALIASES.items())
+    for prefix in KEY_VOCABULARIES:
+        vocabulary = load_vocabulary(prefix)
+        choices.extend(_term_choice(vocabulary, term) for term in vocabulary.terms)
+    choices.extend(_other_choices())
+    if md is not None:
+        choices.extend(_described(format_key(entry.scope, entry.key), GROUP_FILE)
+                       for entry in md.entries)
+    return _first_of_each(choices)
+
+
+def describe_key(raw: str) -> Optional[KeyChoice]:
+    """What is known about a key as typed: 'author', 'dc:creator', 'column[a].dc:title'.
+
+    Returns None for a key nothing is known about, or one that is not valid.
+    """
+    word = split_scope(raw.strip())[1].lower()
+    if word in ALIASES:
+        return _alias_choice(word, ALIASES[word])
+    try:
+        _, key = parse_key(raw)
+    except ImprintError:
+        return None
+    return _lookup(key)
+
+
+def complete_key(text: str, choices: List[KeyChoice]) -> Completion:
+    """Extend a half-typed key as far as the known keys agree.
+
+    'dc:cre' becomes 'dc:creator'; text that several keys start with grows to
+    the part they share; text that matches nothing is returned unchanged.  The
+    part after a scope such as 'column[air_temp].' is completed too.  Upper
+    and lower case are not distinguished, and the result has the key's own case.
+    """
+    matches = matching_keys(text, choices)
+    if not matches:
+        return Completion(text, ())
+    shared = os.path.commonprefix([match.lower() for match in matches])
+    if len(shared) < len(text):
+        return Completion(text, tuple(matches))
+    return Completion(matches[0][:len(shared)], tuple(matches))
+
+
+def matching_keys(text: str, choices: List[KeyChoice]) -> List[str]:
+    """The known keys that start with the text, with the text's scope kept in front."""
+    typed = text.lower()
+    matches = [choice.key for choice in choices if choice.key.lower().startswith(typed)]
+    head, rest = split_scope(text)
+    if head:
+        rest = rest.lower()
+        matches.extend(head + choice.key for choice in choices
+                       if not split_scope(choice.key)[0]
+                       and choice.key.lower().startswith(rest))
+    return _unique(matches)
+
+
+def suggest_key(raw: str) -> Optional[str]:
+    """The known key a typed key was probably meant to be, or None.
+
+    'dc:creater' gives 'dc:creator', 'dc:license' gives 'dcterms:license', and
+    the bare words 'contributer' and 'coverage' give 'contributor' and
+    'dc:coverage'.  A key that is itself known gives None, and so does one
+    from a vocabulary that is not bundled.
+    """
+    head, rest = split_scope(raw.strip())
+    prefix, colon, name = rest.partition(":")
+    if not colon:
+        suggestion = _suggest_for_bare_word(rest)
+    elif prefix in KEY_VOCABULARIES:
+        suggestion = _suggest_term(prefix, name)
+    else:
+        suggestion = _suggest_other(rest)
+    return head + suggestion if suggestion else None
+
+
+def near_miss_note(raw: str) -> Optional[str]:
+    """A sentence for the user when a typed key looks like a slip, or None.
+
+    The key is still usable as typed; the note only points at the likely
+    intended one.
+    """
+    head, rest = split_scope(raw.strip())
+    prefix, colon, name = rest.partition(":")
+    suggestion = suggest_key(raw)
+    if not colon:
+        if suggestion is None:
+            return None
+        return ("%s is stored as %s; did you mean %s?"
+                % (raw.strip(), head + "imprint:" + rest, suggestion))
+    if prefix in KEY_VOCABULARIES and load_vocabulary(prefix).term(name) is None:
+        if suggestion is None:
+            return ("%s is not a %s term (to list them: imprint terms %s)"
+                    % (raw.strip(), prefix, prefix))
+        return "%s is not a %s term; did you mean %s?" % (raw.strip(), prefix, suggestion)
+    if suggestion is None:
+        return None
+    return "%s: did you mean %s?" % (raw.strip(), suggestion)
+
+
+def _lookup(key: str) -> Optional[KeyChoice]:
+    """The description of a normalised key (no scope, no short name)."""
+    prefix, _, name = key.partition(":")
+    if prefix in KEY_VOCABULARIES:
+        vocabulary = load_vocabulary(prefix)
+        term = vocabulary.term(name)
+        return _term_choice(vocabulary, term) if term else None
+    for choice in _other_choices():
+        if choice.key == key:
+            return choice
+    return None
+
+
+def _term_choice(vocabulary: Vocabulary, term: Term) -> KeyChoice:
+    key = term.key()
+    return KeyChoice(key, term.label, term.definition, vocabulary.title, key in SINGLE_VALUED)
+
+
+def _other_choices() -> List[KeyChoice]:
+    return [KeyChoice(key, label, definition, GROUP_OTHER, key in SINGLE_VALUED)
+            for key, label, definition in _OTHER_KEYS]
+
+
+def _alias_choice(alias: str, key: str) -> KeyChoice:
+    """A short name, described by the key it stands for."""
+    known = _lookup(key)
+    definition = "Short for %s." % key
+    if known is None:
+        return KeyChoice(alias, "", definition, GROUP_SHORT_NAMES, key in SINGLE_VALUED)
+    return KeyChoice(alias, known.label, "%s  %s" % (definition, known.definition),
+                     GROUP_SHORT_NAMES, known.single)
+
+
+def _described(label: str, group: str) -> KeyChoice:
+    """A key as it is written, with whatever is known about it, placed in a group."""
+    known = describe_key(label)
+    if known is None:
+        return KeyChoice(label, group=group)
+    return KeyChoice(label, known.label, known.definition, group, known.single)
+
+
+def _first_of_each(choices: List[KeyChoice]) -> List[KeyChoice]:
+    seen: Dict[str, KeyChoice] = {}
+    for choice in choices:
+        seen.setdefault(choice.key, choice)
+    return list(seen.values())
+
+
+def _unique(items: List[str]) -> List[str]:
+    return list(dict.fromkeys(items))
+
+
+def _closest(name: str, candidates: List[str]) -> Optional[str]:
+    """The candidate most like the name, ignoring case, if any is close enough."""
+    by_lower = {candidate.lower(): candidate for candidate in candidates}
+    close = difflib.get_close_matches(name.lower(), list(by_lower), n=1, cutoff=_CLOSE)
+    return by_lower[close[0]] if close else None
+
+
+def _suggest_term(prefix: str, name: str) -> Optional[str]:
+    """For a name its own vocabulary lacks: the same name elsewhere, or a close one."""
+    if load_vocabulary(prefix).term(name) is not None:
+        return None
+    for other in KEY_VOCABULARIES:
+        if other != prefix and load_vocabulary(other).term(name) is not None:
+            return "%s:%s" % (other, name)
+    close = _closest(name, [term.name for term in load_vocabulary(prefix).terms])
+    return "%s:%s" % (prefix, close) if close else None
+
+
+def _suggest_for_bare_word(word: str) -> Optional[str]:
+    """For a word with no prefix: a close short name, or the Dublin Core term so named."""
+    if not word or word.lower() in ALIASES:
+        return None
+    close = _closest(word, list(ALIASES))
+    if close:
+        return close
+    for prefix in ("dc", "dcterms"):
+        if load_vocabulary(prefix).term(word) is not None:
+            return "%s:%s" % (prefix, word)
+    return None
+
+
+def _suggest_other(key: str) -> Optional[str]:
+    """For a key outside the bundled vocabularies: a close well-known key."""
+    known = [choice.key for choice in _other_choices()]
+    if key in known:
+        return None
+    return _closest(key, known)

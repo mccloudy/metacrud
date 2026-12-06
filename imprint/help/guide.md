@@ -102,6 +102,51 @@ dc:creator      Creator: An entity primarily responsible for making the resource
 containing the text you give; on Windows use `findstr /c:"dc:creator"` in its
 place.
 
+### Help while you type
+
+You do not have to remember a key exactly, and you are never limited to the
+keys imprint knows: anything you type yourself is accepted.
+
+In the window, the Add dialog lists the known keys under the Key box. The
+list narrows as you type, and a line beneath it says what the key means and
+whether it holds one value or several. Press Tab to finish a half-typed key,
+as in a terminal: `dc:cre` becomes `dc:creator`. When several keys still
+match, pressing Tab again steps through them one by one, and round again
+after the last. If nothing matches, the bell sounds. Tab never leaves the Key
+box; press Enter there to go on to the Value box. The Down arrow moves into
+the list, and Enter or a double-click picks a key, so a field can be added
+without typing its name.
+
+On the command line the Tab key finishes a key once completion is switched on
+for your shell. The Linux installer switches it on for bash and zsh. To do it
+by hand, add one line to the file your shell reads when it starts:
+
+```text
+bash         eval "$(imprint completion bash)"
+zsh          eval "$(imprint completion zsh)"
+PowerShell   imprint completion powershell | Out-String | Invoke-Expression
+```
+
+Then `imprint set weather.csv dc:cre` followed by Tab gives `dc:creator=`,
+ready for the value. Tab also completes commands, options, the keys a file
+already holds after `get` and `delete`, and the topics of `imprint help`. In
+zsh, put a key that contains brackets in quotes.
+
+If a key looks like a slip, imprint stores it as you typed it and tells you:
+
+```console
+$ imprint set photo.jpg dc:creater="Jane Doe"
+imprint: note: dc:creater is not a dc term; did you mean dc:creator?
+$ imprint delete photo.jpg dc:creater
+```
+
+A prefix imprint has never heard of is refused, with the nearest one it knows:
+
+```console
+$ imprint set photo.jpg dcterm:license=https://creativecommons.org/licenses/by/4.0/
+imprint: unknown prefix 'dcterm': did you mean dcterms:license? Otherwise declare it first, e.g. imprint prefix FILE dcterm=http://example.org/ns/
+```
+
 ## 4. Which vocabulary for what
 
 | To describe | Use | Examples |
@@ -481,6 +526,8 @@ imprint export FILE [--format turtle|json|lines]
 imprint terms  [PREFIX]                   look up vocabulary terms
 imprint formats                           the kinds of file supported
 imprint gui    [FILE]                     the window
+imprint help   [TOPIC]                    this guide, examples, a template
+imprint completion bash|zsh|powershell    a Tab-completion script for a shell
 ```
 
 Commands that change a file accept `--backup`, which keeps the original as

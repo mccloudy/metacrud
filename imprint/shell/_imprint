@@ -1,0 +1,32 @@
+#compdef imprint
+# zsh completion for imprint.
+#
+# To load it for one session:    eval "$(imprint completion zsh)"
+# To load it every time, add that line to ~/.zshrc after compinit, or save
+# this text as a file named _imprint in a folder listed in $fpath.
+
+_imprint() {
+    local current=${words[CURRENT]}
+    local -a typed replies keys others
+    # The word being typed may begin with a quote that is not closed yet.
+    current=${current#[\"\']}
+    typed=("${(@Q)words[2,CURRENT-1]}" "$current")
+    replies=("${(@f)$(imprint complete -- "${typed[@]}" 2>/dev/null)}")
+    replies=(${replies:#})
+    if (( ! ${#replies} )); then
+        _files
+        return
+    fi
+    # A key ends in "=" and its value follows at once, so no space is added.
+    keys=(${${(M)replies:#*=}%=})
+    others=(${replies:#*=})
+    (( ${#keys} )) && compadd -S '=' -- $keys
+    (( ${#others} )) && compadd -- $others
+    return 0
+}
+
+if [[ ${funcstack[1]-} == _imprint ]]; then
+    _imprint "$@"
+else
+    compdef _imprint imprint
+fi

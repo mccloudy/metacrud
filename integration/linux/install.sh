@@ -1,6 +1,7 @@
 #!/bin/sh
-# Install imprint for the current user on Linux: the command, and a right-click
-# "Show metadata" entry for GNOME Files (Nautilus), Nemo and KDE Dolphin.
+# Install imprint for the current user on Linux: the command, Tab completion
+# for bash and zsh, and a right-click "Show metadata" entry for GNOME Files
+# (Nautilus), Nemo and KDE Dolphin.
 # Nothing is installed system-wide.  Run uninstall.sh to remove it all.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -23,6 +24,12 @@ cat > "$BIN/imprint" <<WRAP
 exec python3 "$DATA/imprint/imprint.pyz" "\$@"
 WRAP
 chmod +x "$BIN/imprint"
+
+# Tab completion.  bash loads this folder by itself where the bash-completion
+# package is installed; zsh needs the folder on its fpath (see the note below).
+mkdir -p "$DATA/bash-completion/completions" "$DATA/zsh/site-functions"
+"$BIN/imprint" completion bash > "$DATA/bash-completion/completions/imprint"
+"$BIN/imprint" completion zsh > "$DATA/zsh/site-functions/_imprint"
 
 # GNOME Files: appears under right-click > Scripts > Show metadata
 mkdir -p "$DATA/nautilus/scripts"
@@ -60,4 +67,7 @@ chmod +x "$DATA/kio/servicemenus/imprint.desktop"
 
 echo "Installed. Command: $BIN/imprint"
 case ":$PATH:" in *":$BIN:"*) ;; *) echo "Note: add $BIN to your PATH to type 'imprint' directly." ;; esac
+echo "Tab completion: bash picks it up in a new terminal (with the bash-completion package)."
+echo "  Without that package, add to ~/.bashrc:  eval \"\$(imprint completion bash)\""
+echo "  zsh: add to ~/.zshrc, before compinit:   fpath=($DATA/zsh/site-functions \$fpath)"
 python3 -c "import tkinter" 2>/dev/null || echo "Note: the window needs Tkinter (e.g. sudo apt install python3-tk). The command line works without it."

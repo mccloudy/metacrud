@@ -14,6 +14,10 @@
     imprint terms  [PREFIX] [--json]                  the bundled vocabularies, or one's terms
     imprint gui    [FILE] [--template NAME] [--debug]
     imprint help   [TOPIC] [--markdown]               the guide, examples, a starter template
+    imprint completion bash|zsh|powershell            print a Tab-completion script for a shell
+
+The completion scripts call `imprint complete`, which answers with the
+candidates for a half-typed command; it is not meant to be typed.
 """
 from __future__ import annotations
 
@@ -27,6 +31,8 @@ from .registry import read, write, handler_for, supported_formats
 from .template import DEFAULT_TEMPLATE, Template, TemplateField, load_template
 from .vocabulary import Term, Vocabulary, load_vocabulary, vocabulary_names
 from .guide import help_text, help_topics
+from .keys import near_miss_note
+from .completion import complete_bash_line, complete_words, completion_script, shell_names
 from . import export
 
 
@@ -145,7 +151,16 @@ def cmd_set(args) -> int:
         else:
             md.set(key, values, scope)
     write(args.file, md, backup=args.backup)
+    _print_near_misses([key for key, _ in _pairs(args.pairs)], sys.stderr)
     return 0
+
+
+def _print_near_misses(raw_keys: List[str], stream) -> None:
+    """Point out keys that look like a slip.  They have been stored as typed."""
+    for raw in dict.fromkeys(raw_keys):
+        note = near_miss_note(raw)
+        if note:
+            print("imprint: note: %s" % note, file=stream)
 
 
 def cmd_delete(args) -> int:
@@ -331,6 +346,28 @@ def cmd_help(args) -> int:
     return 0
 
 
+def cmd_completion(args) -> int:
+    sys.stdout.write(completion_script(args.shell))
+    return 0
+
+
+def cmd_complete(argv: List[str]) -> int:
+    """Answer a completion script: print the candidates for the words it passes.
+
+    The words are given as typed, after "--"; bash instead passes
+    --bash-line LINE WORDBREAKS.  Nothing is ever reported as an error, because
+    the output goes to someone in the middle of typing a command.
+    """
+    parser = build_parser()
+    if argv[:1] == ["--bash-line"] and len(argv) == 3:
+        replies = complete_bash_line(argv[1], argv[2], parser)
+    else:
+        replies = complete_words(argv[1:] if argv[:1] == ["--"] else argv, parser)
+    for reply in replies:
+        print(reply)
+    return 0
+
+
 def cmd_gui(args) -> int:
     from . import gui
     return gui.main(args.file, debug=args.debug, template=args.template)
@@ -425,6 +462,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--markdown", action="store_true",
                     help="print the guide or the examples as Markdown, not as plain text")
     sp.set_defaults(func=cmd_help)
+
+    sp = sub.add_parser("completion", help="print a Tab-completion script for a shell")
+    sp.add_argument("shell", metavar="SHELL",
+                    help="one of: %s" % ", ".join(shell_names()))
+    sp.set_defaults(func=cmd_completion)
     return p
 
 
@@ -434,6 +476,12 @@ def main(argv: Optional[List[str]] = None) -> int:
             stream.reconfigure(encoding="utf-8", errors="replace")
         except (AttributeError, ValueError):
             pass
+    if argv is None:
+        argv = sys.argv[1:]
+    if argv[:1] == ["complete"]:
+        # The words to complete are passed on untouched: they are a half-typed
+        # command, which the argument parser would reject.
+        return cmd_complete(argv[1:])
     parser = build_parser()
     args = parser.parse_args(argv)
     if not getattr(args, "func", None):
