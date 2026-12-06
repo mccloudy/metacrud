@@ -9,7 +9,7 @@ The application code. Standard library only.
 | `xmp.py` | Reads, edits and writes XMP packets (used by the PNG, JPG and PDF handlers) |
 | `export.py` | Converts metadata to Turtle and JSON |
 | `template.py` | Templates: the fields a file is expected to have, and their suggested values |
-| `vocabulary.py` | The bundled vocabularies: what the terms of Dublin Core and QUDT are |
+| `vocabulary.py` | The bundled vocabularies: what the terms of Dublin Core, CSV on the Web and QUDT are |
 | `vocabularies/` | The bundled indexes, one JSON file per prefix; generated, not edited by hand |
 | `cli.py` | The `imprint` command |
 | `gui.py` | The window's entry point (`imprint gui`) and its editing logic, which needs no Tkinter |
@@ -70,7 +70,7 @@ print(term.label, term.definition, term.value)     # value: "text", "date", "res
 unit = imprint.find_term("unit:DEG_C")
 print(unit.label, unit.symbol, unit.quantity_kinds)
 
-for prefix in imprint.vocabulary_names():          # dc, dcterms, quantitykind, unit
+for prefix in imprint.vocabulary_names():          # csvw, dc, dcterms, quantitykind, unit
     vocabulary = imprint.load_vocabulary(prefix)
     print(vocabulary.title, vocabulary.version, vocabulary.licence, len(vocabulary.terms))
 ```

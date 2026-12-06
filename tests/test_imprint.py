@@ -1039,10 +1039,40 @@ unit:OLD a qudt:Unit ;
     qudt:deprecated true .
 """
 
+CSVW_SAMPLE = """
+@prefix csvw: <http://www.w3.org/ns/csvw#> .
+@prefix dc: <http://purl.org/dc/terms/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+csvw: a owl:Ontology ;
+    dc:date "%s"^^xsd:date .
+csvw:Column a rdfs:Class ;
+    rdfs:label "Column"@en .
+csvw:name a rdf:Property ;
+    rdfs:label "name"@en ;
+    rdfs:comment "An atomic property that gives a single canonical name."@en .
+csvw:url a rdf:Property ;
+    rdfs:label "url"@en ;
+    rdfs:comment \"\"\"For a Table: the file the table is held in.
+
+For a Transformation: the file the script is held in.\"\"\"@en .
+"""
+
+LICENCES = {
+    "csvw": ("W3C Document License (2023)", "https://www.w3.org/copyright/document-license-2023/"),
+    "dc": ("CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/"),
+    "dcterms": ("CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/"),
+    "quantitykind": ("CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/"),
+    "unit": ("CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/"),
+}
+
 
 class VocabularyTests(Base):
     def test_every_bundled_vocabulary_records_its_source_and_licence(self):
-        self.assertEqual(imprint.vocabulary_names(), ["dc", "dcterms", "quantitykind", "unit"])
+        self.assertEqual(imprint.vocabulary_names(), sorted(LICENCES))
         for prefix in imprint.vocabulary_names():
             with self.subTest(prefix=prefix):
                 vocabulary = imprint.load_vocabulary(prefix)
@@ -1051,9 +1081,7 @@ class VocabularyTests(Base):
                 self.assertTrue(vocabulary.source.startswith("https://"))
                 self.assertTrue(vocabulary.version)
                 self.assertTrue(vocabulary.title)
-                self.assertEqual(vocabulary.licence, "CC BY 4.0")
-                self.assertEqual(vocabulary.licence_url,
-                                 "https://creativecommons.org/licenses/by/4.0/")
+                self.assertEqual((vocabulary.licence, vocabulary.licence_url), LICENCES[prefix])
                 self.assertIn(vocabulary.licence_url, vocabulary.attribution)
                 names = [term.name for term in vocabulary.terms]
                 self.assertEqual(names, sorted(names))
@@ -1072,6 +1100,33 @@ class VocabularyTests(Base):
                 self.assertIn("QUDT.org", vocabulary.attribution)
                 self.assertIn("release " + vocabulary.version, vocabulary.attribution)
                 self.assertIn("/%s/" % vocabulary.version, vocabulary.source)
+
+    def test_csv_on_the_web_carries_the_notices_its_licence_requires(self):
+        vocabulary = imprint.load_vocabulary("csvw")
+        for required in (
+                "https://www.w3.org/ns/csvw",
+                "Copyright © 2017 W3C® (MIT, ERCIM, Keio, Beihang).",
+                "Copyright © 2023 W3C®. This software or document includes material copied "
+                "from or derived from CSVW Namespace Vocabulary Terms",
+                "This document is merely a W3C-internal document."):
+            with self.subTest(required=required):
+                self.assertIn(required, vocabulary.attribution)
+        self.assertEqual((vocabulary.version, vocabulary.source),
+                         ("2017-06-06", "https://www.w3.org/ns/csvw.ttl"))
+
+    def test_csv_on_the_web_properties_are_described(self):
+        self.assertEqual(len(imprint.load_vocabulary("csvw").terms), 62)
+        for key in ("csvw:name", "csvw:datatype", "csvw:title", "csvw:propertyUrl"):
+            with self.subTest(key=key):
+                term = imprint.find_term(key)
+                self.assertEqual(term.key(), key)
+                self.assertTrue(term.label and term.definition)
+                self.assertEqual((term.value, term.symbol, term.quantity_kinds), ("", "", ()))
+        self.assertEqual(imprint.find_term("csvw:decimalChar").definition,
+                         "A string whose value is used to represent a decimal point within "
+                         "the number.")
+        # Classes such as csvw:Column describe structure; they are not keys.
+        self.assertIsNone(imprint.find_term("csvw:Column"))
 
     def test_dublin_core_elements_match_the_default_template(self):
         elements = imprint.load_vocabulary("dc")
@@ -1122,17 +1177,17 @@ class VocabularyTests(Base):
                 self.assertNotIn(b"ucum", rb(path).lower().replace(b"ucum codes are left out", b""))
 
     def test_lookups_that_find_nothing(self):
-        for key in ("dc:nosuchterm", "unit:NoSuchUnit", "csvw:name", "acme:code", "title", ""):
+        for key in ("dc:nosuchterm", "unit:NoSuchUnit", "schema:name", "acme:code", "title", ""):
             with self.subTest(key=key):
                 self.assertIsNone(imprint.find_term(key))
         self.assertIsNone(imprint.load_vocabulary("dc").term("nosuchterm"))
         with self.assertRaises(ImprintError) as caught:
-            imprint.load_vocabulary("csvw")
+            imprint.load_vocabulary("schema")
         self.assertIn("not bundled", str(caught.exception))
-        self.assertIn(KNOWN_PREFIXES["csvw"], str(caught.exception))
+        self.assertIn(KNOWN_PREFIXES["schema"], str(caught.exception))
         with self.assertRaises(ImprintError) as caught:
             imprint.load_vocabulary("acme")
-        self.assertIn("dc, dcterms, quantitykind, unit", str(caught.exception))
+        self.assertIn("csvw, dc, dcterms, quantitykind, unit", str(caught.exception))
         self.assertEqual(imprint.load_vocabulary("dc:").prefix, "dc")
 
     def test_terms_command_lists_the_vocabularies(self):
@@ -1149,7 +1204,7 @@ class VocabularyTests(Base):
         code, out, _ = self.run_cli("terms", "--json")
         doc = json.loads(out)
         self.assertEqual([v["prefix"] for v in doc["vocabularies"]], imprint.vocabulary_names())
-        self.assertEqual(doc["vocabularies"][0]["term_count"], 15)
+        self.assertEqual({v["prefix"]: v["term_count"] for v in doc["vocabularies"]}["dc"], 15)
 
     def test_terms_command_lists_one_vocabulary(self):
         for prefix in imprint.vocabulary_names():
@@ -1168,6 +1223,9 @@ class VocabularyTests(Base):
                       "event in the lifecycle of the resource. (date)\n", out)
         code, out, _ = self.run_cli("terms", "unit")
         self.assertIn("Metre per Second [m/s] (", out)
+        code, out, _ = self.run_cli("terms", "csvw")
+        self.assertIn("decimal character: A string whose value is used to represent a decimal "
+                      "point within the number.\n", out)
 
     def test_terms_command_json_matches_the_api(self):
         code, out, _ = self.run_cli("terms", "unit", "--json")
@@ -1187,10 +1245,10 @@ class VocabularyTests(Base):
         self.assertEqual((created["label"], created["value"]), ("Date Created", "date"))
 
     def test_terms_command_refuses_what_is_not_bundled(self):
-        code, out, err = self.run_cli("terms", "csvw")
+        code, out, err = self.run_cli("terms", "schema")
         self.assertEqual((code, out), (2, ""))
         self.assertIn("not bundled", err)
-        self.assertIn("http://www.w3.org/ns/csvw#", err)
+        self.assertIn("https://schema.org/", err)
         code, _, err = self.run_cli("terms", "acme")
         self.assertEqual(code, 2)
         self.assertIn("no vocabulary 'acme'", err)
@@ -1255,6 +1313,29 @@ class VocabularyTests(Base):
         with self.assertRaises(SystemExit) as caught:
             generator.build_document(source, other_release)
         self.assertIn("expected QUDT release " + source.version, str(caught.exception))
+
+    @unittest.skipUnless(have("rdflib"), "rdflib not installed")
+    def test_generator_keeps_csv_on_the_web_wording_and_checks_the_date(self):
+        generator = importlib.import_module("tools.build_vocabularies")
+        rdflib = importlib.import_module("rdflib")
+        source = generator.source_for("csvw")
+        graph = rdflib.Graph()
+        graph.parse(data=CSVW_SAMPLE % source.version, format="turtle")
+        document = generator.build_document(source, graph)
+        self.assertEqual(document["terms"], [
+            {"name": "name", "label": "name",
+             "definition": "An atomic property that gives a single canonical name."},
+            {"name": "url", "label": "url",
+             "definition": "For a Table: the file the table is held in. "
+                           "For a Transformation: the file the script is held in."},
+        ])
+        self.assertEqual(document["attribution"], imprint.load_vocabulary("csvw").attribution)
+        other_date = rdflib.Graph()
+        other_date.parse(data=CSVW_SAMPLE % "2001-01-01", format="turtle")
+        with self.assertRaises(SystemExit) as caught:
+            generator.build_document(source, other_date)
+        self.assertIn("dated " + source.version, str(caught.exception))
+        self.assertIn("2001-01-01", str(caught.exception))
 
 
 class WindowLogicTests(Base):

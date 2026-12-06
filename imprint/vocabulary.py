@@ -1,4 +1,5 @@
-"""Bundled vocabularies: what the terms of Dublin Core and QUDT are, available offline.
+"""Bundled vocabularies: what the terms of Dublin Core, CSV on the Web and QUDT
+are, available offline.
 
 Each bundled vocabulary is a small JSON index inside the package, generated
 from the vocabulary's published files by tools/build_vocabularies.py.  It
@@ -7,6 +8,8 @@ records where it came from, its version and its licence, then lists the terms:
     dc, dcterms           the properties, each with a label, a definition and the
                           kind of value it expects ("text", "date", "resource",
                           or "" where the vocabulary does not say)
+    csvw                  the CSV on the Web properties, each with a label and a
+                          definition
     unit, quantitykind    QUDT units and quantity kinds, each with a label, a
                           symbol where there is one, and for a unit the quantity
                           kinds it measures
@@ -22,7 +25,7 @@ from typing import Dict, List, Optional, Tuple
 
 from .model import ImprintError, KNOWN_PREFIXES
 
-_BUNDLED = ("dc", "dcterms", "quantitykind", "unit")
+_BUNDLED = ("csvw", "dc", "dcterms", "quantitykind", "unit")
 
 
 @dataclass(frozen=True)

@@ -124,13 +124,15 @@ The window's "Apply suggestions" button does the same, and takes effect on Save.
 
 ## Looking up terms
 
-The terms of Dublin Core and the QUDT units and quantity kinds are bundled, so
+The terms of Dublin Core and CSV on the Web and the QUDT units and quantity
+kinds are bundled, so
 they can be looked up without a network connection:
 
 ```
 imprint terms              # the bundled vocabularies, with version and licence
 imprint terms dc           # the 15 Dublin Core elements and what each means
 imprint terms dcterms      # the wider DCMI Metadata Terms
+imprint terms csvw         # the CSV on the Web properties, used to describe columns
 imprint terms unit         # QUDT units: name, label, symbol, quantity kinds
 imprint terms quantitykind # QUDT quantity kinds
 ```
@@ -141,6 +143,7 @@ other programs.
 
 | Prefix | Vocabulary | Version | Licence | Source |
 |---|---|---|---|---|
+| `csvw` | CSVW Namespace Vocabulary Terms | 2017-06-06 | W3C Document License (2023) | https://www.w3.org/ns/csvw |
 | `dc` | Dublin Core Metadata Element Set, Version 1.1 | 2020-01-20 | CC BY 4.0 | https://www.dublincore.org/specifications/dublin-core/dcmi-terms/ |
 | `dcterms` | DCMI Metadata Terms | 2020-01-20 | CC BY 4.0 | https://www.dublincore.org/specifications/dublin-core/dcmi-terms/ |
 | `unit` | QUDT Units of Measure | 3.5.4 | CC BY 4.0 | https://qudt.org/3.5.4/vocab/unit |
@@ -151,8 +154,9 @@ vocabulary. For Dublin Core it keeps each property's name, label, definition
 and the kind of value it expects. For QUDT it keeps each current unit's or
 quantity kind's name, English label and symbol, and the quantity kinds a unit
 measures. UCUM codes are not included, because they are licensed separately
-from QUDT. Other vocabularies, including CSV on the Web, are not bundled; their
-keys still work, but `imprint terms` cannot describe them.
+from QUDT. For CSV on the Web it keeps each property's name, label and
+definition, with the wording unchanged. Other vocabularies are not bundled;
+their keys still work, but `imprint terms` cannot describe them.
 
 The bundled vocabularies change only with a new release of this tool. Nothing
 is downloaded when it runs.
@@ -166,6 +170,13 @@ Attribution:
 - QUDT — Quantities, Units, Dimensions and Types, by QUDT.org
   (https://qudt.org), release 3.5.4, licensed under CC BY 4.0
   (https://creativecommons.org/licenses/by/4.0/).
+- Copyright © 2017 W3C® (MIT, ERCIM, Keio, Beihang). W3C liability, trademark
+  and permissive document license rules apply
+  (https://www.w3.org/copyright/document-license-2023/). Copyright © 2023 W3C®.
+  This software or document includes material copied from or derived from CSVW
+  Namespace Vocabulary Terms (https://www.w3.org/ns/csvw). Status of that
+  document: This document is merely a W3C-internal document. It has no official
+  standing of any kind and does not represent consensus of the W3C Membership.
 
 ## Reading without the tool
 
