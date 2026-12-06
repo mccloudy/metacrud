@@ -36,6 +36,7 @@ imprint prefix FILE [NAME=IRI ...]    list or declare prefixes
 imprint copy   SOURCE TARGET          copy metadata between files, any formats
 imprint export FILE --format turtle   Turtle, json or lines
 imprint formats                       supported formats
+imprint terms  [PREFIX] [--json]      the bundled vocabularies, or the terms of one
 imprint gui    [FILE]                 open the window
 ```
 
@@ -121,6 +122,51 @@ imprint apply data.csv --template team.template
 `apply` never replaces a value the file already has and never writes a blank.
 The window's "Apply suggestions" button does the same, and takes effect on Save.
 
+## Looking up terms
+
+The terms of Dublin Core and the QUDT units and quantity kinds are bundled, so
+they can be looked up without a network connection:
+
+```
+imprint terms              # the bundled vocabularies, with version and licence
+imprint terms dc           # the 15 Dublin Core elements and what each means
+imprint terms dcterms      # the wider DCMI Metadata Terms
+imprint terms unit         # QUDT units: name, label, symbol, quantity kinds
+imprint terms quantitykind # QUDT quantity kinds
+```
+
+The unit list is long; filter it with the usual tools, for example
+`imprint terms unit | grep -i celsius`. `--json` gives the same information for
+other programs.
+
+| Prefix | Vocabulary | Version | Licence | Source |
+|---|---|---|---|---|
+| `dc` | Dublin Core Metadata Element Set, Version 1.1 | 2020-01-20 | CC BY 4.0 | https://www.dublincore.org/specifications/dublin-core/dcmi-terms/ |
+| `dcterms` | DCMI Metadata Terms | 2020-01-20 | CC BY 4.0 | https://www.dublincore.org/specifications/dublin-core/dcmi-terms/ |
+| `unit` | QUDT Units of Measure | 3.5.4 | CC BY 4.0 | https://qudt.org/3.5.4/vocab/unit |
+| `quantitykind` | QUDT Quantity Kinds | 3.5.4 | CC BY 4.0 | https://qudt.org/3.5.4/vocab/quantitykind |
+
+Each is a trimmed index made from the published files, not the full
+vocabulary. For Dublin Core it keeps each property's name, label, definition
+and the kind of value it expects. For QUDT it keeps each current unit's or
+quantity kind's name, English label and symbol, and the quantity kinds a unit
+measures. UCUM codes are not included, because they are licensed separately
+from QUDT. Other vocabularies, including CSV on the Web, are not bundled; their
+keys still work, but `imprint terms` cannot describe them.
+
+The bundled vocabularies change only with a new release of this tool. Nothing
+is downloaded when it runs.
+
+Attribution:
+
+- Portions of this software may use RDF schemas Copyright © 2011 DCMI, the
+  Dublin Core™ Metadata Initiative (http://dublincore.org/). These are licensed
+  under the Creative Commons 4.0 Attribution license
+  (https://creativecommons.org/licenses/by/4.0/).
+- QUDT — Quantities, Units, Dimensions and Types, by QUDT.org
+  (https://qudt.org), release 3.5.4, licensed under CC BY 4.0
+  (https://creativecommons.org/licenses/by/4.0/).
+
 ## Reading without the tool
 
 The metadata is plain text inside the file:
@@ -141,6 +187,7 @@ unzip -p report.docx docProps/core.xml docProps/custom.xml
 | `tests/` | Test suite and sample files ([README](tests/README.md)) |
 | `integration/` | Right-click installers for Windows and Linux ([README](integration/README.md)) |
 | `build.py` | Builds `dist/imprint.pyz` |
+| `tools/` | Development scripts: `build_vocabularies.py` regenerates the bundled vocabulary indexes |
 
 ## Tests
 

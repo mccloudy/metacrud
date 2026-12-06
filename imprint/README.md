@@ -9,6 +9,8 @@ The application code. Standard library only.
 | `xmp.py` | Reads, edits and writes XMP packets (used by the PNG, JPG and PDF handlers) |
 | `export.py` | Converts metadata to Turtle and JSON |
 | `template.py` | Templates: the fields a file is expected to have, and their suggested values |
+| `vocabulary.py` | The bundled vocabularies: what the terms of Dublin Core and QUDT are |
+| `vocabularies/` | The bundled indexes, one JSON file per prefix; generated, not edited by hand |
 | `cli.py` | The `imprint` command |
 | `gui.py` | The window's entry point (`imprint gui`) and its editing logic, which needs no Tkinter |
 | `gui_window.py` | The window's Tkinter widgets |
@@ -58,6 +60,41 @@ template.fill(md, template.fields[0], "Q3 Sales")  # set one field
 template.apply_suggestions(md)                     # set every suggested value md lacks
 imprint.write("report.pdf", md)
 ```
+
+The bundled vocabularies say what a term means:
+
+```python
+term = imprint.find_term("dc:title")               # None if the term is not bundled
+print(term.label, term.definition, term.value)     # value: "text", "date", "resource" or ""
+
+unit = imprint.find_term("unit:DEG_C")
+print(unit.label, unit.symbol, unit.quantity_kinds)
+
+for prefix in imprint.vocabulary_names():          # dc, dcterms, quantitykind, unit
+    vocabulary = imprint.load_vocabulary(prefix)
+    print(vocabulary.title, vocabulary.version, vocabulary.licence, len(vocabulary.terms))
+```
+
+`value` is what the vocabulary says a property expects: `text`, a `date`, a
+`resource` (something described in its own right, such as a person or a
+licence, given by name or IRI), or empty where the vocabulary does not say.
+Whether a key holds one value or several is decided by the file format, not by
+this index.
+
+### Updating a bundled vocabulary
+
+The indexes in `vocabularies/` are written by `tools/build_vocabularies.py`,
+which reads the published Turtle files. It is a development tool and needs
+`rdflib`; the application does not.
+
+```
+pip install rdflib
+python tools/build_vocabularies.py
+```
+
+To move to a newer release, change the version and address in the script's
+`SOURCES` table, run it, check the licence terms are unchanged, update the
+table in the top-level README, and commit the JSON files.
 
 ## Key syntax
 
