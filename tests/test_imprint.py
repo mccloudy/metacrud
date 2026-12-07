@@ -35,7 +35,7 @@ from imprint import gui, load_template, Template, TemplateField   # noqa: E402
 from imprint.cli import build_parser              # noqa: E402
 from imprint.handlers import png as png_mod, jpeg as jpeg_mod  # noqa: E402
 from imprint.model import KNOWN_PREFIXES         # noqa: E402
-from imprint import completion, keys              # noqa: E402
+from imprint import completion, keys, manpage     # noqa: E402
 import build                                      # noqa: E402
 
 ALL = ["sample.txt", "sample.csv", "sample.png", "sample.jpg", "sample_exif.jpg",
@@ -1645,6 +1645,195 @@ class GuideTests(Base):
 
 # The characters bash splits words at unless a user has changed them.
 BASH_WORD_BREAKS = " \t\n\"'><=;|&(:"
+
+
+class ManualPageTests(Base):
+    """The manual pages for Linux: generated from the parser and the help documents."""
+
+    PAGES = ("imprint.1", "imprint-guide.7", "imprint-examples.7")
+
+    def pages(self):
+        return manpage.manual_pages(build_parser())
+
+    def subcommands(self):
+        """Each command of the command line: (name, its parser)."""
+        return sorted(completion._commands(build_parser()).items())
+
+    def test_there_is_a_page_for_the_commands_and_one_for_each_help_document(self):
+        pages = self.pages()
+        self.assertEqual(sorted(pages), sorted(self.PAGES))
+        for filename, summary in [
+                ("imprint.1", "embed key\\-value metadata inside files"),
+                ("imprint-guide.7", "the imprint guide: keys, prefixes, vocabularies, scopes "
+                                    "and templates"),
+                ("imprint-examples.7", "worked examples for imprint, as commands with their "
+                                       "output")]:
+            with self.subTest(filename=filename):
+                name, section = filename.rsplit(".", 1)
+                lines = pages[filename].splitlines()
+                self.assertEqual(lines[0], '.TH "%s" %s "" "imprint %s" "imprint manual"'
+                                 % (name.upper().replace("-", "\\-"), section,
+                                    imprint.__version__))
+                # whatis and apropos need NAME as "name \- description" on one line.
+                self.assertEqual(lines[1:3], [".SH NAME", "%s \\- %s"
+                                              % (name.replace("-", "\\-"), summary)])
+                self.assertTrue(pages[filename].endswith("\n"))
+
+    def test_command_page_lists_every_command_and_option(self):
+        page = self.pages()["imprint.1"]
+        for section in ("NAME", "SYNOPSIS", "DESCRIPTION", "OPTIONS", "COMMANDS", "EXIT STATUS",
+                        "EXAMPLES", "FILES", "SEE ALSO"):
+            with self.subTest(section=section):
+                self.assertIn('.SH "%s"\n' % section if section != "NAME" else ".SH NAME\n",
+                              page)
+        commands = self.subcommands()
+        self.assertGreater(len(commands), 15)
+        for name, command in commands:
+            with self.subTest(command=name):
+                self.assertIn("imprint %s" % name, page)
+                for action in command._actions:
+                    for option in action.option_strings:
+                        self.assertIn(option.replace("-", "\\-"), page, option)
+                    if action.option_strings and action.help != "show this help message and exit":
+                        self.assertTrue(action.help, "%s %s has no description"
+                                        % (name, action.option_strings))
+        for usage in ("\\fBimprint set\\fR [\\-\\-backup] [\\-\\-prefix NAME=IRI] FILE KEY=VALUE ...",
+                      "\\fBimprint list\\fR [\\-\\-json] [\\-\\-template [NAME]] FILE",
+                      "\\fBimprint prefix\\fR [\\-\\-backup] [\\-\\-remove NAME] FILE [NAME=IRI ...]",
+                      "\\fBimprint export\\fR [\\-\\-format turtle|json|lines] FILE",
+                      "\\fBimprint terms\\fR [\\-\\-json] [\\-\\-ucum\\-licence] [PREFIX]",
+                      "\\fBimprint formats\\fR"):
+            with self.subTest(usage=usage):
+                self.assertIn(usage + "\n.br\n", page)
+        self.assertIn("\\fBimprint\\fR \\-\\-version", page)
+        self.assertIn("Also typed as \\fBimprint ls\\fR.", page)
+        self.assertIn("\\fBimprint\\-guide\\fR(7), \\fBimprint\\-examples\\fR(7)", page)
+        # The completion helper is not something to type, so it has no place here.
+        self.assertNotIn("imprint complete ", page)
+
+    def test_command_page_states_the_exit_statuses_the_commands_give(self):
+        page = self.pages()["imprint.1"]
+        path = self.copy("sample.txt")
+        for argv, status in [(["list", path], 0), (["get", path, "dc:title"], 1),
+                             (["delete", path, "dc:title"], 1),
+                             (["list", os.path.join(self.dir, "missing.txt")], 2),
+                             (["set", path, "nosuchprefix:x=1"], 2)]:
+            with self.subTest(argv=argv[0], status=status):
+                self.assertEqual(self.run_cli(*argv)[0], status)
+                self.assertIn(".TP\n%d\n" % status, page)
+
+    def test_guide_pages_hold_the_text_of_the_help(self):
+        pages = self.pages()
+        for filename, topic in (("imprint-guide.7", "syntax"), ("imprint-examples.7", "examples")):
+            source = imprint.help_text(topic, markdown=True)
+            page = pages[filename]
+            in_code = False
+            for line in source.splitlines():
+                if line.startswith("```"):
+                    in_code = not in_code
+                elif in_code:
+                    with self.subTest(filename=filename, code=line):
+                        self.assertIn("\n%s\n" % (manpage.escape(line) or "\\&"), page)
+                elif line.startswith("## "):
+                    with self.subTest(filename=filename, heading=line):
+                        self.assertIn('.SH "%s"\n' % manpage.inline(line[3:].upper())
+                                      .replace('"', "\\(dq"), page)
+                elif line.startswith("### "):
+                    with self.subTest(filename=filename, heading=line):
+                        self.assertIn('.SS "%s"\n' % manpage.inline(line[4:]), page)
+            self.assertIn("\\fBimprint\\fR(1)", page)
+
+    def test_markdown_becomes_roff(self):
+        for text, expected in [
+                ("a\\n b", "a\\en b"),
+                ("--backup", "\\-\\-backup"),
+                (".hidden", "\\&.hidden"),
+                ("'quoted'", "\\&'quoted'"),
+                ("plain", "plain")]:
+            with self.subTest(text=text):
+                self.assertEqual(manpage.escape(text), expected)
+        for text, expected in [
+                ("**Find the unit.** Use `unit:DEG_C`.",
+                 "\\fBFind the unit.\\fR Use \\fBunit:DEG_C\\fR."),
+                ("See [the list](https://example.org/x-y).", "See the list."),
+                ("`export --format lines`", "\\fBexport \\-\\-format lines\\fR")]:
+            with self.subTest(text=text):
+                self.assertEqual(manpage.inline(text), expected)
+        page = manpage.guide_page("sample.7", "a sample", "\n".join([
+            "# Title", "", "First paragraph.", "", "## One", "", "- item", "  more", "2. second",
+            "", "### Sub", "", "```text", ".dot", "", "a-b", "```", "",
+            "| Key | Means |", "|---|---|", "| `k` | thing |", "",
+            "| A | B | C |", "|---|---|---|", "| a | b | c |"]))
+        self.assertEqual(page.splitlines()[3:], [
+            '.SH "DESCRIPTION"', ".PP", "First paragraph.", ".PP", '.SH "ONE"', ".PP",
+            ".IP \\(bu 4", "item", "more", ".IP 2. 4", "second", ".PP", '.SS "Sub"', ".PP",
+            ".PP", ".RS 4", ".nf", "\\&.dot", "\\&", "a\\-b", ".fi", ".RE", ".PP",
+            ".TP", "\\fBk\\fR", "thing", ".PP", ".PP",
+            ".TP", "a", "B: b", ".br", "C: c", ".PP",
+            '.SH "SEE ALSO"',
+            "\\fBimprint\\fR(1), \\fBimprint\\-guide\\fR(7), "
+            "\\fBimprint\\-examples\\fR(7)"])
+
+    def test_build_writes_the_pages_and_the_built_ones_are_current(self):
+        written = build.build_manual(os.path.join(self.dir, "man"))
+        pages = self.pages()
+        self.assertEqual(sorted(os.path.relpath(path, self.dir) for path in written),
+                         sorted(os.path.join("man", "man" + name[-1], name) for name in pages))
+        for path in written:
+            name = os.path.basename(path)
+            with self.subTest(name=name):
+                self.assertEqual(rb(path).decode("utf-8"), pages[name])
+                # The pages the installer copies must be the ones this code makes now.
+                built = os.path.join(ROOT, "dist", "man", "man" + name[-1], name)
+                self.assertEqual(rb(built).decode("utf-8"), pages[name],
+                                 "dist/man is out of date; run: python build.py")
+
+    @unittest.skipUnless(shutil.which("groff"), "groff not available")
+    def test_pages_format_without_warnings(self):
+        for path in build.build_manual(os.path.join(self.dir, "man")):
+            with self.subTest(page=os.path.basename(path)):
+                result = subprocess.run(["groff", "-k", "-man", "-Tutf8", "-ww", path],
+                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                self.assertEqual((result.returncode, result.stderr.decode("utf-8")), (0, ""))
+                self.assertIn("NAME", result.stdout.decode("utf-8"))
+
+    @unittest.skipUnless(shutil.which("lexgrog"), "lexgrog not available")
+    def test_page_names_are_readable_by_whatis(self):
+        for path in build.build_manual(os.path.join(self.dir, "man")):
+            name = os.path.basename(path)
+            with self.subTest(page=name):
+                result = subprocess.run(["lexgrog", path], stdout=subprocess.PIPE,
+                                        stderr=subprocess.PIPE)
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertIn('"%s - ' % name.rsplit(".", 1)[0], result.stdout.decode("utf-8"))
+
+    @unittest.skipUnless(os.name == "posix" and shutil.which("sh"), "no POSIX shell")
+    def test_linux_installer_installs_and_removes_the_pages(self):
+        home = os.path.join(self.dir, "home")
+        os.makedirs(home)
+        env = dict(os.environ, HOME=home,
+                   PATH=os.path.join(home, ".local", "bin") + os.pathsep + os.environ["PATH"])
+        env.pop("XDG_DATA_HOME", None)
+        env.pop("MANPATH", None)
+        linux = os.path.join(ROOT, "integration", "linux")
+        result = subprocess.run(["sh", os.path.join(linux, "install.sh")], env=env,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Manual: man imprint", result.stdout.decode("utf-8"))
+        manual = os.path.join(home, ".local", "share", "man")
+        installed = [os.path.join(manual, "man" + name[-1], name) for name in self.PAGES]
+        for path in installed:
+            with self.subTest(path=os.path.relpath(path, home)):
+                built = os.path.join(ROOT, "dist", "man", os.path.relpath(path, manual))
+                self.assertEqual(rb(path), rb(built))
+        if shutil.which("man"):
+            found = subprocess.run(["man", "-w", "imprint", "imprint-guide", "imprint-examples"],
+                                   env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            self.assertEqual(found.stdout.decode("utf-8").splitlines(), installed, found.stderr)
+        result = subprocess.run(["sh", os.path.join(linux, "uninstall.sh")], env=env,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([path for path in installed if os.path.exists(path)], [])
 
 
 class KeyTests(Base):

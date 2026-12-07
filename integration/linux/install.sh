@@ -1,12 +1,14 @@
 #!/bin/sh
-# Install imprint for the current user on Linux: the command, Tab completion
-# for bash and zsh, and a right-click "Show metadata" entry for GNOME Files
-# (Nautilus), Nemo and KDE Dolphin.
+# Install imprint for the current user on Linux: the command, its manual
+# pages, Tab completion for bash and zsh, and a right-click "Show metadata"
+# entry for GNOME Files (Nautilus), Nemo and KDE Dolphin.
 # Nothing is installed system-wide.  Run uninstall.sh to remove it all.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 PYZ="$HERE/../../dist/imprint.pyz"
+MAN="$HERE/../../dist/man"
 [ -f "$PYZ" ] || { echo "dist/imprint.pyz not found; run: python3 build.py" >&2; exit 1; }
+[ -f "$MAN/man1/imprint.1" ] || { echo "dist/man not found; run: python3 build.py" >&2; exit 1; }
 command -v python3 >/dev/null || { echo "python3 is required" >&2; exit 1; }
 
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
@@ -24,6 +26,18 @@ cat > "$BIN/imprint" <<WRAP
 exec python3 "$DATA/imprint/imprint.pyz" "\$@"
 WRAP
 chmod +x "$BIN/imprint"
+
+# Manual pages: `man imprint`, `man imprint-guide`, `man imprint-examples`.
+# This is the per-user counterpart of /usr/share/man; man searches it by
+# itself when $BIN is on PATH.
+mkdir -p "$DATA/man/man1" "$DATA/man/man7"
+cp "$MAN"/man1/imprint*.1 "$DATA/man/man1/"
+cp "$MAN"/man7/imprint*.7 "$DATA/man/man7/"
+# Index them so that `whatis imprint` and `apropos metadata` find the pages
+# too.  Reading a page with man does not need the index.
+if command -v mandb >/dev/null; then
+    mandb -q "$DATA/man" || echo "Note: mandb could not index $DATA/man; 'man imprint' still works." >&2
+fi
 
 # Tab completion.  bash loads this folder by itself where the bash-completion
 # package is installed; zsh needs the folder on its fpath (see the note below).
@@ -67,6 +81,8 @@ chmod +x "$DATA/kio/servicemenus/imprint.desktop"
 
 echo "Installed. Command: $BIN/imprint"
 case ":$PATH:" in *":$BIN:"*) ;; *) echo "Note: add $BIN to your PATH to type 'imprint' directly." ;; esac
+echo "Manual: man imprint (also: man imprint-guide, man imprint-examples)."
+case ":$PATH:" in *":$BIN:"*) ;; *) echo "  Until $BIN is on your PATH:  man -M $DATA/man imprint" ;; esac
 echo "Tab completion: bash picks it up in a new terminal (with the bash-completion package)."
 echo "  Without that package, add to ~/.bashrc:  eval \"\$(imprint completion bash)\""
 echo "  zsh: add to ~/.zshrc, before compinit:   fpath=($DATA/zsh/site-functions \$fpath)"

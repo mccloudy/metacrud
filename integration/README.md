@@ -5,7 +5,7 @@ entry for the current user. Nothing is installed system-wide and no
 administrator rights are needed.
 
 Build the single-file application first: `python build.py` (creates
-`dist/imprint.pyz`).
+`dist/imprint.pyz` and the manual pages in `dist/man/`).
 
 ## Linux
 
@@ -18,6 +18,7 @@ sh integration/linux/uninstall.sh
 |---|---|
 | Application | `~/.local/share/imprint/imprint.pyz` |
 | Command | `~/.local/bin/imprint` |
+| Manual pages | `~/.local/share/man/man1/imprint.1`, `~/.local/share/man/man7/imprint-guide.7`, `~/.local/share/man/man7/imprint-examples.7` |
 | bash completion | `~/.local/share/bash-completion/completions/imprint` |
 | zsh completion | `~/.local/share/zsh/site-functions/_imprint` |
 | GNOME Files | `~/.local/share/nautilus/scripts/Show metadata` (right-click, Scripts) |
@@ -27,6 +28,15 @@ sh integration/linux/uninstall.sh
 Requires `python3`. The window also needs Tkinter (`python3-tk` on Debian and
 Ubuntu, `python3-tkinter` on Fedora). If `~/.local/bin` is not on your `PATH`,
 the installer says so. Restart the file manager if the entry does not appear.
+
+`man imprint` describes every command and option, `man imprint-guide` is the
+guide and `man imprint-examples` the worked examples; they hold the same text
+as `imprint help`. `~/.local/share/man` is the per-user counterpart of
+`/usr/share/man`, and `man` searches it by itself once `~/.local/bin` is on
+your `PATH`. Until then, `man -M ~/.local/share/man imprint` reads the page.
+Where `mandb` is installed the pages are also indexed, so `whatis imprint` and
+`apropos metadata` find them. Windows has no manual pages; `imprint help` is
+the equivalent there.
 
 Tab completion works in a new bash terminal where the `bash-completion`
 package is installed; without it, add `eval "$(imprint completion bash)"` to
