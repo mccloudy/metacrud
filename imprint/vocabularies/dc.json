@@ -6,7 +6,7 @@
  "source": "https://www.dublincore.org/specifications/dublin-core/dcmi-terms/dublin_core_elements.ttl",
  "licence": "CC BY 4.0",
  "licence_url": "https://creativecommons.org/licenses/by/4.0/",
- "attribution": "Portions of this software may use RDF schemas Copyright © 2011 DCMI, the Dublin Core™ Metadata Initiative (http://dublincore.org/). These are licensed under the Creative Commons 4.0 Attribution license (https://creativecommons.org/licenses/by/4.0/). This index is derived from them: it keeps each property's name, label, definition and the kind of value it expects.",
+ "attribution": "Dublin Core - Portions of this software may use RDF schemas Copyright © 2011 DCMI, the Dublin Core™ Metadata Initiative (http://dublincore.org/). These are licensed under the Creative Commons 4.0 Attribution license (https://creativecommons.org/licenses/by/4.0/). This index is derived from them: it keeps each property's name, label, definition and the kind of value it expects.",
  "terms": [
   {"name": "contributor", "label": "Contributor", "definition": "An entity responsible for making contributions to the resource."},
   {"name": "coverage", "label": "Coverage", "definition": "The spatial or temporal topic of the resource, spatial applicability of the resource, or jurisdiction under which the resource is relevant."},

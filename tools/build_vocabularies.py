@@ -40,9 +40,10 @@ CC_BY = "CC BY 4.0"
 CC_BY_URL = "https://creativecommons.org/licenses/by/4.0/"
 
 # The notice DCMI requires in software that uses its schemas, followed by the
-# statement CC BY asks for when the material has been changed.
+# statement CC BY asks for when the material has been changed.  Each notice
+# begins with the name of what it covers, so a reader can tell them apart.
 DCMI_ATTRIBUTION = (
-    "Portions of this software may use RDF schemas Copyright © 2011 DCMI, the "
+    "Dublin Core - Portions of this software may use RDF schemas Copyright © 2011 DCMI, the "
     "Dublin Core™ Metadata Initiative (http://dublincore.org/). These are licensed "
     "under the Creative Commons 4.0 Attribution license (" + CC_BY_URL + "). "
     "This index is derived from them: it keeps each property's name, label, "
@@ -95,7 +96,7 @@ CSVW_DOCUMENT = "https://www.w3.org/ns/csvw"
 # The date the namespace document declares for itself.
 CSVW_ISSUED = "2017-06-06"
 CSVW_ATTRIBUTION = (
-    "Copyright © 2017 W3C® (MIT, ERCIM, Keio, Beihang). W3C liability, trademark and "
+    "CSVW - Copyright © 2017 W3C® (MIT, ERCIM, Keio, Beihang). W3C liability, trademark and "
     "permissive document license rules apply (" + W3C_DOCUMENT_LICENCE_URL + "). "
     "Copyright © 2023 W3C®. This software or document includes material copied from "
     "or derived from CSVW Namespace Vocabulary Terms (" + CSVW_DOCUMENT + "). "
