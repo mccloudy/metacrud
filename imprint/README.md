@@ -15,7 +15,7 @@ The application code. Standard library only.
 | `keys.py` | Known keys: the ones to offer, what each means, completing a half-typed key, and the likely intended key for a near miss |
 | `completion.py` | Shell completion: what Tab offers for a half-typed command (`imprint complete`), and the scripts for bash, zsh and PowerShell |
 | `shell/` | Those scripts: `imprint.bash`, `_imprint`, `imprint.ps1` |
-| `vocabularies/` | The bundled indexes, one JSON file per prefix; generated, not edited by hand |
+| `vocabularies/` | The bundled indexes, one JSON file per prefix; generated, not edited by hand. Also `UCUM-LICENSE.md`, the licence of the units' UCUM codes |
 | `cli.py` | The `imprint` command |
 | `gui.py` | The window's entry point (`imprint gui`) and its editing logic, which needs no Tkinter |
 | `gui_window.py` | The window's Tkinter widgets, including the help window and the tooltip that describes a row |
@@ -116,6 +116,13 @@ help, edit the Markdown; never keep a separate terminal version.
 licence, given by name or IRI), or empty where the vocabulary does not say.
 Whether a key holds one value or several is decided by the file format, not by
 this index.
+
+A unit also has `ucum_codes`, its UCUM codes exactly as QUDT gives them
+(`imprint.find_term("unit:DEG_C").ucum_codes` is `("Cel",)`). They are under
+the UCUM License, not QUDT's: the notices are in the unit index's attribution,
+`load_vocabulary("unit").other_licences` names the licence and its address,
+and the full licence is `vocabularies/UCUM-LICENSE.md`, returned by
+`imprint.ucum_licence_text()`. Never edit a code or that file.
 
 ### Updating a bundled vocabulary
 

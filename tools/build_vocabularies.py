@@ -19,7 +19,7 @@ import sys
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 from rdflib import Graph, Literal, Namespace, URIRef
 from rdflib.namespace import OWL, RDF, RDFS
@@ -48,12 +48,38 @@ DCMI_ATTRIBUTION = (
     "This index is derived from them: it keeps each property's name, label, "
     "definition and the kind of value it expects."
 )
-# The credit line QUDT asks for, with the release filled in per source.
+# The credit line QUDT asks for, with the release and what is kept filled in per source.
 QUDT_ATTRIBUTION = (
     "QUDT — Quantities, Units, Dimensions and Types, by QUDT.org (https://qudt.org), "
     "release %s, licensed under CC BY 4.0 (" + CC_BY_URL + "). Changed: trimmed to "
-    "each term's name, English label, symbol and quantity kinds; deprecated terms "
-    "and UCUM codes are left out."
+    "each term's name, English label, %s; deprecated terms are left out."
+)
+# QUDT gives each unit its UCUM codes, which are not QUDT's to license: they are
+# under the UCUM licence.  That licence asks for a copyright notice, a reference
+# to the licence and to its disclaimer of warranties, and its text or address;
+# the notice below follows the one the licence's own appendix gives for that
+# purpose, in the wording the project's owner settled.  It is a paragraph of its
+# own after the QUDT credit.  The licence forbids changing UCUM's content, so the codes are
+# copied exactly as QUDT gives them.  A program that only communicates and
+# interoperates with unmodified UCUM is not a derivative work (section 1.3).
+# The licence's full text is imprint/vocabularies/UCUM-LICENSE.md.
+UCUM_LICENCE = "UCUM License 1.1"
+# The address the licence gives for itself; it leads to https://ucum.org/license.
+UCUM_LICENCE_URL = "https://unitsofmeasure.org/license"
+# Recorded in the unit index beside QUDT's own licence, so that both are shown.
+UCUM_OTHER_LICENCE = {"covers": "UCUM codes", "licence": UCUM_LICENCE,
+                      "licence_url": UCUM_LICENCE_URL}
+UCUM_ATTRIBUTION = (
+    "\n\nUCUM - The UCUM code of each unit is given exactly as QUDT gives it. UCUM "
+    "Copyright 1999-2024 Regenstrief Institute, Inc. All rights reserved. Licensed "
+    "under the UCUM License, Version 1.1; you may not use this file except in "
+    "compliance with the License. You may obtain a copy of the License at "
+    + UCUM_LICENCE_URL + ". Unless required by applicable law or agreed to in "
+    "writing, software distributed under the License is distributed on an “AS IS” "
+    "BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. "
+    "See the License for the specific language governing permissions and limitations "
+    "under the License. (The long form of the UCUM License is printed, as stored, by "
+    "running \"imprint terms --ucum-licence\".)"
 )
 QUDT_RELEASE = "3.5.4"
 # DCMI's files carry no version of their own. This is the issue date of the
@@ -96,6 +122,8 @@ class Source:
     licence_url: str
     attribution: str
     read_terms: Callable[[Graph, "Source"], List[dict]]
+    # Licences of parts of the index that are not under the vocabulary's own.
+    other_licences: Tuple[dict, ...] = ()
 
 
 def english(graph: Graph, subject: URIRef, predicate: URIRef) -> str:
@@ -199,8 +227,14 @@ def qudt_terms(graph: Graph, source: Source, rdf_type: URIRef) -> List[dict]:
 
 
 def qudt_units(graph: Graph, source: Source) -> List[dict]:
-    """Every current QUDT unit."""
-    return qudt_terms(graph, source, QUDT.Unit)
+    """Every current QUDT unit, with its UCUM codes exactly as QUDT gives them."""
+    terms = qudt_terms(graph, source, QUDT.Unit)
+    for term in terms:
+        subject = URIRef(source.namespace + term["name"])
+        codes = sorted(str(code) for code in graph.objects(subject, QUDT.ucumCode))
+        if codes:
+            term["ucum_codes"] = codes
+    return terms
 
 
 def qudt_quantity_kinds(graph: Graph, source: Source) -> List[dict]:
@@ -220,11 +254,14 @@ SOURCES = (
            CC_BY, CC_BY_URL, DCMI_ATTRIBUTION, dublin_core_terms),
     Source("quantitykind", "http://qudt.org/vocab/quantitykind/", "QUDT Quantity Kinds",
            QUDT_RELEASE, "https://qudt.org/%s/vocab/quantitykind" % QUDT_RELEASE,
-           "quantitykind.ttl", CC_BY, CC_BY_URL, QUDT_ATTRIBUTION % QUDT_RELEASE,
+           "quantitykind.ttl", CC_BY, CC_BY_URL,
+           QUDT_ATTRIBUTION % (QUDT_RELEASE, "symbol and quantity kinds"),
            qudt_quantity_kinds),
     Source("unit", "http://qudt.org/vocab/unit/", "QUDT Units of Measure",
            QUDT_RELEASE, "https://qudt.org/%s/vocab/unit" % QUDT_RELEASE,
-           "unit.ttl", CC_BY, CC_BY_URL, QUDT_ATTRIBUTION % QUDT_RELEASE, qudt_units),
+           "unit.ttl", CC_BY, CC_BY_URL,
+           QUDT_ATTRIBUTION % (QUDT_RELEASE, "symbol, quantity kinds and UCUM codes")
+           + UCUM_ATTRIBUTION, qudt_units, (UCUM_OTHER_LICENCE,)),
 )
 
 
@@ -238,7 +275,7 @@ def source_for(prefix: str) -> Source:
 
 def build_document(source: Source, graph: Graph) -> dict:
     """The index for one vocabulary: where it came from, then its terms."""
-    return {
+    document = {
         "prefix": source.prefix,
         "namespace": source.namespace,
         "title": source.title,
@@ -246,9 +283,12 @@ def build_document(source: Source, graph: Graph) -> dict:
         "source": source.url,
         "licence": source.licence,
         "licence_url": source.licence_url,
-        "attribution": source.attribution,
-        "terms": source.read_terms(graph, source),
     }
+    if source.other_licences:
+        document["other_licences"] = list(source.other_licences)
+    document["attribution"] = source.attribution
+    document["terms"] = source.read_terms(graph, source)
+    return document
 
 
 def check_quantity_kinds(documents: Dict[str, dict]) -> None:

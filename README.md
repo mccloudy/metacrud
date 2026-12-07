@@ -158,7 +158,7 @@ imprint terms              # the bundled vocabularies, with version and licence
 imprint terms dc           # the 15 Dublin Core elements and what each means
 imprint terms dcterms      # the wider DCMI Metadata Terms
 imprint terms csvw         # the CSV on the Web properties, used to describe columns
-imprint terms unit         # QUDT units: name, label, symbol, quantity kinds
+imprint terms unit         # QUDT units: name, label, symbol, UCUM code, quantity kinds
 imprint terms quantitykind # QUDT quantity kinds
 ```
 
@@ -171,15 +171,17 @@ other programs.
 | `csvw` | CSVW Namespace Vocabulary Terms | 2017-06-06 | W3C Document License (2023) | https://www.w3.org/ns/csvw |
 | `dc` | Dublin Core Metadata Element Set, Version 1.1 | 2020-01-20 | CC BY 4.0 | https://www.dublincore.org/specifications/dublin-core/dcmi-terms/ |
 | `dcterms` | DCMI Metadata Terms | 2020-01-20 | CC BY 4.0 | https://www.dublincore.org/specifications/dublin-core/dcmi-terms/ |
-| `unit` | QUDT Units of Measure | 3.5.4 | CC BY 4.0 | https://qudt.org/3.5.4/vocab/unit |
+| `unit` | QUDT Units of Measure | 3.5.4 | CC BY 4.0; UCUM codes: UCUM License 1.1 | https://qudt.org/3.5.4/vocab/unit |
 | `quantitykind` | QUDT Quantity Kinds | 3.5.4 | CC BY 4.0 | https://qudt.org/3.5.4/vocab/quantitykind |
 
 Each is a trimmed index made from the published files, not the full
 vocabulary. For Dublin Core it keeps each property's name, label, definition
 and the kind of value it expects. For QUDT it keeps each current unit's or
 quantity kind's name, English label and symbol, and the quantity kinds a unit
-measures. UCUM codes are not included, because they are licensed separately
-from QUDT. For CSV on the Web it keeps each property's name, label and
+measures. Each unit also carries its UCUM code, exactly as QUDT gives it. The
+UCUM codes are not under QUDT's licence but under the UCUM License, Version
+1.1; its full text is in `imprint/vocabularies/UCUM-LICENSE.md` and is printed
+by `imprint terms --ucum-licence`. For CSV on the Web it keeps each property's name, label and
 definition, with the wording unchanged. Other vocabularies are not bundled;
 their keys still work, but `imprint terms` cannot describe them.
 
@@ -195,6 +197,16 @@ Attribution:
 - QUDT — Quantities, Units, Dimensions and Types, by QUDT.org
   (https://qudt.org), release 3.5.4, licensed under CC BY 4.0
   (https://creativecommons.org/licenses/by/4.0/).
+- UCUM - The UCUM code of each unit is given exactly as QUDT gives it. UCUM
+  Copyright 1999-2024 Regenstrief Institute, Inc. All rights reserved. Licensed
+  under the UCUM License, Version 1.1; you may not use this file except in
+  compliance with the License. You may obtain a copy of the License at
+  https://unitsofmeasure.org/license. Unless required by applicable law or
+  agreed to in writing, software distributed under the License is distributed
+  on an “AS IS” BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either
+  express or implied. See the License for the specific language governing
+  permissions and limitations under the License. (The long form of the UCUM
+  License is printed, as stored, by running `imprint terms --ucum-licence`.)
 - Copyright © 2017 W3C® (MIT, ERCIM, Keio, Beihang). W3C liability, trademark
   and permissive document license rules apply
   (https://www.w3.org/copyright/document-license-2023/). Copyright © 2023 W3C®.

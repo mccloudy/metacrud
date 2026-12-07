@@ -1178,11 +1178,76 @@ class VocabularyTests(Base):
             for kind in unit.quantity_kinds:
                 self.assertIsNotNone(kinds.term(kind), "%s -> %s" % (unit.key(), kind))
 
-    def test_ucum_codes_are_not_bundled(self):
-        for prefix in ("unit", "quantitykind"):
+    def test_units_carry_their_ucum_codes(self):
+        for key, codes in [("unit:DEG_C", ("Cel",)), ("unit:M-PER-SEC", ("m.s-1",)),
+                           ("unit:HectoPA", ("hPa",)), ("unit:NUM", ("{#}",))]:
+            with self.subTest(key=key):
+                self.assertEqual(imprint.find_term(key).ucum_codes, codes)
+        units = imprint.load_vocabulary("unit").terms
+        self.assertGreater(len([unit for unit in units if unit.ucum_codes]), 2000)
+        # Not every unit has a code, and nothing but a unit has one.
+        self.assertTrue([unit for unit in units if not unit.ucum_codes])
+        for prefix in ("quantitykind", "dc", "csvw"):
             with self.subTest(prefix=prefix):
-                path = os.path.join(ROOT, "imprint", "vocabularies", prefix + ".json")
-                self.assertNotIn(b"ucum", rb(path).lower().replace(b"ucum codes are left out", b""))
+                self.assertEqual([term.key() for term in imprint.load_vocabulary(prefix).terms
+                                  if term.ucum_codes], [])
+        path = os.path.join(ROOT, "imprint", "vocabularies", "quantitykind.json")
+        self.assertNotIn(b"ucum", rb(path).lower())
+
+    def test_ucum_codes_carry_the_notices_their_licence_requires(self):
+        attribution = imprint.load_vocabulary("unit").attribution
+        for required in (
+                "\n\nUCUM - The UCUM code of each unit is given exactly as QUDT gives it. UCUM "
+                "Copyright 1999-2024 Regenstrief Institute, Inc. All rights reserved.",
+                "Licensed under the UCUM License, Version 1.1; you may not "
+                "use this file except in compliance with the License.",
+                "You may obtain a copy of the License at https://unitsofmeasure.org/license.",
+                "distributed on an “AS IS” BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND",
+                '(The long form of the UCUM License is printed, as stored, by running '
+                '"imprint terms --ucum-licence".)'):
+            with self.subTest(required=required):
+                self.assertIn(required, attribution)
+        self.assertNotIn("UCUM", imprint.load_vocabulary("quantitykind").attribution)
+
+    def test_ucum_licence_is_named_wherever_licences_are_shown(self):
+        ucum = imprint.PartLicence("UCUM codes", "UCUM License 1.1", "https://unitsofmeasure.org/license")
+        for prefix in imprint.vocabulary_names():
+            with self.subTest(prefix=prefix):
+                self.assertEqual(imprint.load_vocabulary(prefix).other_licences,
+                                 [ucum] if prefix == "unit" else [])
+        how_to_read_it = 'running "imprint terms --ucum-licence".)\n'
+        code, out, _ = self.run_cli("terms")
+        line = [l for l in out.splitlines() if l.startswith("unit ")][0]
+        self.assertTrue(line.endswith("terms  CC BY 4.0; UCUM codes: UCUM License 1.1"), line)
+        self.assertTrue(out.endswith(how_to_read_it))
+        code, out, _ = self.run_cli("terms", "unit")
+        self.assertIn("Licence: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)\n"
+                      "Licence of the UCUM codes: UCUM License 1.1 "
+                      "(https://unitsofmeasure.org/license)\n", out)
+        self.assertIn(how_to_read_it, out)
+        code, out, _ = self.run_cli("terms", "quantitykind")
+        self.assertNotIn("UCUM", out)
+        code, out, _ = self.run_cli("terms", "unit", "--json")
+        self.assertEqual(json.loads(out)["other_licences"], [
+            {"covers": "UCUM codes", "licence": "UCUM License 1.1",
+             "licence_url": "https://unitsofmeasure.org/license"}])
+        code, out, _ = self.run_cli("terms", "--json")
+        self.assertEqual([v["other_licences"] for v in json.loads(out)["vocabularies"]
+                          if v["prefix"] != "unit"], [[], [], [], []])
+
+    def test_full_ucum_licence_is_bundled(self):
+        text = imprint.ucum_licence_text()
+        self.assertTrue(text.startswith("# UCUM Copyright Notice and License\n\n"
+                                        "Version 1.1, June 2024\n"))
+        for section in ("Section 1. Definitions.", "Section 2. License Grant.",
+                        "Section 3. License Conditions.", "Section 7. Disclaimer of Warranty.",
+                        "Section 12. Interpretation.", "END OF TERMS AND CONDITIONS",
+                        "APPENDIX: How to apply the UCUM License to your work."):
+            with self.subTest(section=section):
+                self.assertIn(section, text)
+        code, out, err = self.run_cli("terms", "--ucum-licence")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out, text)
 
     def test_lookups_that_find_nothing(self):
         for key in ("dc:nosuchterm", "unit:NoSuchUnit", "schema:name", "acme:code", "title", ""):
@@ -1230,7 +1295,7 @@ class VocabularyTests(Base):
         self.assertIn("dc:date         Date: A point or period of time associated with an "
                       "event in the lifecycle of the resource. (date)\n", out)
         code, out, _ = self.run_cli("terms", "unit")
-        self.assertIn("Metre per Second [m/s] (", out)
+        self.assertIn("Metre per Second [m/s], UCUM m.s-1 (", out)
         code, out, _ = self.run_cli("terms", "csvw")
         self.assertIn("decimal character: A string whose value is used to represent a decimal "
                       "point within the number.\n", out)
@@ -1247,7 +1312,8 @@ class VocabularyTests(Base):
         self.assertEqual(celsius, {
             "key": "unit:DEG_C", "label": "Degree Celsius", "definition": None, "value": None,
             "symbol": "°C",
-            "quantity_kinds": list(imprint.find_term("unit:DEG_C").quantity_kinds)})
+            "quantity_kinds": list(imprint.find_term("unit:DEG_C").quantity_kinds),
+            "ucum_codes": ["Cel"]})
         code, out, _ = self.run_cli("terms", "dcterms", "--json")
         created = [t for t in json.loads(out)["terms"] if t["key"] == "dcterms:created"][0]
         self.assertEqual((created["label"], created["value"]), ("Date Created", "date"))
@@ -1264,6 +1330,7 @@ class VocabularyTests(Base):
     def test_single_file_build_carries_the_vocabularies(self):
         target = build.build(os.path.join(self.dir, "out", "imprint.pyz"))
         for argv, expected in ((["terms", "dc"], "dc:title"), (["terms", "unit"], "unit:DEG_C"),
+                               (["terms", "--ucum-licence"], "UCUM Copyright Notice and License"),
                                (["help", "syntax"], "THE IMPRINT GUIDE\n=================\n"),
                                (["help", "syntax", "--markdown"], "# The imprint guide\n"),
                                (["help", "template"], "dc:title"),
@@ -1312,9 +1379,13 @@ class VocabularyTests(Base):
         document = generator.build_document(source, graph)
         self.assertEqual(document["terms"], [
             {"name": "DEG_C", "label": "Degree Celsius", "symbol": "°C",
-             "quantity_kinds": ["BoilingPoint", "Temperature"]},
+             "quantity_kinds": ["BoilingPoint", "Temperature"], "ucum_codes": ["Cel"]},
             {"name": "NUM", "label": "Number"},
         ])
+        self.assertEqual(document["attribution"], imprint.load_vocabulary("unit").attribution)
+        # Quantity kinds are read the same way but never carry UCUM codes.
+        kind_terms = generator.qudt_terms(graph, source, generator.QUDT.Unit)
+        self.assertEqual([term for term in kind_terms if "ucum_codes" in term], [])
         kinds = {"prefix": "quantitykind", "terms": [{"name": "Temperature", "label": "T"}]}
         with self.assertRaises(SystemExit) as caught:
             generator.check_quantity_kinds({"unit": document, "quantitykind": kinds})

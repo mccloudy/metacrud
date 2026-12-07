@@ -20,7 +20,7 @@ folders.
 | `TransferTests` | Metadata survives a content-only copy, a ZIP round trip and a TAR round trip |
 | `CliTests` | The same operations through the `imprint` command; every command and option parses |
 | `TemplateTests` | Template files parse or are refused with the line number; missing fields are reported without changing any sample file; suggested values are applied only where a value is lacking |
-| `VocabularyTests` | The bundled vocabularies record their source, version and licence and hold the expected terms; `imprint terms`; the single-file build carries them; the generator script on small samples |
+| `VocabularyTests` | The bundled vocabularies record their source, version and licence and hold the expected terms; units carry their UCUM codes with the UCUM notices and the full licence; `imprint terms`; the single-file build carries them; the generator script on small samples |
 | `GuideTests` | `imprint help`; every command shown in the guide and the worked examples is run on copies of `docs/examples/before/` and must print what the text shows; the results match `docs/examples/after/`; every vocabulary term the help names exists; the starter template is valid |
 | `KeyTests` | Known keys: which are offered, their descriptions, completing a half-typed key, suggestions for near misses and unknown prefixes; `imprint complete` for every command; the completion scripts, with the bash one run in bash and the zsh one loaded in zsh when those shells are installed |
 | `WindowLogicTests` | The window's editing logic and the Add dialog's key list without a display; the description of each row's key; the window itself, its Add dialog, its row tooltip and its help window when Tkinter and a display are present |
