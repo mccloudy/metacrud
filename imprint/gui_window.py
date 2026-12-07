@@ -5,17 +5,15 @@ import os
 import sys
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
-from .gui import (HELP_BUTTONS, HELP_TITLE, MetadataEditor, StepTimer, WINDOW_TITLE,
+from .gui import (HELP_BUTTONS, HELP_TITLE, MISSING_ROW, MetadataEditor, StepTimer, WINDOW_TITLE,
                   KeyCompleter, filter_choices, grouped_choices, key_description, picked_key)
 from .guide import help_text
 from .keys import KeyChoice
 from .model import ImprintError
 from .template import Template, TemplateField
 
-# Row ids of template fields the file lacks; stored entries use their index.
-MISSING_ROW = "missing:"
 
 
 class EntryDialog(tk.Toplevel):
@@ -241,6 +239,74 @@ class HelpWindow(tk.Toplevel):
         self.text.xview_moveto(0)
 
 
+class RowTooltip:
+    """A small window by the pointer that describes the table row the mouse rests on.
+
+    It appears once the pointer has stayed on one row for a moment, and goes
+    when the pointer moves to another row or `hide` is called.  Rows with no
+    description show nothing.
+    """
+
+    DELAY_MS = 600
+    # How far below and to the right of the pointer the window is placed.
+    OFFSET = (14, 18)
+
+    def __init__(self, tree: ttk.Treeview, describe: Callable[[str], str]) -> None:
+        self.tree = tree
+        self.describe = describe
+        self.row = ""
+        self.pending: Optional[str] = None
+        self.window: Optional[tk.Toplevel] = None
+        self.text = tk.StringVar()
+
+    def pointer_moved(self, event) -> None:
+        """Follow the pointer: start waiting when it enters a row."""
+        row = self.tree.identify_row(event.y)
+        if row == self.row:
+            return
+        self.hide()
+        self.row = row
+        if row:
+            self.pending = self.tree.after(self.DELAY_MS, self.show)
+
+    def show(self) -> None:
+        """Show the description of the row the pointer is on, if it has one."""
+        self.pending = None
+        text = self.describe(self.row) if self.row else ""
+        if not text:
+            return
+        if self.window is None:
+            self.window = self._build()
+        self.text.set(text)
+        x, y = self.tree.winfo_pointerxy()
+        self.window.geometry("+%d+%d" % (x + self.OFFSET[0], y + self.OFFSET[1]))
+        self.window.deiconify()
+        self.window.lift()
+
+    def hide(self) -> None:
+        """Take the description away and stop waiting to show one."""
+        if self.pending is not None:
+            self.tree.after_cancel(self.pending)
+            self.pending = None
+        self.row = ""
+        if self.window is not None:
+            self.window.withdraw()
+
+    def visible(self) -> bool:
+        """Whether the description is on screen."""
+        return self.window is not None and self.window.state() == "normal"
+
+    def _build(self) -> tk.Toplevel:
+        window = tk.Toplevel(self.tree)
+        window.withdraw()
+        # No title bar or border from the window manager: it is only a label.
+        window.overrideredirect(True)
+        tk.Label(window, textvariable=self.text, justify="left", wraplength=420,
+                 background="#ffffe0", foreground="#000", relief="solid", borderwidth=1,
+                 padx=6, pady=4).pack()
+        return window
+
+
 class App(tk.Tk):
     """The main window: a table of keys and values with buttons to change them."""
 
@@ -286,6 +352,11 @@ class App(tk.Tk):
         scroll.pack(side="right", fill="y")
         self.tree.bind("<Double-1>", lambda e: self.edit())
         self.tree.bind("<Delete>", lambda e: self.delete())
+        self.tree.bind("<<TreeviewSelect>>", lambda e: self._describe_selected())
+        self.tooltip = RowTooltip(self.tree, self.editor.row_description)
+        self.tree.bind("<Motion>", self.tooltip.pointer_moved)
+        for event in ("<Leave>", "<ButtonPress>", "<KeyPress>"):
+            self.tree.bind(event, lambda e: self.tooltip.hide(), add="+")
 
     def _build_buttons(self) -> None:
         bottom = ttk.Frame(self)
@@ -300,6 +371,12 @@ class App(tk.Tk):
         self.save_button = ttk.Button(bottom, text="Save", command=self.save)
         self.save_button.pack(side="right")
         ttk.Button(bottom, text="Revert", command=self.reload).pack(side="right", padx=4)
+        # What the selected row's key means; two lines high so the window keeps its shape.
+        self.described = tk.StringVar()
+        described = tk.Label(self, textvariable=self.described, foreground="#444", height=2,
+                             anchor="nw", justify="left")
+        described.pack(fill="x", padx=8)
+        described.bind("<Configure>", lambda e: described.configure(wraplength=e.width))
         self.status = tk.StringVar()
         ttk.Label(self, textvariable=self.status, foreground="#666").pack(
             fill="x", padx=8, pady=(0, 6))
@@ -370,7 +447,13 @@ class App(tk.Tk):
             return not self.editor.dirty
         return True
 
+    def _describe_selected(self) -> None:
+        """Show what the selected row's key means, for those not using the mouse."""
+        selection = self.tree.selection()
+        self.described.set(self.editor.row_description(selection[0]) if selection else "")
+
     def _refresh(self):
+        self.tooltip.hide()
         self.tree.delete(*self.tree.get_children())
         for index, row in enumerate(self.editor.rows()):
             self.tree.insert("", "end", iid=str(index), values=row)
@@ -381,6 +464,7 @@ class App(tk.Tk):
         self.apply_button.state(
             ["!disabled"] if self.editor.has_suggestions() else ["disabled"])
         self.title(self.editor.title())
+        self._describe_selected()
 
     def _selected(self) -> Optional[int]:
         """The index of the selected stored entry, if one is selected."""

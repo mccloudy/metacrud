@@ -19,6 +19,8 @@ from .registry import write, handler_for
 from .template import Template, TemplateField, load_template
 
 WINDOW_TITLE = "File metadata"
+# Row ids of template fields the file lacks; stored entries use their index.
+MISSING_ROW = "missing:"
 HELP_TITLE = "imprint help"
 # The buttons of the help window: a help topic and the words on its button.
 HELP_BUTTONS: Tuple[Tuple[str, str], ...] = (
@@ -231,6 +233,25 @@ class MetadataEditor:
         """The key and one-line value to show for each entry, in order."""
         return [(format_key(entry.scope, entry.key), entry.value.replace("\n", " / "))
                 for entry in self.md.entries]
+
+    def row_description(self, row_id: str) -> str:
+        """What is known about the key of a table row, or "" if nothing is.
+
+        A row id is the index of a stored entry, or MISSING_ROW and a number
+        for a template field the file lacks.
+        """
+        known = describe_key(self._row_key(row_id))
+        return known.description() if known is not None else ""
+
+    def _row_key(self, row_id: str) -> str:
+        """The key shown in a table row, or "" if there is no such row."""
+        missing = row_id.startswith(MISSING_ROW)
+        number = row_id[len(MISSING_ROW):] if missing else row_id
+        if not number.isdigit():
+            return ""
+        labels = ([field.label() for field in self.missing_fields()] if missing
+                  else [key for key, _ in self.rows()])
+        return labels[int(number)] if int(number) < len(labels) else ""
 
     def title(self) -> str:
         """The window title: the file name, starred while there are unsaved changes."""
