@@ -191,9 +191,9 @@ is downloaded when it runs.
 
 Attribution:
 
-- Portions of this software may use RDF schemas Copyright © 2011 DCMI, the
-  Dublin Core™ Metadata Initiative (http://dublincore.org/). These are licensed
-  under the Creative Commons 4.0 Attribution license
+- Dublin Core - Portions of this software may use RDF schemas Copyright © 2011
+  DCMI, the Dublin Core™ Metadata Initiative (http://dublincore.org/). These
+  are licensed under the Creative Commons 4.0 Attribution license
   (https://creativecommons.org/licenses/by/4.0/).
 - QUDT — Quantities, Units, Dimensions and Types, by QUDT.org
   (https://qudt.org), release 3.5.4, licensed under CC BY 4.0
@@ -208,8 +208,8 @@ Attribution:
   express or implied. See the License for the specific language governing
   permissions and limitations under the License. (The long form of the UCUM
   License is printed, as stored, by running `imprint terms --ucum-licence`.)
-- Copyright © 2017 W3C® (MIT, ERCIM, Keio, Beihang). W3C liability, trademark
-  and permissive document license rules apply
+- CSVW - Copyright © 2017 W3C® (MIT, ERCIM, Keio, Beihang). W3C liability,
+  trademark and permissive document license rules apply
   (https://www.w3.org/copyright/document-license-2023/). Copyright © 2023 W3C®.
   This software or document includes material copied from or derived from CSVW
   Namespace Vocabulary Terms (https://www.w3.org/ns/csvw). Status of that

@@ -1100,6 +1100,15 @@ class VocabularyTests(Base):
 
     def test_attribution_names_the_publisher_and_the_version(self):
         self.assertIn("Copyright © 2011 DCMI", imprint.load_vocabulary("dc").attribution)
+        # Each notice begins by naming what it covers.
+        for prefix, label in [("dc", "Dublin Core - Portions of this software"),
+                              ("dcterms", "Dublin Core - Portions of this software"),
+                              ("csvw", "CSVW - Copyright © 2017 W3C®"),
+                              ("quantitykind", "QUDT — Quantities, Units"),
+                              ("unit", "QUDT — Quantities, Units")]:
+            with self.subTest(prefix=prefix):
+                self.assertTrue(imprint.load_vocabulary(prefix).attribution.startswith(label))
+        self.assertIn("\n\nUCUM - The UCUM code", imprint.load_vocabulary("unit").attribution)
         self.assertEqual(imprint.load_vocabulary("dc").attribution,
                          imprint.load_vocabulary("dcterms").attribution)
         for prefix in ("unit", "quantitykind"):
