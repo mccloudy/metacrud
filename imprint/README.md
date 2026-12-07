@@ -18,7 +18,7 @@ The application code. Standard library only.
 | `vocabularies/` | The bundled indexes, one JSON file per prefix; generated, not edited by hand |
 | `cli.py` | The `imprint` command |
 | `gui.py` | The window's entry point (`imprint gui`) and its editing logic, which needs no Tkinter |
-| `gui_window.py` | The window's Tkinter widgets, including the help window |
+| `gui_window.py` | The window's Tkinter widgets, including the help window and the tooltip that describes a row |
 | `handlers/` | One module per format family; see its README |
 
 ## How a write happens

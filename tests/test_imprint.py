@@ -1654,6 +1654,23 @@ class KeyTests(Base):
                 self.assertIsNone(imprint.describe_key(raw))
         self.assertEqual(imprint.describe_key("dc:title").description(),
                          "Title  A name given to the resource.  Holds one value.")
+        # Where the vocabulary says what kind of value it expects, so does the description.
+        for raw, kind, ending in [
+            ("dcterms:created", "date", "Can hold several values.  Expects a date."),
+            ("dcterms:license", "resource",
+             "Can hold several values.  Expects a link to a resource."),
+            ("dcterms:alternative", "text", "Can hold several values.  Expects text."),
+            ("date", "date", "Can hold several values.  Expects a date."),
+            ("column[a].dcterms:created", "date", "Can hold several values.  Expects a date."),
+            ("dc:title", "", "Holds one value."),
+            ("csvw:datatype", "", "Can hold several values."),
+        ]:
+            with self.subTest(raw=raw):
+                found = imprint.describe_key(raw)
+                self.assertEqual(found.value, kind)
+                self.assertTrue(found.description().endswith(ending), found.description())
+        self.assertEqual({choice.value for choice in imprint.known_keys()},
+                         {"", "text", "date", "resource"})
         self.assertEqual(imprint.KeyChoice("acme:code").description(),
                          "Can hold several values.")
 
@@ -2056,6 +2073,103 @@ class WindowLogicTests(Base):
             "CSVW Namespace Vocabulary Terms", "Other well-known keys", "In this file"])
         self.assertEqual(sum(len(members) for _, members in groups), len(choices))
         self.assertEqual([c.key for c in groups[-1][1]], ["column[air_temp].qudt:hasUnit"])
+
+    def test_row_descriptions(self):
+        path = self.copy("sample.csv")
+        md = self.sample_metadata()
+        md.set("dcterms:created", ["2026-01-01"])
+        md.set("imprint:project", ["Apollo"])
+        imprint.write(path, md)
+        editor = gui.MetadataEditor(Template.from_lines("team", [
+            "dc:title", "dc:rights", "column[air_temp].csvw:datatype", "imprint:reviewed"]))
+        self.assertEqual(editor.row_description("0"), "")
+        editor.load(path)
+        creator = ("Creator  An entity primarily responsible for making the resource.  "
+                   "Can hold several values.")
+        for row, expected in [
+            ("0", "Title  A name given to the resource.  Holds one value."),
+            ("1", creator),
+            ("2", creator),
+            ("3", imprint.describe_key("qudt:hasUnit").description()),
+            ("4", "Date Created  Date of creation of the resource.  Can hold several values.  "
+                  "Expects a date."),
+            ("5", ""),
+            ("6", ""),
+            ("missing:0", imprint.describe_key("dc:rights").description()),
+            ("missing:1", imprint.describe_key("csvw:datatype").description()),
+            ("missing:2", ""),
+            ("missing:3", ""),
+            ("missing:", ""),
+            ("nonsense", ""),
+            ("", ""),
+        ]:
+            with self.subTest(row=row):
+                self.assertEqual(editor.row_description(row), expected)
+        self.assertEqual([key for key, _ in editor.rows()][3], "column[air_temp].qudt:hasUnit")
+        self.assertTrue(editor.row_description("missing:0").startswith("Rights  "))
+
+    def test_window_describes_rows_on_hover_and_selection(self):
+        try:
+            from imprint import gui_window
+            import tkinter
+        except ImportError:
+            self.skipTest("Tkinter is not installed")
+        path = self.copy("sample.csv")
+        md = self.sample_metadata()
+        md.set("imprint:project", ["Apollo"])
+        imprint.write(path, md)
+        try:
+            app = gui_window.App(path, gui.StepTimer(False), load_template())
+        except tkinter.TclError as exc:
+            self.skipTest("no display: %s" % exc)
+        self.addCleanup(app.destroy)
+        app.update()
+        title = "Title  A name given to the resource.  Holds one value."
+        self.assertEqual(app.described.get(), "")
+        # The selected row is described at the bottom of the window.
+        for row, expected in [("0", title), ("4", ""),
+                              ("missing:0", "Subject  The topic of the resource.  "
+                                            "Can hold several values.")]:
+            with self.subTest(row=row):
+                app.tree.selection_set(row)
+                app.update()
+                self.assertEqual(app.described.get(), expected)
+        # Resting the pointer on a row shows the same words in a tooltip, after a pause.
+        tooltip = app.tooltip
+        self.assertFalse(tooltip.visible())
+        x, y, _, height = app.tree.bbox("0")
+        app.tree.event_generate("<Motion>", x=x + 20, y=y + height // 2)
+        app.update()
+        self.assertEqual(tooltip.row, "0")
+        self.assertFalse(tooltip.visible())
+        self.assertIsNotNone(tooltip.pending)
+        tooltip.show()
+        app.update()
+        self.assertTrue(tooltip.visible())
+        self.assertEqual(tooltip.text.get(), title)
+        # Moving within the row leaves it up; moving to another row takes it away.
+        app.tree.event_generate("<Motion>", x=x + 40, y=y + height // 2)
+        app.update()
+        self.assertTrue(tooltip.visible())
+        x, y, _, height = app.tree.bbox("4")
+        app.tree.event_generate("<Motion>", x=x + 20, y=y + height // 2)
+        app.update()
+        self.assertFalse(tooltip.visible())
+        self.assertEqual(tooltip.row, "4")
+        # A key nothing is known about shows no tooltip.
+        tooltip.show()
+        app.update()
+        self.assertFalse(tooltip.visible())
+        # Changing the table takes the tooltip away, and nothing is left waiting.
+        tooltip.row = "0"
+        tooltip.show()
+        app.update()
+        self.assertTrue(tooltip.visible())
+        app.tree.selection_set("1")
+        app.delete()
+        app.update()
+        self.assertFalse(tooltip.visible())
+        self.assertIsNone(tooltip.pending)
 
     def test_tab_completes_then_steps_through_the_matches(self):
         _, editor = self.open()

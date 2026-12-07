@@ -117,6 +117,13 @@ box; press Enter there to go on to the Value box. The Down arrow moves into
 the list, and Enter or a double-click picks a key, so a field can be added
 without typing its name.
 
+The main window explains the keys already in a file too. Rest the mouse on
+a row and a small note says what its key means, whether it holds one value
+or several, and the kind of value expected where the vocabulary says so.
+Selecting a row, with the mouse or the arrow keys, shows the same words at
+the bottom of the window. A key of your own, which no vocabulary describes,
+shows nothing.
+
 On the command line the Tab key finishes a key once completion is switched on
 for your shell. The Linux installer switches it on for bash and zsh. To do it
 by hand, add one line to the file your shell reads when it starts:

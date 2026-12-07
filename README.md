@@ -51,7 +51,9 @@ imprint completion SHELL              a Tab-completion script: bash, zsh or powe
 
 **Help with keys.** You can type any key, but you do not have to remember
 them. In the window, the Add dialog lists the known keys as you type, shows
-what each means, and completes a half-typed key when you press Tab. On the
+what each means, and completes a half-typed key when you press Tab. In the
+main window, resting the mouse on a row, or selecting it, shows what its key
+means. On the
 command line, Tab completes commands, options and keys once completion is
 loaded for your shell: `eval "$(imprint completion bash)"` (or `zsh`), or in
 PowerShell `imprint completion powershell | Out-String | Invoke-Expression`.

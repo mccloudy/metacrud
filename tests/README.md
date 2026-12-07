@@ -23,7 +23,7 @@ folders.
 | `VocabularyTests` | The bundled vocabularies record their source, version and licence and hold the expected terms; `imprint terms`; the single-file build carries them; the generator script on small samples |
 | `GuideTests` | `imprint help`; every command shown in the guide and the worked examples is run on copies of `docs/examples/before/` and must print what the text shows; the results match `docs/examples/after/`; every vocabulary term the help names exists; the starter template is valid |
 | `KeyTests` | Known keys: which are offered, their descriptions, completing a half-typed key, suggestions for near misses and unknown prefixes; `imprint complete` for every command; the completion scripts, with the bash one run in bash and the zsh one loaded in zsh when those shells are installed |
-| `WindowLogicTests` | The window's editing logic and the Add dialog's key list without a display; the window itself, its Add dialog and its help window when Tkinter and a display are present |
+| `WindowLogicTests` | The window's editing logic and the Add dialog's key list without a display; the description of each row's key; the window itself, its Add dialog, its row tooltip and its help window when Tkinter and a display are present |
 | `IndependentParserTests` | Tagged files open in other libraries and show the values |
 
 Some checks use other software when it is installed and are skipped when it is

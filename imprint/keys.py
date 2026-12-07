@@ -36,6 +36,13 @@ _OTHER_KEYS: Tuple[Tuple[str, str, str], ...] = (
     ("xmpRights:Owner", "Owner", "The owner of the rights in the file."),
 )
 
+# What a description says about the kind of value a vocabulary expects.
+_EXPECTS: Dict[str, str] = {
+    "text": "Expects text.",
+    "date": "Expects a date.",
+    "resource": "Expects a link to a resource.",
+}
+
 # How alike a typed name and a known one must be before the known one is suggested.
 _CLOSE = 0.8
 
@@ -49,11 +56,19 @@ class KeyChoice:
     definition: str = ""
     group: str = ""
     single: bool = False
+    # The kind of value the vocabulary expects: "text", "date", "resource", or "".
+    value: str = ""
 
     def description(self) -> str:
-        """The label, the definition and how many values the key takes, as one line."""
+        """Everything known about the key, as one line.
+
+        The label, the definition, how many values the key takes and, where
+        the vocabulary says, the kind of value it expects.
+        """
         parts = [part for part in (self.label, self.definition) if part]
         parts.append("Holds one value." if self.single else "Can hold several values.")
+        if self.value in _EXPECTS:
+            parts.append(_EXPECTS[self.value])
         return "  ".join(parts)
 
 
@@ -191,7 +206,8 @@ def _lookup(key: str) -> Optional[KeyChoice]:
 
 def _term_choice(vocabulary: Vocabulary, term: Term) -> KeyChoice:
     key = term.key()
-    return KeyChoice(key, term.label, term.definition, vocabulary.title, key in SINGLE_VALUED)
+    return KeyChoice(key, term.label, term.definition, vocabulary.title,
+                     key in SINGLE_VALUED, term.value)
 
 
 def _other_choices() -> List[KeyChoice]:
@@ -206,7 +222,7 @@ def _alias_choice(alias: str, key: str) -> KeyChoice:
     if known is None:
         return KeyChoice(alias, "", definition, GROUP_SHORT_NAMES, key in SINGLE_VALUED)
     return KeyChoice(alias, known.label, "%s  %s" % (definition, known.definition),
-                     GROUP_SHORT_NAMES, known.single)
+                     GROUP_SHORT_NAMES, known.single, known.value)
 
 
 def _described(label: str, group: str) -> KeyChoice:
@@ -214,7 +230,7 @@ def _described(label: str, group: str) -> KeyChoice:
     known = describe_key(label)
     if known is None:
         return KeyChoice(label, group=group)
-    return KeyChoice(label, known.label, known.definition, group, known.single)
+    return KeyChoice(label, known.label, known.definition, group, known.single, known.value)
 
 
 def _first_of_each(choices: List[KeyChoice]) -> List[KeyChoice]:
