@@ -12,6 +12,7 @@
     imprint export FILE [--format turtle|json|lines]
     imprint formats
     imprint terms  [PREFIX] [--json]                  the bundled vocabularies, or one's terms
+    imprint terms  --ucum-licence                     the full licence of the units' UCUM codes
     imprint gui    [FILE] [--template NAME] [--debug]
     imprint help   [TOPIC] [--markdown]               the guide, examples, a starter template
     imprint completion bash|zsh|powershell            print a Tab-completion script for a shell
@@ -29,7 +30,8 @@ from . import __version__
 from .model import Metadata, ImprintError, parse_key, format_key
 from .registry import read, write, handler_for, supported_formats
 from .template import DEFAULT_TEMPLATE, Template, TemplateField, load_template
-from .vocabulary import Term, Vocabulary, load_vocabulary, vocabulary_names
+from .vocabulary import (Term, Vocabulary, load_vocabulary, ucum_licence_text,
+                         vocabulary_names)
 from .guide import help_text, help_topics
 from .keys import near_miss_note
 from .completion import complete_bash_line, complete_words, completion_script, shell_names
@@ -260,6 +262,9 @@ def _vocabulary_document(vocabulary: Vocabulary) -> dict:
         "source": vocabulary.source,
         "licence": vocabulary.licence,
         "licence_url": vocabulary.licence_url,
+        "other_licences": [{"covers": part.covers, "licence": part.licence,
+                            "licence_url": part.licence_url}
+                           for part in vocabulary.other_licences],
         "attribution": vocabulary.attribution,
         "term_count": len(vocabulary.terms),
     }
@@ -273,14 +278,17 @@ def _term_document(term: Term) -> dict:
         "value": term.value or None,
         "symbol": term.symbol or None,
         "quantity_kinds": list(term.quantity_kinds),
+        "ucum_codes": list(term.ucum_codes),
     }
 
 
 def _term_summary(term: Term) -> str:
-    """What a term means, on one line: label, symbol, definition, expected value."""
+    """What a term means, on one line: label, symbol, UCUM code, definition, expected value."""
     text = term.label
     if term.symbol:
         text += " [%s]" % term.symbol
+    if term.ucum_codes:
+        text += ", UCUM " + " or ".join(term.ucum_codes)
     if term.definition:
         text += ": " + term.definition
     if term.value:
@@ -290,11 +298,18 @@ def _term_summary(term: Term) -> str:
     return text
 
 
+def _licence_names(vocabulary: Vocabulary) -> str:
+    """The vocabulary's licence by name, then the licence of any part under another."""
+    names = [vocabulary.licence]
+    names.extend("%s: %s" % (part.covers, part.licence) for part in vocabulary.other_licences)
+    return "; ".join(names)
+
+
 def _print_vocabularies(vocabularies: List[Vocabulary], stream) -> None:
     for vocabulary in vocabularies:
         print("%-13s %-46s %-11s %5d terms  %s"
               % (vocabulary.prefix, vocabulary.title, vocabulary.version,
-                 len(vocabulary.terms), vocabulary.licence), file=stream)
+                 len(vocabulary.terms), _licence_names(vocabulary)), file=stream)
     # Vocabularies from one publisher share a notice; show each notice once.
     notices = []
     for vocabulary in vocabularies:
@@ -310,6 +325,9 @@ def _print_terms(vocabulary: Vocabulary, stream) -> None:
           file=stream)
     print("Version %s, from %s" % (vocabulary.version, vocabulary.source), file=stream)
     print("Licence: %s (%s)" % (vocabulary.licence, vocabulary.licence_url), file=stream)
+    for part in vocabulary.other_licences:
+        print("Licence of the %s: %s (%s)" % (part.covers, part.licence, part.licence_url),
+              file=stream)
     print(vocabulary.attribution, file=stream)
     print("", file=stream)
     keys = [term.key() for term in vocabulary.terms]
@@ -319,6 +337,9 @@ def _print_terms(vocabulary: Vocabulary, stream) -> None:
 
 
 def cmd_terms(args) -> int:
+    if args.ucum_licence:
+        sys.stdout.write(ucum_licence_text())
+        return 0
     if args.prefix is None:
         vocabularies = [load_vocabulary(name) for name in vocabulary_names()]
         if args.json:
@@ -445,6 +466,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("prefix", metavar="PREFIX", nargs="?",
                     help="a bundled vocabulary: %s" % ", ".join(vocabulary_names()))
     sp.add_argument("--json", action="store_true", help="output JSON")
+    sp.add_argument("--ucum-licence", action="store_true",
+                    help="print the full licence of the UCUM codes listed with the units")
     sp.set_defaults(func=cmd_terms)
 
     sp = sub.add_parser("gui", help="open the metadata window")

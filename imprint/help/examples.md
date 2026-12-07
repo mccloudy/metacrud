@@ -56,7 +56,7 @@ still missing.
 
 ```console
 $ imprint terms unit | grep -F "[°C]"
-unit:DEG_C                        Degree Celsius [°C] (BoilingPoint, CelsiusTemperature, ColdReceptorThreshold, DewPointTemperature, DryBulbTemperature, FlashPoint, MeltingPoint, Temperature, WetBulbTemperature)
+unit:DEG_C                        Degree Celsius [°C], UCUM Cel (BoilingPoint, CelsiusTemperature, ColdReceptorThreshold, DewPointTemperature, DryBulbTemperature, FlashPoint, MeltingPoint, Temperature, WetBulbTemperature)
 $ imprint set weather.csv title="Station 12 weather observations" author="Jane Doe" dcterms:license=https://creativecommons.org/licenses/by/4.0/
 $ imprint set weather.csv "column[timestamp].dc:description=Start of the hour, UTC" "column[timestamp].csvw:datatype=dateTime"
 $ imprint set weather.csv "column[air_temp].dc:description=Air temperature at 2 m" "column[air_temp].qudt:hasUnit=unit:DEG_C" "column[air_temp].csvw:datatype=decimal"

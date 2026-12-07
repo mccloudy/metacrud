@@ -11,7 +11,8 @@ Public API:
 from .model import Metadata, Entry, ImprintError, parse_key, format_key
 from .registry import handler_for, read, write, supported_formats
 from .template import Template, TemplateField, load_template
-from .vocabulary import Term, Vocabulary, find_term, load_vocabulary, vocabulary_names
+from .vocabulary import (PartLicence, Term, Vocabulary, find_term, load_vocabulary, ucum_licence_text,
+                         vocabulary_names)
 from .guide import help_text, help_topics
 from .keys import KeyChoice, complete_key, describe_key, known_keys, suggest_key
 from .completion import completion_script
@@ -21,7 +22,8 @@ __all__ = [
     "Metadata", "Entry", "ImprintError", "parse_key", "format_key",
     "handler_for", "read", "write", "supported_formats",
     "Template", "TemplateField", "load_template",
-    "Term", "Vocabulary", "find_term", "load_vocabulary", "vocabulary_names",
+    "PartLicence", "Term", "Vocabulary", "find_term", "load_vocabulary", "vocabulary_names",
+    "ucum_licence_text",
     "help_text", "help_topics",
     "KeyChoice", "complete_key", "describe_key", "known_keys", "suggest_key",
     "completion_script", "__version__",

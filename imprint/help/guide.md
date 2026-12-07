@@ -230,16 +230,18 @@ list. Searching for the symbol in square brackets is the quickest way:
 
 ```console
 $ imprint terms unit | grep -F "[°C]"
-unit:DEG_C                        Degree Celsius [°C] (BoilingPoint, CelsiusTemperature, ColdReceptorThreshold, DewPointTemperature, DryBulbTemperature, FlashPoint, MeltingPoint, Temperature, WetBulbTemperature)
+unit:DEG_C                        Degree Celsius [°C], UCUM Cel (BoilingPoint, CelsiusTemperature, ColdReceptorThreshold, DewPointTemperature, DryBulbTemperature, FlashPoint, MeltingPoint, Temperature, WetBulbTemperature)
 $ imprint terms unit | grep -F "[m/s]"
-unit:M-PER-SEC                    Metre per Second [m/s] (ElectromagneticWavePhaseSpeed, LinearVelocity, SpecificThrust, Speed, Velocity)
+unit:M-PER-SEC                    Metre per Second [m/s], UCUM m.s-1 (ElectromagneticWavePhaseSpeed, LinearVelocity, SpecificThrust, Speed, Velocity)
 $ imprint terms unit | grep -F "[hPa]"
-unit:HectoPA                      Hectopascal [hPa] (ForcePerArea, ModulusOfElasticity)
+unit:HectoPA                      Hectopascal [hPa], UCUM hPa (ForcePerArea, ModulusOfElasticity)
 ```
 
 Each line gives the name to use (`unit:DEG_C`), the unit in words, its symbol,
-and the kinds of quantity it measures. Use the name exactly as shown; do not
-make one up from the symbol.
+its UCUM code where it has one, and the kinds of quantity it measures. Use the
+name exactly as shown; do not make one up from the symbol. The UCUM code is
+there to help you recognise the unit if you know it by that code; the value
+to store is still the name.
 
 **Describe the table and its columns.**
 

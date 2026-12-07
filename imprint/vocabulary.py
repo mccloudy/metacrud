@@ -12,7 +12,11 @@ records where it came from, its version and its licence, then lists the terms:
                           definition
     unit, quantitykind    QUDT units and quantity kinds, each with a label, a
                           symbol where there is one, and for a unit the quantity
-                          kinds it measures
+                          kinds it measures and its UCUM codes
+
+The UCUM codes are under their own licence, not QUDT's.  The unit index names
+it in `other_licences`, its notices are in the index's attribution, and its
+full text is vocabularies/UCUM-LICENSE.md, which `ucum_licence_text` returns.
 
 Nothing is fetched at run time.  The indexes change only with a release.
 """
@@ -39,10 +43,20 @@ class Term:
     value: str = ""
     symbol: str = ""
     quantity_kinds: Tuple[str, ...] = ()
+    ucum_codes: Tuple[str, ...] = ()
 
     def key(self) -> str:
         """The term as it is written in a key or a value, such as "dc:title"."""
         return "%s:%s" % (self.prefix, self.name)
+
+
+@dataclass(frozen=True)
+class PartLicence:
+    """The licence of one part of a vocabulary's index that is not under the vocabulary's own."""
+
+    covers: str
+    licence: str
+    licence_url: str
 
 
 class Vocabulary:
@@ -56,6 +70,9 @@ class Vocabulary:
         self.source: str = document["source"]
         self.licence: str = document["licence"]
         self.licence_url: str = document["licence_url"]
+        self.other_licences: List[PartLicence] = [
+            PartLicence(part["covers"], part["licence"], part["licence_url"])
+            for part in document.get("other_licences", ())]
         self.attribution: str = document["attribution"]
         self.terms: List[Term] = [_term(self.prefix, entry) for entry in document["terms"]]
         self._by_name: Dict[str, Term] = {term.name: term for term in self.terms}
@@ -74,6 +91,7 @@ def _term(prefix: str, entry: dict) -> Term:
         value=entry.get("value", ""),
         symbol=entry.get("symbol", ""),
         quantity_kinds=tuple(entry.get("quantity_kinds", ())),
+        ucum_codes=tuple(entry.get("ucum_codes", ())),
     )
 
 
@@ -90,14 +108,22 @@ def load_vocabulary(prefix: str) -> Vocabulary:
     name = prefix.rstrip(":")
     if name not in _BUNDLED:
         raise ImprintError(_not_bundled(name))
+    return Vocabulary(json.loads(_bundled_text("%s.json" % name, "vocabulary " + name)))
+
+
+def ucum_licence_text() -> str:
+    """The full UCUM licence, under which the UCUM codes of the units are distributed."""
+    return _bundled_text("UCUM-LICENSE.md", "UCUM licence")
+
+
+def _bundled_text(filename: str, what: str) -> str:
     try:
-        data = pkgutil.get_data(__package__, "vocabularies/%s.json" % name)
+        data = pkgutil.get_data(__package__, "vocabularies/" + filename)
     except OSError as exc:
-        raise ImprintError("the bundled vocabulary %s cannot be read (%s); "
-                           "reinstall imprint" % (name, exc))
+        raise ImprintError("the bundled %s cannot be read (%s); reinstall imprint" % (what, exc))
     if data is None:
-        raise ImprintError("the bundled vocabulary %s cannot be read; reinstall imprint" % name)
-    return Vocabulary(json.loads(data.decode("utf-8")))
+        raise ImprintError("the bundled %s cannot be read; reinstall imprint" % what)
+    return data.decode("utf-8")
 
 
 def _not_bundled(name: str) -> str:
