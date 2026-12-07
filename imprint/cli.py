@@ -430,7 +430,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = _add_file_command(sub, "add", cmd_set, "append a further value to keys", writes=True)
     sp.add_argument("pairs", metavar="KEY=VALUE", nargs="+")
-    sp.add_argument("--prefix", metavar="NAME=IRI", action="append")
+    sp.add_argument("--prefix", metavar="NAME=IRI", action="append",
+                    help="declare a namespace prefix first")
     sp.set_defaults(append=True)
 
     sp = _add_file_command(sub, "delete", cmd_delete, "remove keys", writes=True, aliases=("rm",))
@@ -441,7 +442,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp = _add_file_command(sub, "prefix", cmd_prefix, "list or declare namespace prefixes",
                            writes=True)
     sp.add_argument("pairs", metavar="NAME=IRI", nargs="*")
-    sp.add_argument("--remove", metavar="NAME", action="append")
+    sp.add_argument("--remove", metavar="NAME", action="append",
+                    help="stop declaring a prefix that no key uses any more")
 
     sp = _add_file_command(sub, "apply", cmd_apply,
                            "write a template's suggested values for the fields a file lacks",
@@ -452,12 +454,14 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("copy", help="copy metadata from one file to another")
     sp.add_argument("source", metavar="SOURCE")
     sp.add_argument("target", metavar="TARGET")
-    sp.add_argument("--backup", action="store_true")
+    sp.add_argument("--backup", action="store_true",
+                    help="keep the original as TARGET.bak")
     sp.set_defaults(func=cmd_copy)
 
     sp = _add_file_command(sub, "export", cmd_export,
                            "convert metadata to Turtle, JSON or plain lines")
-    sp.add_argument("--format", choices=("turtle", "json", "lines"), default="turtle")
+    sp.add_argument("--format", choices=("turtle", "json", "lines"), default="turtle",
+                    help="the form to write (default: turtle)")
 
     sp = sub.add_parser("formats", help="list supported file formats")
     sp.set_defaults(func=cmd_formats)

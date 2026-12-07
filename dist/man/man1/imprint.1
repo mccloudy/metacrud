@@ -1,0 +1,223 @@
+.TH "IMPRINT" 1 "" "imprint 1.2.0" "imprint manual"
+.SH NAME
+imprint \- embed key\-value metadata inside files
+.SH "SYNOPSIS"
+\fBimprint list\fR [\-\-json] [\-\-template [NAME]] FILE
+.br
+\fBimprint get\fR FILE KEY
+.br
+\fBimprint set\fR [\-\-backup] [\-\-prefix NAME=IRI] FILE KEY=VALUE ...
+.br
+\fBimprint add\fR [\-\-backup] [\-\-prefix NAME=IRI] FILE KEY=VALUE ...
+.br
+\fBimprint delete\fR [\-\-backup] FILE KEY ...
+.br
+\fBimprint clear\fR [\-\-backup] FILE
+.br
+\fBimprint prefix\fR [\-\-backup] [\-\-remove NAME] FILE [NAME=IRI ...]
+.br
+\fBimprint apply\fR [\-\-backup] [\-\-template NAME] FILE
+.br
+\fBimprint copy\fR [\-\-backup] SOURCE TARGET
+.br
+\fBimprint export\fR [\-\-format turtle|json|lines] FILE
+.br
+\fBimprint formats\fR
+.br
+\fBimprint terms\fR [\-\-json] [\-\-ucum\-licence] [PREFIX]
+.br
+\fBimprint gui\fR [\-\-template NAME] [\-\-debug] [FILE]
+.br
+\fBimprint help\fR [\-\-markdown] [TOPIC]
+.br
+\fBimprint completion\fR SHELL
+.br
+\fBimprint\fR \-\-version
+.SH "DESCRIPTION"
+\fBimprint\fR stores facts about a file inside the file itself, as
+\fBkey = value\fR pairs, so they travel with it between computers and file
+systems. Each kind of file keeps them in its own standard place: XMP in images
+and PDF files, document properties in Office files, and a block of comment
+lines in text, CSV, source code and Markdown files.
+.PP
+Keys are names from shared vocabularies such as Dublin Core (\fBdc:title\fR,
+\fBdc:creator\fR) and QUDT (\fBqudt:hasUnit\fR). A key may describe one part of a
+file, such as one column of a table: \fBcolumn[air_temp].qudt:hasUnit\fR.
+.PP
+Run \fBimprint\fR with a command from the list below. \fBimprint COMMAND \-\-help\fR
+describes one command, and \fBimprint\-guide\fR(7) explains keys, prefixes,
+vocabularies and templates from the beginning.
+.SH "OPTIONS"
+.TP
+\fB\-h, \-\-help\fR
+Show a short description of imprint, or of the command it follows, and stop.
+.TP
+\fB\-\-version\fR
+Print the version of imprint.
+.SH "COMMANDS"
+.SS "imprint list [\-\-json] [\-\-template [NAME]] FILE"
+Show all metadata in a file.
+Also typed as \fBimprint ls\fR.
+.PP
+.TP
+\fB\-\-json\fR
+Output JSON.
+.TP
+\fB\-\-template [NAME]\fR
+Also show the fields of a template that the file lacks; NAME is a template file or a built\-in name (default: dublin\-core).
+.SS "imprint get FILE KEY"
+Print the value(s) of one key.
+.SS "imprint set [\-\-backup] [\-\-prefix NAME=IRI] FILE KEY=VALUE ..."
+Create or replace keys.
+.PP
+.TP
+\fB\-\-backup\fR
+Keep the original as FILE.bak.
+.TP
+\fB\-\-prefix NAME=IRI\fR
+Declare a namespace prefix first.
+.SS "imprint add [\-\-backup] [\-\-prefix NAME=IRI] FILE KEY=VALUE ..."
+Append a further value to keys.
+.PP
+.TP
+\fB\-\-backup\fR
+Keep the original as FILE.bak.
+.TP
+\fB\-\-prefix NAME=IRI\fR
+Declare a namespace prefix first.
+.SS "imprint delete [\-\-backup] FILE KEY ..."
+Remove keys.
+Also typed as \fBimprint rm\fR.
+.PP
+.TP
+\fB\-\-backup\fR
+Keep the original as FILE.bak.
+.SS "imprint clear [\-\-backup] FILE"
+Remove all metadata.
+.PP
+.TP
+\fB\-\-backup\fR
+Keep the original as FILE.bak.
+.SS "imprint prefix [\-\-backup] [\-\-remove NAME] FILE [NAME=IRI ...]"
+List or declare namespace prefixes.
+.PP
+.TP
+\fB\-\-backup\fR
+Keep the original as FILE.bak.
+.TP
+\fB\-\-remove NAME\fR
+Stop declaring a prefix that no key uses any more.
+.SS "imprint apply [\-\-backup] [\-\-template NAME] FILE"
+Write a template's suggested values for the fields a file lacks.
+.PP
+.TP
+\fB\-\-backup\fR
+Keep the original as FILE.bak.
+.TP
+\fB\-\-template NAME\fR
+A template file or a built\-in name (default: dublin\-core).
+.SS "imprint copy [\-\-backup] SOURCE TARGET"
+Copy metadata from one file to another.
+.PP
+.TP
+\fB\-\-backup\fR
+Keep the original as TARGET.bak.
+.SS "imprint export [\-\-format turtle|json|lines] FILE"
+Convert metadata to Turtle, JSON or plain lines.
+.PP
+.TP
+\fB\-\-format turtle|json|lines\fR
+The form to write (default: turtle).
+.SS "imprint formats"
+List supported file formats.
+.SS "imprint terms [\-\-json] [\-\-ucum\-licence] [PREFIX]"
+List the bundled vocabularies, or the terms of one.
+.PP
+.TP
+\fB\-\-json\fR
+Output JSON.
+.TP
+\fB\-\-ucum\-licence\fR
+Print the full licence of the UCUM codes listed with the units.
+.SS "imprint gui [\-\-template NAME] [\-\-debug] [FILE]"
+Open the metadata window.
+.PP
+.TP
+\fB\-\-template NAME\fR
+Show the fields of this template instead of the built\-in dublin\-core; a template file or a built\-in name.
+.TP
+\fB\-\-debug\fR
+Print step timings, to find out where the window is slow.
+.SS "imprint help [\-\-markdown] [TOPIC]"
+Show the guide, worked examples or a starter template.
+.PP
+.TP
+\fB\-\-markdown\fR
+Print the guide or the examples as Markdown, not as plain text.
+.SS "imprint completion SHELL"
+Print a Tab\-completion script for a shell.
+.SH "EXIT STATUS"
+.TP
+0
+The command did what was asked.
+.TP
+1
+\fBget\fR found no value for the key, or \fBdelete\fR was given a key the file does not have. Nothing else went wrong.
+.TP
+2
+An error: the file is missing, damaged or of an unsupported kind, a prefix has not been declared, or the command line is wrong. The file is left as it was.
+.PP
+.SH "EXAMPLES"
+Give a document a title and an author, then show what it holds:
+.PP
+.PP
+.RS 4
+.nf
+imprint set report.docx title="Q3 sales report" author="Jane Doe"
+imprint list report.docx
+.fi
+.RE
+.PP
+Add two keywords, keeping the ones already there:
+.PP
+.PP
+.RS 4
+.nf
+imprint add report.docx keywords=sales keywords=finance
+.fi
+.RE
+.PP
+Say what unit a column of a table is in, after finding the unit's name:
+.PP
+.PP
+.RS 4
+.nf
+imprint terms unit | grep \-F "[m/s]"
+imprint set weather.csv "column[wind_speed].qudt:hasUnit=unit:M\-PER\-SEC"
+.fi
+.RE
+.PP
+See which fields of a template a file still lacks:
+.PP
+.PP
+.RS 4
+.nf
+imprint list weather.csv \-\-template
+.fi
+.RE
+.SH "FILES"
+.TP
+\fB~/.local/bin/imprint\fR
+The command, as the Linux installer sets it up.
+.TP
+\fB~/.local/share/imprint/imprint.pyz\fR
+The application itself, a single file.
+.TP
+\fB~/.local/share/man/\fR
+These manual pages.
+.PP
+.SH "SEE ALSO"
+\fBimprint\-guide\fR(7), \fBimprint\-examples\fR(7)
+.PP
+\fBimprint help\fR prints the same guide and examples in the terminal, and
+\fBimprint help template\fR a starter template to save and edit.

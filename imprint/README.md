@@ -13,6 +13,7 @@ The application code. Standard library only.
 | `guide.py` | The built-in help: reads the guide, the worked examples and the starter template, and turns their Markdown into plain text for the terminal |
 | `help/` | Those texts: `guide.md`, `examples.md`, `starter.template` |
 | `keys.py` | Known keys: the ones to offer, what each means, completing a half-typed key, and the likely intended key for a near miss |
+| `manpage.py` | The Linux manual pages `imprint(1)`, `imprint-guide(7)` and `imprint-examples(7)`, generated from the command-line parser and the help documents |
 | `completion.py` | Shell completion: what Tab offers for a half-typed command (`imprint complete`), and the scripts for bash, zsh and PowerShell |
 | `shell/` | Those scripts: `imprint.bash`, `_imprint`, `imprint.ps1` |
 | `vocabularies/` | The bundled indexes, one JSON file per prefix; generated, not edited by hand. Also `UCUM-LICENSE.md`, the licence of the units' UCUM codes |
@@ -105,6 +106,12 @@ offered too. None of this restricts what can be stored: a key that is not
 known is still accepted. The completion scripts hold no knowledge of their
 own; each passes the words typed so far to `imprint complete`, which answers
 from `completion.py`, so the three shells always offer the same things.
+
+The manual pages are generated too: `imprint.manpage.manual_pages(parser)`
+gives each page's roff text by file name, from the command line's parser
+(`imprint.cli.build_parser()`) and the same Markdown. `python build.py` writes
+them to `dist/man/`. A new command or option reaches `imprint(1)` by itself;
+give every option a `help` text, since that is what the page says about it.
 
 There is one copy of each help text, in `help/`, written in Markdown. The
 plain text for the terminal is made from it by `plain_text` in `guide.py`, so

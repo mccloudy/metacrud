@@ -12,7 +12,8 @@ labelled file to a data table with units and a template for a team, and
 [the worked examples](imprint/help/examples.md) show complete cases. Both are
 also in the tool itself, as plain text for the terminal: `imprint help syntax`
 and `imprint help examples`. The window has a Help button (or press F1) that
-shows them.
+shows them. On Linux the installer adds manual pages as well: `man imprint`,
+`man imprint-guide` and `man imprint-examples`.
 
 ## Run it
 
@@ -234,7 +235,7 @@ unzip -p report.docx docProps/core.xml docProps/custom.xml
 | `imprint/handlers/` | One module per format family ([README](imprint/handlers/README.md)) |
 | `tests/` | Test suite and sample files ([README](tests/README.md)) |
 | `integration/` | Right-click installers for Windows and Linux ([README](integration/README.md)) |
-| `build.py` | Builds `dist/imprint.pyz` |
+| `build.py` | Builds `dist/imprint.pyz` and the Linux manual pages in `dist/man/` |
 | `imprint/shell/` | The Tab-completion scripts for bash, zsh and PowerShell, as printed by `imprint completion` |
 | `imprint/help/` | The guide, the worked examples and the starter template, as shown by `imprint help` |
 | `docs/examples/` | The files the worked examples act on, before and after ([README](docs/examples/README.md)) |
