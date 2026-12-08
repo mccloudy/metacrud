@@ -17,7 +17,7 @@ from .columns import (COLUMN_SCOPE, ColumnDescription, ColumnProperty, column_na
                       set_column_fields)
 from .keys import KeyChoice, complete_key, describe_key, known_keys, matching_keys, \
     near_miss_note
-from .model import ImprintError, Metadata, parse_key, format_key, split_scope
+from .model import ImprintError, Metadata, parse_key, format_key, split_scope, split_values
 from .registry import write, handler_for
 from .template import Template, TemplateField, load_template
 
@@ -205,11 +205,15 @@ class MetadataEditor:
         """Write the metadata to the open file. Raises ImprintError or OSError."""
         write(self.path, self.md)
 
-    def add(self, raw_key: str, value: str) -> None:
-        """Add a value under a key as the user typed it. Raises ImprintError."""
+    def add(self, raw_key: str, value: str, separator: str = "") -> None:
+        """Add a value under a key as the user typed it. Raises ImprintError.
+
+        With a separator, the value is several values, split there.
+        """
         scope, key = parse_key(raw_key)
-        self.md.add(key, value, scope)
-        self.dirty = True
+        for piece in _pieces(key, value, separator):
+            self.md.add(key, piece, scope)
+            self.dirty = True
 
     def edit(self, index: int, value: str) -> None:
         """Replace the value of the entry in the given row. Raises ImprintError."""
@@ -344,13 +348,15 @@ class MetadataEditor:
         set_column_fields(self.md, name, {key: text})
         self.dirty = True
 
-    def add_in_columns(self, raw_key: str, value: str) -> None:
+    def add_in_columns(self, raw_key: str, value: str, separator: str = "") -> None:
         """Add a value from a column view, where 'DEG_C' is a way to write 'unit:DEG_C'.
 
-        Raises ImprintError.
+        With a separator, the value is several values, split there.  Raises
+        ImprintError.
         """
         scope, key = parse_key(raw_key)
-        self.add(raw_key, _column_stored(scope, key, value))
+        for piece in _pieces(key, value, separator):
+            self.add(raw_key, _column_stored(scope, key, piece))
 
     def edit_in_columns(self, index: int, value: str) -> None:
         """Replace an entry's value from a column view, as add_in_columns writes it.
@@ -370,6 +376,11 @@ class MetadataEditor:
             return WINDOW_TITLE
         return "%s%s - %s" % ("*" if self.dirty else "", os.path.basename(self.path),
                               WINDOW_TITLE)
+
+
+def _pieces(key: str, value: str, separator: str) -> List[str]:
+    """The values to add: the one typed, or with a separator the several it splits into."""
+    return split_values(key, value, separator) if separator else [value]
 
 
 def _column_stored(scope: Optional[Tuple[str, str]], key: str, value: str) -> str:

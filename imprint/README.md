@@ -52,7 +52,9 @@ for entry in imprint.read("report.pdf").entries:
 ```
 
 `imprint.parse_key("title")` turns what a user types into `(scope, key)`,
-resolving aliases and bare names.
+resolving aliases and bare names. `imprint.split_values("dc:subject",
+"sales, finance", ",")` gives `["sales", "finance"]`, as `--split ,` does on
+the command line; a key that holds one value is returned whole.
 
 The columns of a CSV or TSV table can be described by short field names
 (`unit`, `kind`, `type`, `desc`; the table is `imprint.COLUMN_FIELDS`) or by
@@ -183,6 +185,7 @@ step, with examples.
 | `project` | Any other bare name goes in the default namespace: `imprint:project` |
 | `column[air_temp].qudt:hasUnit` | A key about one named part of the file (here, a CSV column) |
 | the same key several times | Several values (`dc:creator`, `dc:subject`) |
+| `--split ,` with `keywords=sales,finance` | Several values typed as one (`set` and `add`); nothing is split without the option |
 | `@prefix qudt = http://qudt.org/schema/qudt/` | A prefix declaration |
 
 In stored text, a newline in a value is written `\n`, a carriage return `\r`

@@ -94,6 +94,12 @@ def sha(path):
     return hashlib.sha256(rb(path)).hexdigest()
 
 
+def gui_window_module():
+    """The window's widget module; only called once a window is known to open."""
+    from imprint import gui_window
+    return gui_window
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="imprint-test-")
@@ -185,6 +191,29 @@ class ModelTests(unittest.TestCase):
         self.assertIn('csvw:name "air_temp"', ttl)
         self.assertIn("qudt:hasUnit unit:DEG_C", ttl)
         self.assertIn("@prefix unit: <http://qudt.org/vocab/unit/> .", ttl)
+
+
+class SplitValuesTests(unittest.TestCase):
+    def test_split_values(self):
+        for key, value, separator, expected in [
+            ("dc:subject", "sales,finance", ",", ["sales", "finance"]),
+            ("dc:subject", " sales , finance ", ",", ["sales", "finance"]),
+            ("dc:subject", "sales,,finance,", ",", ["sales", "finance"]),
+            ("dc:subject", "sales", ",", ["sales"]),
+            ("dc:subject", " , ", ",", []),
+            ("dc:creator", "Doe, Jane/Roe, Sam", "/", ["Doe, Jane", "Roe, Sam"]),
+            ("dc:creator", "a; b;c", "; ", ["a", "b;c"]),
+            ("imprint:project", "x|y", "|", ["x", "y"]),
+            ("dc:title", "Sales, by region", ",", ["Sales, by region"]),
+            ("dc:description", "a,b", ",", ["a,b"]),
+            ("dc:rights", "a,b", ",", ["a,b"]),
+        ]:
+            with self.subTest(value=value, separator=separator):
+                self.assertEqual(imprint.split_values(key, value, separator), expected)
+
+    def test_an_empty_separator_is_refused(self):
+        with self.assertRaises(ImprintError):
+            imprint.split_values("dc:subject", "a,b", "")
 
 
 class CrudTests(Base):
@@ -794,6 +823,40 @@ class CliTests(Base):
                 self.assertTrue(callable(args["func"]))
                 for name, value in expected.items():
                     self.assertEqual(args[name], value, name)
+
+    def test_split_stores_several_values_typed_as_one(self):
+        path = self.copy("sample.csv")
+        code, _, err = self.run_cli("add", "--split", ",", path, "keywords=sales, finance,,tax",
+                                    "column[wind].dc:subject=a,b", "keywords=audit")
+        self.assertEqual(code, 0, err)
+        md = imprint.read(path)
+        self.assertEqual(md.get("dc:subject"), ["sales", "finance", "tax", "audit"])
+        self.assertEqual(md.get("dc:subject", ("column", "wind")), ["a", "b"])
+        code, _, err = self.run_cli("set", "--split", "/", path, "author=Doe, Jane/Roe, Sam",
+                                    "title=Sales/by region")
+        self.assertEqual(code, 0, err)
+        md = imprint.read(path)
+        self.assertEqual(md.get("dc:creator"), ["Doe, Jane", "Roe, Sam"])
+        self.assertEqual(md.get("dc:title"), ["Sales/by region"])
+        self.assertEqual(md.get("dc:subject"), ["sales", "finance", "tax", "audit"])
+
+    def test_nothing_is_split_unless_asked(self):
+        path = self.copy("sample.csv")
+        code, _, err = self.run_cli("set", path, "keywords=sales,finance", "author=Doe, Jane")
+        self.assertEqual(code, 0, err)
+        md = imprint.read(path)
+        self.assertEqual(md.get("dc:subject"), ["sales,finance"])
+        self.assertEqual(md.get("dc:creator"), ["Doe, Jane"])
+
+    def test_split_at_nothing_is_refused_and_the_file_is_untouched(self):
+        path = self.copy("sample.csv")
+        with open(path, "rb") as handle:
+            before = handle.read()
+        code, _, err = self.run_cli("add", "--split", "", path, "keywords=a,b")
+        self.assertNotEqual(code, 0)
+        self.assertIn("split", err)
+        with open(path, "rb") as handle:
+            self.assertEqual(handle.read(), before)
 
     def test_read_only_commands_have_no_backup_option(self):
         parser = build_parser()
@@ -2126,7 +2189,8 @@ class ManualPageTests(Base):
                     if action.option_strings and action.help != "show this help message and exit":
                         self.assertTrue(action.help, "%s %s has no description"
                                         % (name, action.option_strings))
-        for usage in ("\\fBimprint set\\fR [\\-\\-backup] [\\-\\-prefix NAME=IRI] FILE KEY=VALUE ...",
+        for usage in ("\\fBimprint set\\fR [\\-\\-backup] [\\-\\-prefix NAME=IRI] "
+                      "[\\-\\-split TEXT] FILE KEY=VALUE ...",
                       "\\fBimprint list\\fR [\\-\\-flat] [\\-\\-json] [\\-\\-template [NAME]] FILE",
                       "\\fBimprint column\\fR [\\-\\-backup] FILE NAME [FIELD=VALUE ...]",
                       "\\fBimprint columns\\fR [\\-\\-json] FILE",
@@ -2513,7 +2577,9 @@ class KeyTests(Base):
             (["column", path, "air_temp", "unit=DEG_C", "t"], ["type="]),
             (["column", path, "air_temp", "unit=D"], []),
             (["columns", path, "--"], ["--help", "--json"]),
-            (["set", path, "--"], ["--backup", "--help", "--prefix"]),
+            (["set", path, "--"], ["--backup", "--help", "--prefix", "--split"]),
+            (["add", "--split", ",", path, "auth"], ["author="]),
+            (["add", "--split", ""], []),
             (["list", path, "--template", ""], ["dublin-core"]),
             (["apply", path, "--template", "d"], ["dublin-core"]),
             (["export", path, "--format", ""], ["turtle", "json", "lines"]),
@@ -2692,6 +2758,43 @@ class WindowLogicTests(Base):
         self.assertEqual(editor.md.get("dc:description"), ["Line one\nLine two"])
         self.assertEqual(editor.md.get("qudt:hasUnit", ("column", "wind")), ["unit:M-PER-SEC"])
         self.assertIn(("dc:description", "Line one / Line two"), editor.rows())
+
+    def test_add_splits_a_value_when_given_a_separator(self):
+        _, editor = self.open()
+        editor.add("keywords", "sales, finance", ",")
+        editor.add("keywords", "tax,audit")
+        editor.add("summary", "One, two", ",")
+        self.assertEqual(editor.md.get("dc:subject"), ["sales", "finance", "tax,audit"])
+        self.assertEqual(editor.md.get("dc:description"), ["One, two"])
+        editor.add_in_columns("column[wind].qudt:hasQuantityKind", "Speed/Velocity", "/")
+        self.assertEqual(editor.md.get("qudt:hasQuantityKind", ("column", "wind")),
+                         ["quantitykind:Speed", "quantitykind:Velocity"])
+
+    def test_splitting_into_nothing_adds_nothing(self):
+        _, editor = self.open()
+        before = editor.rows()
+        editor.add("keywords", " , ", ",")
+        self.assertEqual(editor.rows(), before)
+        self.assertFalse(editor.dirty)
+
+    def test_window_add_dialog_splits_at_the_text_in_its_split_box(self):
+        path, _ = self.open()
+        app = self.open_window(path)
+        dialog = gui_window_module().EntryDialog(app, app.timer, "Add metadata",
+                                                 choices=app.editor.key_choices())
+        dialog.key_var.set("keywords")
+        dialog.text.insert("1.0", "sales,finance")
+        dialog.split_var.set(",")
+        dialog._ok()
+        self.assertEqual(dialog.result, ("keywords", "sales,finance"))
+        self.assertEqual(dialog.separator, ",")
+        app._apply(app.editor.add, dialog.result[0], dialog.result[1], dialog.separator)
+        self.assertEqual(app.editor.md.get("dc:subject"), ["sales", "finance"])
+        editing = gui_window_module().EntryDialog(app, app.timer, "Edit metadata", "dc:title",
+                                                  "A title")
+        self.assertFalse(hasattr(editing, "split_entry"))
+        editing._ok()
+        self.assertEqual(editing.separator, "")
 
     def test_a_refused_key_changes_nothing(self):
         _, editor = self.open()

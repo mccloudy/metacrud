@@ -262,8 +262,35 @@ finance
 .fi
 .RE
 .PP
+Several values can also be typed as one. \fB\-\-split\fR says where one value ends
+and the next begins, here at each comma:
+.PP
+.PP
+.RS 4
+.nf
+$ imprint set \-\-split , report.docx keywords=sales,finance
+$ imprint get report.docx keywords
+sales
+finance
+.fi
+.RE
+.PP
+Without \fB\-\-split\fR nothing is ever split, so a comma in a value is safe:
+\fBauthor="Doe, Jane"\fR is one author. To give several such names at once, split
+at something the values do not contain:
+.PP
+.PP
+.RS 4
+.nf
+imprint add \-\-split / report.docx author="Doe, Jane/Roe, Sam"
+.fi
+.RE
+.PP
+Spaces around each value are dropped. In the window, the Add dialog has a
+"Split at" box that does the same; leave it empty for one value.
+.PP
 \fBdc:title\fR, \fBdc:description\fR and \fBdc:rights\fR hold one value each, because the
-programs that read them expect one.
+programs that read them expect one. They are never split.
 .PP
 .SH "6. DESCRIBING ONE PART OF A FILE"
 .PP
@@ -749,6 +776,9 @@ A value is text. A value such as \fBunit:DEG_C\fR names a term of a vocabulary.
 The same key several times means several values. \fBdc:title\fR,
 \fBdc:description\fR and \fBdc:rights\fR hold one.
 .IP \(bu 4
+\fBset\fR and \fBadd\fR take \fB\-\-split TEXT\fR, which splits each value into several
+at TEXT. Nothing is split without it.
+.IP \(bu 4
 Where facts are written as lines (in a text file's block, in a template, in
 \fBexport \-\-format lines\fR), a line break inside a value is written \fB\en\fR, a
 carriage return \fB\er\fR and a backslash \fB\e\e\fR.
@@ -775,6 +805,7 @@ imprint list   FILE \-\-flat                one entry on each line, full keys
 imprint get    FILE KEY                   print one key's values
 imprint set    FILE KEY=VALUE ...         write, replacing
 imprint add    FILE KEY=VALUE ...         write, keeping what is there
+imprint set    \-\-split , FILE KEY=A,B     several values typed as one
 imprint delete FILE KEY ...               remove keys
 imprint clear  FILE                       remove everything
 imprint column FILE NAME [FIELD=VALUE ...]   describe a column of a table
