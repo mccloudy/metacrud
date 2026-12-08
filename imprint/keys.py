@@ -44,7 +44,7 @@ _EXPECTS: Dict[str, str] = {
 }
 
 # The bundled vocabularies whose terms are values: 'unit:DEG_C'.
-VALUE_VOCABULARIES: Tuple[str, ...] = ("unit", "quantitykind")
+VALUE_VOCABULARIES: Tuple[str, ...] = ("unit", "quantitykind", "dcmitype")
 
 # How alike a typed name and a known one must be before the known one is suggested.
 _CLOSE = 0.8
@@ -192,7 +192,7 @@ def near_miss_note(raw: str) -> Optional[str]:
 
 
 def value_note(value: str) -> Optional[str]:
-    """A sentence for the user when a value names a unit or quantity kind that is not bundled.
+    """A sentence for the user when a value names a unit, kind or type that is not bundled.
 
     'unit:DEGC' gives a note pointing at unit:DEG_C.  The value is still
     usable as typed.  Any other value, and a bundled term, gives None.

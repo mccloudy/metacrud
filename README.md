@@ -47,7 +47,7 @@ imprint prefix FILE [NAME=IRI ...]    list or declare prefixes
 imprint copy   SOURCE TARGET          copy metadata between files, any formats
 imprint export FILE --format turtle   Turtle, json or lines
 imprint formats                       supported formats
-imprint terms  [PREFIX] [--json]      the bundled vocabularies, or the terms of one
+imprint terms  [PREFIX [SEARCH]]      the bundled vocabularies, the terms of one, or a search
 imprint gui    [FILE]                 open the window
 imprint help   [TOPIC] [--markdown]   the guide, worked examples, a starter template
 imprint completion SHELL              a Tab-completion script: bash, zsh or powershell
@@ -58,7 +58,9 @@ them. In the window, the Add dialog lists the known keys as you type, shows
 what each means, and completes a half-typed key when you press Tab. In the
 main window, resting the mouse on a row, or selecting it, shows what its key
 means. On the
-command line, Tab completes commands, options and keys once completion is
+command line, Tab completes commands, options, keys, and the values of the
+keys that take them from a list (units, quantity kinds, data types, document
+types) once completion is
 loaded for your shell: `eval "$(imprint completion bash)"` (or `zsh`), or in
 PowerShell `imprint completion powershell | Out-String | Invoke-Expression`.
 The Linux installer sets it up for bash and zsh. A key that looks like a slip
@@ -193,23 +195,28 @@ imprint terms dcterms      # the wider DCMI Metadata Terms
 imprint terms csvw         # the CSV on the Web properties, used to describe columns
 imprint terms unit         # QUDT units: name, label, symbol, UCUM code, quantity kinds
 imprint terms quantitykind # QUDT quantity kinds
+imprint terms dcmitype     # the DCMI document types, the values of dc:type
+
+imprint terms unit hPa                        # search: a name, word, symbol or code
+imprint terms unit celsius --kind Temperature # only the units of one quantity kind
 ```
 
-The unit list is long; filter it with the usual tools, for example
-`imprint terms unit | grep -i celsius`. `--json` gives the same information for
-other programs.
+A search shows the closest match first. `--json` gives the same information
+for other programs.
 
 | Prefix | Vocabulary | Version | Licence | Source |
 |---|---|---|---|---|
 | `csvw` | CSVW Namespace Vocabulary Terms | 2017-06-06 | W3C Document License (2023) | https://www.w3.org/ns/csvw |
 | `dc` | Dublin Core Metadata Element Set, Version 1.1 | 2020-01-20 | CC BY 4.0 | https://www.dublincore.org/specifications/dublin-core/dcmi-terms/ |
 | `dcterms` | DCMI Metadata Terms | 2020-01-20 | CC BY 4.0 | https://www.dublincore.org/specifications/dublin-core/dcmi-terms/ |
+| `dcmitype` | DCMI Type Vocabulary | 2020-01-20 | CC BY 4.0 | https://www.dublincore.org/specifications/dublin-core/dcmi-terms/ |
 | `unit` | QUDT Units of Measure | 3.5.4 | CC BY 4.0; UCUM codes: UCUM License 1.1 | https://qudt.org/3.5.4/vocab/unit |
 | `quantitykind` | QUDT Quantity Kinds | 3.5.4 | CC BY 4.0 | https://qudt.org/3.5.4/vocab/quantitykind |
 
 Each is a trimmed index made from the published files, not the full
 vocabulary. For Dublin Core it keeps each property's name, label, definition
-and the kind of value it expects. For QUDT it keeps each current unit's or
+and the kind of value it expects, and each document type's name, label and
+definition. For QUDT it keeps each current unit's or
 quantity kind's name, English label and symbol, and the quantity kinds a unit
 measures. Each unit also carries its UCUM code, exactly as QUDT gives it. The
 UCUM codes are not under QUDT's licence but under the UCUM License, Version

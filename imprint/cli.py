@@ -38,7 +38,8 @@ from .template import DEFAULT_TEMPLATE, Template, TemplateField, load_template
 from .vocabulary import (Term, Vocabulary, load_vocabulary, ucum_licence_text,
                          vocabulary_names)
 from .guide import help_text, help_topics
-from .keys import near_miss_note
+from .keys import closest_name, near_miss_note, value_note
+from .values import matching_terms, units_of_kind
 from .columns import (COLUMN_FIELDS, COLUMN_SCOPE, ColumnDescription, column_names, column_note,
                       describe_columns, set_column_fields)
 from .completion import complete_bash_line, complete_words, completion_script, shell_names
@@ -205,6 +206,8 @@ def cmd_set(args) -> int:
             md.set(key, values, scope)
     write(args.file, md, backup=args.backup)
     _print_near_misses([key for key, _ in _pairs(args.pairs)], sys.stderr)
+    values = [value for values in grouped.values() for value in values]
+    _print_notes([note for note in map(value_note, dict.fromkeys(values)) if note], sys.stderr)
     return 0
 
 
@@ -470,10 +473,34 @@ def _print_terms(vocabulary: Vocabulary, stream) -> None:
               file=stream)
     print(vocabulary.attribution, file=stream)
     print("", file=stream)
-    keys = [term.key() for term in vocabulary.terms]
+    _print_term_lines(vocabulary.terms, stream)
+
+
+def _print_term_lines(terms: List[Term], stream) -> None:
+    keys = [term.key() for term in terms]
     width = min(max(len(key) for key in keys), 32)
-    for key, term in zip(keys, vocabulary.terms):
+    for key, term in zip(keys, terms):
         print("%-*s  %s" % (width, key, _term_summary(term)), file=stream)
+
+
+def _units_of(kind: str, prefix: str) -> List[Term]:
+    """The units of a quantity kind, for `terms unit --kind`.  Raises ImprintError."""
+    if prefix != "unit":
+        raise ImprintError("--kind picks units by quantity kind: imprint terms unit --kind %s"
+                           % kind)
+    name = kind.partition(":")[2] or kind
+    kinds = load_vocabulary("quantitykind")
+    if kinds.term(name) is None:
+        close = closest_name(name, [term.name for term in kinds.terms])
+        hint = "did you mean %s?" % close if close else "to list them: imprint terms quantitykind"
+        raise ImprintError("%s is not a quantity kind; %s" % (name, hint))
+    return units_of_kind(name)
+
+
+def _found_terms(args, vocabulary: Vocabulary) -> List[Term]:
+    """The terms a search and --kind leave of a vocabulary."""
+    terms = _units_of(args.kind, vocabulary.prefix) if args.kind else list(vocabulary.terms)
+    return matching_terms(args.search, terms) if args.search else terms
 
 
 def cmd_terms(args) -> int:
@@ -481,6 +508,9 @@ def cmd_terms(args) -> int:
         sys.stdout.write(ucum_licence_text())
         return 0
     if args.prefix is None:
+        if args.kind:
+            raise ImprintError("--kind picks units by quantity kind: imprint terms unit --kind %s"
+                               % args.kind)
         vocabularies = [load_vocabulary(name) for name in vocabulary_names()]
         if args.json:
             print(export.dump_json(
@@ -489,13 +519,18 @@ def cmd_terms(args) -> int:
             _print_vocabularies(vocabularies, sys.stdout)
         return 0
     vocabulary = load_vocabulary(args.prefix)
+    terms = _found_terms(args, vocabulary)
     if args.json:
         doc = _vocabulary_document(vocabulary)
-        doc["terms"] = [_term_document(term) for term in vocabulary.terms]
+        doc["terms"] = [_term_document(term) for term in terms]
         print(export.dump_json(doc))
-    else:
+    elif not (args.search or args.kind):
         _print_terms(vocabulary, sys.stdout)
-    return 0
+    elif terms:
+        _print_term_lines(terms, sys.stdout)
+    else:
+        print("imprint: nothing in %s matches" % vocabulary.prefix, file=sys.stderr)
+    return 0 if terms else 1
 
 
 def cmd_help(args) -> int:
@@ -634,6 +669,12 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("terms", help="list the bundled vocabularies, or the terms of one")
     sp.add_argument("prefix", metavar="PREFIX", nargs="?",
                     help="a bundled vocabulary: %s" % ", ".join(vocabulary_names()))
+    sp.add_argument("search", metavar="SEARCH", nargs="?",
+                    help="show only the terms whose name, label, symbol or code has this "
+                         "text in it, the closest first")
+    sp.add_argument("--kind", metavar="NAME",
+                    help="with PREFIX unit: show only the units of this quantity kind, "
+                         "such as Temperature")
     sp.add_argument("--json", action="store_true", help="output JSON")
     sp.add_argument("--ucum-licence", action="store_true",
                     help="print the full licence of the UCUM codes listed with the units")

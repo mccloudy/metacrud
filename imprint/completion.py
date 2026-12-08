@@ -7,9 +7,11 @@ so the three shells offer the same things.
 
     first word              the commands
     a word starting "-"     the command's options
-    set, add                known keys, each followed by "="
+    set, add                known keys, each followed by "="; after the "=",
+                            the values the key is known to take
     get, delete             the keys in the named file
-    column                  the table's columns, then unit= kind= type= desc=
+    column                  the table's columns, then unit= kind= type= desc=,
+                            and after unit=, kind= or type= their values
     terms, help, completion their vocabularies, topics and shells
     --template, --format    built-in template names, the formats
 
@@ -25,9 +27,10 @@ from typing import Callable, Dict, List, Optional, Tuple
 from .columns import COLUMN_FIELDS, COLUMN_SCOPE, column_names
 from .guide import help_topics
 from .keys import known_keys, matching_keys
-from .model import ImprintError, Metadata, format_key, split_scope
+from .model import ImprintError, Metadata, format_key, parse_key, split_scope
 from .registry import read
 from .template import template_names
+from .values import value_choices
 from .vocabulary import vocabulary_names
 
 # Shell name and the script's file name inside imprint/shell/.
@@ -191,11 +194,29 @@ def _stored(path: str) -> Optional[Metadata]:
 
 
 def _keys_to_set(current: str, before: List[str]) -> List[str]:
-    """After the file: the known keys and the file's own, each followed by "="."""
-    if not before or "=" in split_scope(current)[1]:
+    """After the file: the known keys and the file's own, each followed by "=".
+
+    After the "=": the values the key is known to take.
+    """
+    if not before:
         return []
+    scope_text, rest = split_scope(current)
+    if "=" in rest:
+        name, _, typed = rest.partition("=")
+        key = scope_text + name
+        return [key + "=" + value for value in _values_of_key(key, typed, before[0])]
     choices = known_keys(md=_stored(before[0]))
     return [key + "=" for key in matching_keys(current, choices)]
+
+
+def _values_of_key(raw_key: str, typed: str, path: str) -> List[str]:
+    """The values a key is known to take that start as typed, each as it is stored."""
+    try:
+        scope, key = parse_key(raw_key)
+    except ImprintError:
+        return []
+    choices = value_choices(key, scope, _stored(path))
+    return _starting(typed, [choice.value for choice in choices])
 
 
 def _keys_in_file(current: str, before: List[str]) -> List[str]:
@@ -232,10 +253,27 @@ def _column_arguments(current: str, before: List[str]) -> List[str]:
         plain = [name for name in _columns_of(before[0]) if shlex.quote(name) == name]
         return _starting(current, plain)
     if "=" in current:
-        return []
+        return _column_values(current, before[0], before[1])
     given = [word.partition("=")[0] for word in before[2:]]
     return _starting(current, [field.name + "=" for field in COLUMN_FIELDS
                                if field.name not in given])
+
+
+def _column_values(current: str, path: str, column: str) -> List[str]:
+    """FIELD=VALUE words for the values a column's field is known to take.
+
+    After a short field name the values are in their short form: unit=DEG_C.
+    After a full key they are as stored.
+    """
+    name, _, typed = current.partition("=")
+    scope = (COLUMN_SCOPE, column)
+    for field in COLUMN_FIELDS:
+        if field.name == name:
+            choices = value_choices(field.key, scope, _stored(path))
+            short = [field.shown(choice.value) for choice in choices]
+            return [name + "=" + value for value in _starting(typed, short)]
+    values = _values_of_key(format_key(scope, name), typed, path)
+    return [name + "=" + value for value in values]
 
 
 def _vocabularies(current: str, before: List[str]) -> List[str]:

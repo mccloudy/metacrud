@@ -1,0 +1,24 @@
+{
+ "prefix": "dcmitype",
+ "namespace": "http://purl.org/dc/dcmitype/",
+ "title": "DCMI Type Vocabulary",
+ "version": "2020-01-20",
+ "source": "https://www.dublincore.org/specifications/dublin-core/dcmi-terms/dublin_core_type.ttl",
+ "licence": "CC BY 4.0",
+ "licence_url": "https://creativecommons.org/licenses/by/4.0/",
+ "attribution": "Dublin Core - Portions of this software may use RDF schemas Copyright © 2011 DCMI, the Dublin Core™ Metadata Initiative (http://dublincore.org/). These are licensed under the Creative Commons 4.0 Attribution license (https://creativecommons.org/licenses/by/4.0/). This index is derived from them: it keeps each term's name, label and definition and, for a property, the kind of value it expects.",
+ "terms": [
+  {"name": "Collection", "label": "Collection", "definition": "An aggregation of resources."},
+  {"name": "Dataset", "label": "Dataset", "definition": "Data encoded in a defined structure."},
+  {"name": "Event", "label": "Event", "definition": "A non-persistent, time-based occurrence."},
+  {"name": "Image", "label": "Image", "definition": "A visual representation other than text."},
+  {"name": "InteractiveResource", "label": "Interactive Resource", "definition": "A resource requiring interaction from the user to be understood, executed, or experienced."},
+  {"name": "MovingImage", "label": "Moving Image", "definition": "A series of visual representations imparting an impression of motion when shown in succession."},
+  {"name": "PhysicalObject", "label": "Physical Object", "definition": "An inanimate, three-dimensional object or substance."},
+  {"name": "Service", "label": "Service", "definition": "A system that provides one or more functions."},
+  {"name": "Software", "label": "Software", "definition": "A computer program in source or compiled form."},
+  {"name": "Sound", "label": "Sound", "definition": "A resource primarily intended to be heard."},
+  {"name": "StillImage", "label": "Still Image", "definition": "A static visual representation."},
+  {"name": "Text", "label": "Text", "definition": "A resource consisting primarily of words for reading."}
+ ]
+}

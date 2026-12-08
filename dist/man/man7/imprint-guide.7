@@ -120,15 +120,14 @@ You can look a term up without leaving the terminal:
 .PP
 .RS 4
 .nf
-$ imprint terms dc | grep \-F "dc:creator"
-dc:creator      Creator: An entity primarily responsible for making the resource.
+$ imprint terms dc creator
+dc:creator  Creator: An entity primarily responsible for making the resource.
 .fi
 .RE
 .PP
-\fBimprint terms\fR on its own lists the vocabularies that come with imprint, and
-\fBimprint terms dc\fR lists every term of one. \fBgrep \-F\fR keeps only the lines
-containing the text you give; on Windows use \fBfindstr /c:"dc:creator"\fR in its
-place.
+\fBimprint terms\fR on its own lists the vocabularies that come with imprint,
+\fBimprint terms dc\fR lists every term of one, and a word after the name keeps
+only the terms that have it in their name or label.
 .PP
 .SS "Help while you type"
 .PP
@@ -169,6 +168,14 @@ Then \fBimprint set weather.csv dc:cre\fR followed by Tab gives \fBdc:creator=\f
 ready for the value. Tab also completes commands, options, the keys a file
 already holds after \fBget\fR and \fBdelete\fR, and the topics of \fBimprint help\fR. In
 zsh, put a key that contains brackets in quotes.
+.PP
+For a few keys Tab goes on to complete the value. After \fBqudt:hasUnit=\fR it
+offers the units, after \fBqudt:hasQuantityKind=\fR the kinds of quantity, after
+\fBcsvw:datatype=\fR the data types, and after \fBdc:type=\fR the document types
+such as \fBdcmitype:Dataset\fR. With \fBimprint column\fR the same works after
+\fBunit=\fR, \fBkind=\fR and \fBtype=\fR. Tab completes from the start of a name; to
+find a unit by its symbol or a word, use \fBimprint terms unit\fR as shown in
+section 7. A value that is on no list is still accepted.
 .PP
 If a key looks like a slip, imprint stores it as you typed it and tells you:
 .PP
@@ -320,19 +327,40 @@ column`, which writes these keys for you. The next section uses it.
 Celsius. This section fixes that.
 .PP
 \fBFind the unit.\fR QUDT names every unit. There are thousands, so search the
-list. Searching for the symbol in square brackets is the quickest way:
+list: give \fBimprint terms unit\fR a word, a symbol or a code to look for.
 .PP
 .PP
 .RS 4
 .nf
-$ imprint terms unit | grep \-F "[°C]"
-unit:DEG_C                        Degree Celsius [°C], UCUM Cel (BoilingPoint, CelsiusTemperature, ColdReceptorThreshold, DewPointTemperature, DryBulbTemperature, FlashPoint, MeltingPoint, Temperature, WetBulbTemperature)
-$ imprint terms unit | grep \-F "[m/s]"
-unit:M\-PER\-SEC                    Metre per Second [m/s], UCUM m.s\-1 (ElectromagneticWavePhaseSpeed, LinearVelocity, SpecificThrust, Speed, Velocity)
-$ imprint terms unit | grep \-F "[hPa]"
-unit:HectoPA                      Hectopascal [hPa], UCUM hPa (ForcePerArea, ModulusOfElasticity)
+$ imprint terms unit hPa
+unit:HectoPA             Hectopascal [hPa], UCUM hPa (ForcePerArea, ModulusOfElasticity)
+unit:HectoPA\-PER\-K       Hectopascal per Kelvin [hPa/K], UCUM hPa.K\-1 (PressureCoefficient)
+unit:HectoPA\-PER\-M       Hectopascal per Metre [hPa/m], UCUM hPa.m\-1 (PressureGradient)
+unit:HectoPA\-PER\-HR      Hectopascal per Hour [hPa/h], UCUM hPa.h\-1 (ForcePerAreaTime)
+unit:HectoPA\-PER\-BAR     Hectopascal per Bar [hPa/bar], UCUM hPa.bar\-1 (PressureRatio)
+unit:HectoPA\-L\-PER\-SEC   Hectopascal Litre per Second [hPa·L/s], UCUM hPa.L.s\-1 (Power)
+unit:HectoPA\-M3\-PER\-SEC  Hectopascal Cubic Metre per Second [hPa·m³/s], UCUM hPa.m3.s\-1 (Power)
+unit:PicoA\-PER\-HectoPA   Picoampere per Hectopascal [pA/hPa], UCUM pA.hPa\-1 (Unknown)
 .fi
 .RE
+.PP
+The closest match comes first. \fB\-\-kind\fR keeps only the units that measure one
+kind of quantity, which shortens the list a good deal:
+.PP
+.PP
+.RS 4
+.nf
+$ imprint terms unit celsius \-\-kind Temperature
+unit:DEG_C                 Degree Celsius [°C], UCUM Cel (BoilingPoint, CelsiusTemperature, ColdReceptorThreshold, DewPointTemperature, DryBulbTemperature, FlashPoint, MeltingPoint, Temperature, WetBulbTemperature)
+unit:MilliDEG_C            Milli Degree Celsius [m°C], UCUM mCel (BoilingPoint, FlashPoint, MeltingPoint, Temperature)
+unit:DEG_C_GROWING_CEREAL  Degree Celsius Growing Cereal (Temperature)
+$ imprint terms unit m/s \-\-kind Speed
+unit:M\-PER\-SEC       Metre per Second [m/s], UCUM m.s\-1 (ElectromagneticWavePhaseSpeed, LinearVelocity, SpecificThrust, Speed, Velocity)
+unit:MicroM\-PER\-SEC  Micrometre per Second [μm/s], UCUM um.s\-1 (ElectromagneticWavePhaseSpeed, LinearVelocity, Speed, Velocity)
+.fi
+.RE
+.PP
+\fBimprint terms quantitykind temp\fR searches the kinds of quantity the same way.
 .PP
 Each line gives the name to use (\fBunit:DEG_C\fR), the unit in words, its symbol,
 its UCUM code where it has one, and the kinds of quantity it measures. Use the
@@ -791,9 +819,9 @@ carriage return \fB\er\fR and a backslash \fB\e\e\fR.
 \fBimprint prefix FILE name=address\fR, or with an \fB@prefix\fR line in a template.
 \fBimprint prefix FILE\fR lists the prefixes a file uses.
 .PP
-\fBimprint terms\fR describes the terms of \fBdc\fR, \fBdcterms\fR, \fBcsvw\fR, \fBunit\fR and
-\fBquantitykind\fR. The other prefixes work as keys, but their terms are not
-described.
+\fBimprint terms\fR describes the terms of \fBdc\fR, \fBdcterms\fR, \fBdcmitype\fR, \fBcsvw\fR,
+\fBunit\fR and \fBquantitykind\fR. The other prefixes work as keys, but their terms
+are not described.
 .PP
 .SS "Commands"
 .PP
@@ -814,7 +842,8 @@ imprint prefix FILE [NAME=ADDRESS ...]    list or declare prefixes
 imprint apply  FILE [\-\-template NAME]     write a template's suggested values
 imprint copy   SOURCE TARGET              copy from one file to another
 imprint export FILE [\-\-format turtle|json|lines]
-imprint terms  [PREFIX]                   look up vocabulary terms
+imprint terms  [PREFIX [SEARCH]]          look up vocabulary terms
+imprint terms  unit \-\-kind NAME           the units of one quantity kind
 imprint formats                           the kinds of file supported
 imprint gui    [FILE]                     the window
 imprint help   [TOPIC]                    this guide, examples, a template
