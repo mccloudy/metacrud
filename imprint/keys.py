@@ -43,6 +43,9 @@ _EXPECTS: Dict[str, str] = {
     "resource": "Expects a link to a resource.",
 }
 
+# The bundled vocabularies whose terms are values: 'unit:DEG_C'.
+VALUE_VOCABULARIES: Tuple[str, ...] = ("unit", "quantitykind")
+
 # How alike a typed name and a known one must be before the known one is suggested.
 _CLOSE = 0.8
 
@@ -182,13 +185,33 @@ def near_miss_note(raw: str) -> Optional[str]:
         return ("%s is stored as %s; did you mean %s?"
                 % (raw.strip(), head + "imprint:" + rest, suggestion))
     if prefix in KEY_VOCABULARIES and load_vocabulary(prefix).term(name) is None:
-        if suggestion is None:
-            return ("%s is not a %s term (to list them: imprint terms %s)"
-                    % (raw.strip(), prefix, prefix))
-        return "%s is not a %s term; did you mean %s?" % (raw.strip(), prefix, suggestion)
+        return _not_a_term_note(raw.strip(), prefix, suggestion)
     if suggestion is None:
         return None
     return "%s: did you mean %s?" % (raw.strip(), suggestion)
+
+
+def value_note(value: str) -> Optional[str]:
+    """A sentence for the user when a value names a unit or quantity kind that is not bundled.
+
+    'unit:DEGC' gives a note pointing at unit:DEG_C.  The value is still
+    usable as typed.  Any other value, and a bundled term, gives None.
+    """
+    prefix, colon, name = value.partition(":")
+    if not colon or prefix not in VALUE_VOCABULARIES:
+        return None
+    vocabulary = load_vocabulary(prefix)
+    if vocabulary.term(name) is not None:
+        return None
+    close = closest_name(name, [term.name for term in vocabulary.terms])
+    return _not_a_term_note(value, prefix, "%s:%s" % (prefix, close) if close else None)
+
+
+def _not_a_term_note(written: str, prefix: str, suggestion: Optional[str]) -> str:
+    if suggestion is None:
+        return ("%s is not a %s term (to list them: imprint terms %s)"
+                % (written, prefix, prefix))
+    return "%s is not a %s term; did you mean %s?" % (written, prefix, suggestion)
 
 
 def _lookup(key: str) -> Optional[KeyChoice]:
@@ -244,7 +267,7 @@ def _unique(items: List[str]) -> List[str]:
     return list(dict.fromkeys(items))
 
 
-def _closest(name: str, candidates: List[str]) -> Optional[str]:
+def closest_name(name: str, candidates: List[str]) -> Optional[str]:
     """The candidate most like the name, ignoring case, if any is close enough."""
     by_lower = {candidate.lower(): candidate for candidate in candidates}
     close = difflib.get_close_matches(name.lower(), list(by_lower), n=1, cutoff=_CLOSE)
@@ -258,7 +281,7 @@ def _suggest_term(prefix: str, name: str) -> Optional[str]:
     for other in KEY_VOCABULARIES:
         if other != prefix and load_vocabulary(other).term(name) is not None:
             return "%s:%s" % (other, name)
-    close = _closest(name, [term.name for term in load_vocabulary(prefix).terms])
+    close = closest_name(name, [term.name for term in load_vocabulary(prefix).terms])
     return "%s:%s" % (prefix, close) if close else None
 
 
@@ -266,7 +289,7 @@ def _suggest_for_bare_word(word: str) -> Optional[str]:
     """For a word with no prefix: a close short name, or the Dublin Core term so named."""
     if not word or word.lower() in ALIASES:
         return None
-    close = _closest(word, list(ALIASES))
+    close = closest_name(word, list(ALIASES))
     if close:
         return close
     for prefix in ("dc", "dcterms"):
@@ -280,4 +303,4 @@ def _suggest_other(key: str) -> Optional[str]:
     known = [choice.key for choice in _other_choices()]
     if key in known:
         return None
-    return _closest(key, known)
+    return closest_name(key, known)

@@ -283,6 +283,9 @@ sheet[Summary].dc:description = Totals by month
 column's heading exactly as it appears in the file. Put quotes round the whole
 \fBkey=value\fR on the command line, so the brackets reach imprint untouched.
 .PP
+For the columns of a CSV or TSV table there is a shorter way, `imprint
+column`, which writes these keys for you. The next section uses it.
+.PP
 .SH "7. A DATA TABLE WITH UNITS, START TO FINISH"
 .PP
 \fBweather.csv\fR has four columns: \fBtimestamp\fR, \fBair_temp\fR, \fBwind_speed\fR and
@@ -316,25 +319,88 @@ to store is still the name.
 .RS 4
 .nf
 $ imprint set weather.csv title="Station 12 weather observations" author="Jane Doe"
-$ imprint set weather.csv "column[air_temp].qudt:hasUnit=unit:DEG_C" "column[air_temp].dc:description=Air temperature at 2 m"
-$ imprint set weather.csv "column[wind_speed].qudt:hasUnit=unit:M\-PER\-SEC" "column[pressure].qudt:hasUnit=unit:HectoPA"
-$ imprint set weather.csv "column[air_temp].csvw:datatype=decimal"
+$ imprint column weather.csv air_temp unit=DEG_C desc="Air temperature at 2 m" type=decimal
+$ imprint column weather.csv wind_speed unit=M\-PER\-SEC
 .fi
 .RE
 .PP
-\fBCheck it.\fR
+\fBimprint column\fR takes the file, the column's heading, and up to four fields:
+.PP
+.TP
+\fBunit\fR
+Holds: a QUDT unit, such as \fBDEG_C\fR
+.br
+Stored under: \fBqudt:hasUnit\fR
+.TP
+\fBkind\fR
+Holds: a QUDT quantity kind, such as \fBTemperature\fR
+.br
+Stored under: \fBqudt:hasQuantityKind\fR
+.TP
+\fBtype\fR
+Holds: the kind of value, such as \fBdecimal\fR
+.br
+Stored under: \fBcsvw:datatype\fR
+.TP
+\fBdesc\fR
+Holds: a description in words
+.br
+Stored under: \fBdc:description\fR
+.PP
+.PP
+A field given with nothing after the \fB=\fR is removed. Anything else about a
+column is written with \fBimprint set\fR and the full key, as in section 6.
+.PP
+A slip is stored as typed, and imprint says so. The note is printed for you;
+it is not written into the file. Here the unit's name has the wrong capital
+letter, so the command is given again with the right one:
+.PP
+.PP
+.RS 4
+.nf
+$ imprint column weather.csv pressure unit=HectoPa
+imprint: note: unit:HectoPa is not a unit term; did you mean unit:HectoPA?
+$ imprint column weather.csv pressure unit=HectoPA
+.fi
+.RE
+.PP
+The same happens for a column the header row does not have.
+.PP
+\fBCheck it.\fR \fBimprint columns\fR shows every column of the table and what is
+known about it:
+.PP
+.PP
+.RS 4
+.nf
+$ imprint columns weather.csv
+Column      Unit            Kind  Type     Description
+timestamp
+air_temp    unit:DEG_C            decimal  Air temperature at 2 m
+wind_speed  unit:M\-PER\-SEC
+pressure    unit:HectoPA
+.fi
+.RE
+.PP
+\fBimprint list\fR shows everything in the file. What describes a part of the
+file is gathered under that part:
 .PP
 .PP
 .RS 4
 .nf
 $ imprint list weather.csv
-dc:title                         Station 12 weather observations
-dc:creator                       Jane Doe
-column[air_temp].qudt:hasUnit    unit:DEG_C
-column[air_temp].dc:description  Air temperature at 2 m
-column[wind_speed].qudt:hasUnit  unit:M\-PER\-SEC
-column[pressure].qudt:hasUnit    unit:HectoPA
-column[air_temp].csvw:datatype   decimal
+dc:title    Station 12 weather observations
+dc:creator  Jane Doe
+\&
+column[air_temp]
+  qudt:hasUnit    unit:DEG_C
+  dc:description  Air temperature at 2 m
+  csvw:datatype   decimal
+\&
+column[wind_speed]
+  qudt:hasUnit    unit:M\-PER\-SEC
+\&
+column[pressure]
+  qudt:hasUnit    unit:HectoPA
 .fi
 .RE
 .PP
@@ -364,6 +430,9 @@ $ imprint export weather.csv
     ) ] .
 .fi
 .RE
+.PP
+\fBimprint list weather.csv \-\-flat\fR prints one entry on each line with the full
+key, \fBcolumn[air_temp].qudt:hasUnit\fR, which is easier for a script to read.
 .PP
 A note on what \fBcolumn[air_temp].qudt:hasUnit\fR means. In QUDT's own model a
 unit belongs to a single measured quantity: this reading, with this number, in
@@ -453,13 +522,19 @@ Give the template's path to see what a file lacks:
 .RS 4
 .nf
 $ imprint list weather.csv \-\-template team.template
-dc:title                         Station 12 weather observations
-dc:creator                       Jane Doe
-column[air_temp].qudt:hasUnit    unit:DEG_C
-column[air_temp].dc:description  Air temperature at 2 m
-column[wind_speed].qudt:hasUnit  unit:M\-PER\-SEC
-column[pressure].qudt:hasUnit    unit:HectoPA
-column[air_temp].csvw:datatype   decimal
+dc:title    Station 12 weather observations
+dc:creator  Jane Doe
+\&
+column[air_temp]
+  qudt:hasUnit    unit:DEG_C
+  dc:description  Air temperature at 2 m
+  csvw:datatype   decimal
+\&
+column[wind_speed]
+  qudt:hasUnit    unit:M\-PER\-SEC
+\&
+column[pressure]
+  qudt:hasUnit    unit:HectoPA
 \&
 Not set (template team.template):
   dc:description
@@ -482,17 +557,23 @@ dc:rights = CC BY 4.0
 dcterms:license = https://creativecommons.org/licenses/by/4.0/
 acme:reviewed = no
 $ imprint list weather.csv \-\-template team.template
-dc:title                         Station 12 weather observations
-dc:creator                       Jane Doe
-column[air_temp].qudt:hasUnit    unit:DEG_C
-column[air_temp].dc:description  Air temperature at 2 m
-column[wind_speed].qudt:hasUnit  unit:M\-PER\-SEC
-column[pressure].qudt:hasUnit    unit:HectoPA
-column[air_temp].csvw:datatype   decimal
-dc:publisher                     Example Weather Service
-dc:rights                        CC BY 4.0
-dcterms:license                  https://creativecommons.org/licenses/by/4.0/
-acme:reviewed                    no
+dc:title         Station 12 weather observations
+dc:creator       Jane Doe
+dc:publisher     Example Weather Service
+dc:rights        CC BY 4.0
+dcterms:license  https://creativecommons.org/licenses/by/4.0/
+acme:reviewed    no
+\&
+column[air_temp]
+  qudt:hasUnit    unit:DEG_C
+  dc:description  Air temperature at 2 m
+  csvw:datatype   decimal
+\&
+column[wind_speed]
+  qudt:hasUnit    unit:M\-PER\-SEC
+\&
+column[pressure]
+  qudt:hasUnit    unit:HectoPA
 \&
 Not set (template team.template):
   dc:description
@@ -664,11 +745,14 @@ described.
 .RS 4
 .nf
 imprint list   FILE [\-\-template [NAME]]   show all, and what a template lacks
+imprint list   FILE \-\-flat                one entry on each line, full keys
 imprint get    FILE KEY                   print one key's values
 imprint set    FILE KEY=VALUE ...         write, replacing
 imprint add    FILE KEY=VALUE ...         write, keeping what is there
 imprint delete FILE KEY ...               remove keys
 imprint clear  FILE                       remove everything
+imprint column FILE NAME [FIELD=VALUE ...]   describe a column of a table
+imprint columns FILE                      the columns of a table
 imprint prefix FILE [NAME=ADDRESS ...]    list or declare prefixes
 imprint apply  FILE [\-\-template NAME]     write a template's suggested values
 imprint copy   SOURCE TARGET              copy from one file to another

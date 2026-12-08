@@ -155,10 +155,15 @@ def split_scope(text: str) -> Tuple[str, str]:
     return text[:m.start("rest")], m.group("rest")
 
 
+def format_scope(scope: Tuple[str, str]) -> str:
+    """A part of a file as written in a key: ('column','air_temp') -> 'column[air_temp]'."""
+    return "%s[%s]" % (scope[0], _esc_scope(scope[1]))
+
+
 def format_key(scope: Scope, key: str) -> str:
     if scope is None:
         return key
-    return "%s[%s].%s" % (scope[0], _esc_scope(scope[1]), key)
+    return "%s.%s" % (format_scope(scope), key)
 
 
 def escape_value(value: str) -> str:
@@ -291,6 +296,18 @@ class Metadata:
             if not (e.key == key and e.scope == scope and (value is None or e.value == value))
         ]
         return before - len(self.entries)
+
+    def by_scope(self) -> List[Tuple[Scope, List[Entry]]]:
+        """The entries grouped by the part of the file they describe.
+
+        Entries about the whole file come first (scope None), then each part
+        in the order it first appears.  A group is never empty.
+        """
+        groups: Dict[Scope, List[Entry]] = {}
+        for entry in self.entries:
+            groups.setdefault(entry.scope, []).append(entry)
+        whole = [(None, groups.pop(None))] if None in groups else []
+        return whole + list(groups.items())
 
     def clear(self) -> None:
         self.entries = []

@@ -66,25 +66,39 @@ still missing.
 $ imprint terms unit | grep \-F "[°C]"
 unit:DEG_C                        Degree Celsius [°C], UCUM Cel (BoilingPoint, CelsiusTemperature, ColdReceptorThreshold, DewPointTemperature, DryBulbTemperature, FlashPoint, MeltingPoint, Temperature, WetBulbTemperature)
 $ imprint set weather.csv title="Station 12 weather observations" author="Jane Doe" dcterms:license=https://creativecommons.org/licenses/by/4.0/
-$ imprint set weather.csv "column[timestamp].dc:description=Start of the hour, UTC" "column[timestamp].csvw:datatype=dateTime"
-$ imprint set weather.csv "column[air_temp].dc:description=Air temperature at 2 m" "column[air_temp].qudt:hasUnit=unit:DEG_C" "column[air_temp].csvw:datatype=decimal"
-$ imprint set weather.csv "column[wind_speed].dc:description=Mean wind speed at 10 m" "column[wind_speed].qudt:hasUnit=unit:M\-PER\-SEC" "column[wind_speed].csvw:datatype=decimal"
-$ imprint set weather.csv "column[pressure].dc:description=Pressure at station level" "column[pressure].qudt:hasUnit=unit:HectoPA" "column[pressure].csvw:datatype=decimal"
+$ imprint column weather.csv timestamp desc="Start of the hour, UTC" type=dateTime
+$ imprint column weather.csv air_temp desc="Air temperature at 2 m" unit=DEG_C type=decimal
+$ imprint column weather.csv wind_speed desc="Mean wind speed at 10 m" unit=M\-PER\-SEC type=decimal
+$ imprint column weather.csv pressure desc="Pressure at station level" unit=HectoPA type=decimal
+$ imprint columns weather.csv
+Column      Unit            Kind  Type      Description
+timestamp                         dateTime  Start of the hour, UTC
+air_temp    unit:DEG_C            decimal   Air temperature at 2 m
+wind_speed  unit:M\-PER\-SEC        decimal   Mean wind speed at 10 m
+pressure    unit:HectoPA          decimal   Pressure at station level
 $ imprint list weather.csv
-dc:title                           Station 12 weather observations
-dc:creator                         Jane Doe
-dcterms:license                    https://creativecommons.org/licenses/by/4.0/
-column[timestamp].dc:description   Start of the hour, UTC
-column[timestamp].csvw:datatype    dateTime
-column[air_temp].dc:description    Air temperature at 2 m
-column[air_temp].qudt:hasUnit      unit:DEG_C
-column[air_temp].csvw:datatype     decimal
-column[wind_speed].dc:description  Mean wind speed at 10 m
-column[wind_speed].qudt:hasUnit    unit:M\-PER\-SEC
-column[wind_speed].csvw:datatype   decimal
-column[pressure].dc:description    Pressure at station level
-column[pressure].qudt:hasUnit      unit:HectoPA
-column[pressure].csvw:datatype     decimal
+dc:title         Station 12 weather observations
+dc:creator       Jane Doe
+dcterms:license  https://creativecommons.org/licenses/by/4.0/
+\&
+column[timestamp]
+  dc:description  Start of the hour, UTC
+  csvw:datatype   dateTime
+\&
+column[air_temp]
+  dc:description  Air temperature at 2 m
+  qudt:hasUnit    unit:DEG_C
+  csvw:datatype   decimal
+\&
+column[wind_speed]
+  dc:description  Mean wind speed at 10 m
+  qudt:hasUnit    unit:M\-PER\-SEC
+  csvw:datatype   decimal
+\&
+column[pressure]
+  dc:description  Pressure at station level
+  qudt:hasUnit    unit:HectoPA
+  csvw:datatype   decimal
 $ imprint export weather.csv
 @prefix dc: <http://purl.org/dc/elements/1.1/> .
 @prefix dcterms: <http://purl.org/dc/terms/> .
@@ -174,20 +188,28 @@ suggests the values that are always the same.
 .RS 4
 .nf
 $ imprint list weather.csv \-\-template team.template
-dc:title                           Station 12 weather observations
-dc:creator                         Jane Doe
-dcterms:license                    https://creativecommons.org/licenses/by/4.0/
-column[timestamp].dc:description   Start of the hour, UTC
-column[timestamp].csvw:datatype    dateTime
-column[air_temp].dc:description    Air temperature at 2 m
-column[air_temp].qudt:hasUnit      unit:DEG_C
-column[air_temp].csvw:datatype     decimal
-column[wind_speed].dc:description  Mean wind speed at 10 m
-column[wind_speed].qudt:hasUnit    unit:M\-PER\-SEC
-column[wind_speed].csvw:datatype   decimal
-column[pressure].dc:description    Pressure at station level
-column[pressure].qudt:hasUnit      unit:HectoPA
-column[pressure].csvw:datatype     decimal
+dc:title         Station 12 weather observations
+dc:creator       Jane Doe
+dcterms:license  https://creativecommons.org/licenses/by/4.0/
+\&
+column[timestamp]
+  dc:description  Start of the hour, UTC
+  csvw:datatype   dateTime
+\&
+column[air_temp]
+  dc:description  Air temperature at 2 m
+  qudt:hasUnit    unit:DEG_C
+  csvw:datatype   decimal
+\&
+column[wind_speed]
+  dc:description  Mean wind speed at 10 m
+  qudt:hasUnit    unit:M\-PER\-SEC
+  csvw:datatype   decimal
+\&
+column[pressure]
+  dc:description  Pressure at station level
+  qudt:hasUnit    unit:HectoPA
+  csvw:datatype   decimal
 \&
 Not set (template team.template):
   dc:description
@@ -199,23 +221,31 @@ dc:publisher = Example Weather Service
 dc:rights = CC BY 4.0
 acme:reviewed = no
 $ imprint list weather.csv \-\-template team.template
-dc:title                           Station 12 weather observations
-dc:creator                         Jane Doe
-dcterms:license                    https://creativecommons.org/licenses/by/4.0/
-column[timestamp].dc:description   Start of the hour, UTC
-column[timestamp].csvw:datatype    dateTime
-column[air_temp].dc:description    Air temperature at 2 m
-column[air_temp].qudt:hasUnit      unit:DEG_C
-column[air_temp].csvw:datatype     decimal
-column[wind_speed].dc:description  Mean wind speed at 10 m
-column[wind_speed].qudt:hasUnit    unit:M\-PER\-SEC
-column[wind_speed].csvw:datatype   decimal
-column[pressure].dc:description    Pressure at station level
-column[pressure].qudt:hasUnit      unit:HectoPA
-column[pressure].csvw:datatype     decimal
-dc:publisher                       Example Weather Service
-dc:rights                          CC BY 4.0
-acme:reviewed                      no
+dc:title         Station 12 weather observations
+dc:creator       Jane Doe
+dcterms:license  https://creativecommons.org/licenses/by/4.0/
+dc:publisher     Example Weather Service
+dc:rights        CC BY 4.0
+acme:reviewed    no
+\&
+column[timestamp]
+  dc:description  Start of the hour, UTC
+  csvw:datatype   dateTime
+\&
+column[air_temp]
+  dc:description  Air temperature at 2 m
+  qudt:hasUnit    unit:DEG_C
+  csvw:datatype   decimal
+\&
+column[wind_speed]
+  dc:description  Mean wind speed at 10 m
+  qudt:hasUnit    unit:M\-PER\-SEC
+  csvw:datatype   decimal
+\&
+column[pressure]
+  dc:description  Pressure at station level
+  qudt:hasUnit    unit:HectoPA
+  csvw:datatype   decimal
 \&
 Not set (template team.template):
   dc:description

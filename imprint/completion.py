@@ -9,6 +9,7 @@ so the three shells offer the same things.
     a word starting "-"     the command's options
     set, add                known keys, each followed by "="
     get, delete             the keys in the named file
+    column                  the table's columns, then unit= kind= type= desc=
     terms, help, completion their vocabularies, topics and shells
     --template, --format    built-in template names, the formats
 
@@ -21,6 +22,7 @@ import pkgutil
 import shlex
 from typing import Callable, Dict, List, Optional, Tuple
 
+from .columns import COLUMN_FIELDS, COLUMN_SCOPE, column_names
 from .guide import help_topics
 from .keys import known_keys, matching_keys
 from .model import ImprintError, Metadata, format_key, split_scope
@@ -209,6 +211,33 @@ def _one_key_in_file(current: str, before: List[str]) -> List[str]:
     return _keys_in_file(current, before) if len(before) == 1 else []
 
 
+def _columns_of(path: str) -> List[str]:
+    """The columns of the table being typed about: its header row's, then any described."""
+    try:
+        names = column_names(path)
+    except ImprintError:
+        return []
+    md = _stored(path)
+    described = [] if md is None else [entry.scope[1] for entry in md.entries
+                                       if entry.scope and entry.scope[0] == COLUMN_SCOPE]
+    return list(dict.fromkeys(names + described))
+
+
+def _column_arguments(current: str, before: List[str]) -> List[str]:
+    """After the file: a column; after the column: the fields not yet given, each with "="."""
+    if not before:
+        return []
+    if len(before) == 1:
+        # A name the shell would have to quote is left for the user to type.
+        plain = [name for name in _columns_of(before[0]) if shlex.quote(name) == name]
+        return _starting(current, plain)
+    if "=" in current:
+        return []
+    given = [word.partition("=")[0] for word in before[2:]]
+    return _starting(current, [field.name + "=" for field in COLUMN_FIELDS
+                               if field.name not in given])
+
+
 def _vocabularies(current: str, before: List[str]) -> List[str]:
     return [] if before else _starting(current, vocabulary_names())
 
@@ -228,6 +257,7 @@ _POSITIONAL: Dict[str, Callable[[str, List[str]], List[str]]] = {
     "add": _keys_to_set,
     "get": _one_key_in_file,
     "delete": _keys_in_file,
+    "column": _column_arguments,
     "terms": _vocabularies,
     "help": _topics,
     "completion": _shells,

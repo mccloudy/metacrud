@@ -1,11 +1,15 @@
 """Command-line interface.
 
-    imprint list   FILE [--json] [--template [NAME]]  NAME: a template file or built-in name
+    imprint list   FILE [--flat] [--json] [--template [NAME]]
+                                                      NAME: a template file or built-in name
     imprint get    FILE KEY
     imprint set    FILE KEY=VALUE [KEY=VALUE ...]     replace the key's values
     imprint add    FILE KEY=VALUE [KEY=VALUE ...]     append another value
     imprint delete FILE KEY [KEY ...]
     imprint clear  FILE
+    imprint column FILE NAME [FIELD=VALUE ...]        describe a column of a CSV or TSV table;
+                                                      FIELD: unit, kind, type or desc
+    imprint columns FILE [--json]                     the columns of a table and their descriptions
     imprint prefix FILE [NAME=IRI ...] [--remove NAME]
     imprint apply  FILE [--template NAME]             write the template's suggested values
     imprint copy   SOURCE TARGET
@@ -24,16 +28,18 @@ from __future__ import annotations
 
 import argparse
 import sys
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from . import __version__
-from .model import Metadata, ImprintError, parse_key, format_key
+from .model import Entry, Metadata, ImprintError, parse_key, format_key, format_scope
 from .registry import read, write, handler_for, supported_formats
 from .template import DEFAULT_TEMPLATE, Template, TemplateField, load_template
 from .vocabulary import (Term, Vocabulary, load_vocabulary, ucum_licence_text,
                          vocabulary_names)
 from .guide import help_text, help_topics
 from .keys import near_miss_note
+from .columns import (COLUMN_FIELDS, COLUMN_SCOPE, ColumnDescription, column_names, column_note,
+                      describe_columns, set_column_fields)
 from .completion import complete_bash_line, complete_words, completion_script, shell_names
 from . import export
 
@@ -68,14 +74,56 @@ def _one_line(value: str) -> str:
     return value.replace("\n", "\\n")
 
 
-def _print_listing(md: Metadata, stream) -> None:
+# The widest a key may be before the values stop lining up with it.
+_KEY_WIDTH_LIMIT = 48
+_PART_INDENT = "  "
+
+
+def _key_width(keys: List[str]) -> int:
+    return min(max(len(key) for key in keys), _KEY_WIDTH_LIMIT)
+
+
+def _print_entries(entries: List[Entry], keys: List[str], width: int, indent: str,
+                   stream) -> None:
+    for key, entry in zip(keys, entries):
+        print("%s%-*s  %s" % (indent, width, key, _one_line(entry.value)), file=stream)
+
+
+def _print_flat(md: Metadata, stream) -> None:
+    """One entry on each line, with its part written in front of the key."""
+    keys = [format_key(e.scope, e.key) for e in md.entries]
+    _print_entries(md.entries, keys, _key_width(keys), "", stream)
+
+
+def _print_part(scope: Tuple[str, str], entries: List[Entry], width: int, stream) -> None:
+    """A part of the file as a heading with its entries indented beneath."""
+    print(format_scope(scope), file=stream)
+    _print_entries(entries, [e.key for e in entries], width, _PART_INDENT, stream)
+
+
+def _print_grouped(md: Metadata, stream) -> None:
+    """The entries about the whole file, then each part of it under its own heading."""
+    groups = md.by_scope()
+    parts = [(scope, entries) for scope, entries in groups if scope is not None]
+    if groups[0][0] is None:
+        keys = [e.key for e in groups[0][1]]
+        _print_entries(groups[0][1], keys, _key_width(keys), "", stream)
+    if not parts:
+        return
+    width = _key_width([e.key for _, entries in parts for e in entries])
+    for number, (scope, entries) in enumerate(parts):
+        if number or groups[0][0] is None:
+            print("", file=stream)
+        _print_part(scope, entries, width, stream)
+
+
+def _print_listing(md: Metadata, stream, flat: bool = False) -> None:
     if not md.entries:
         print("(no metadata)", file=stream)
+    elif flat:
+        _print_flat(md, stream)
     else:
-        keys = [format_key(e.scope, e.key) for e in md.entries]
-        width = min(max(len(k) for k in keys), 48)
-        for k, e in zip(keys, md.entries):
-            print("%-*s  %s" % (width, k, _one_line(e.value)), file=stream)
+        _print_grouped(md, stream)
     if md.opaque:
         print("", file=stream)
         print("Also present, not editable by imprint: %s" % ", ".join(sorted(set(md.opaque))),
@@ -114,7 +162,7 @@ def cmd_list(args) -> int:
         if args.json:
             print(export.to_json(md))
         else:
-            _print_listing(md, sys.stdout)
+            _print_listing(md, sys.stdout, args.flat)
         return 0
     template = load_template(args.template)
     missing = template.missing(md)
@@ -123,7 +171,7 @@ def cmd_list(args) -> int:
         doc["template"] = _missing_document(template, missing)
         print(export.dump_json(doc))
     else:
-        _print_listing(md, sys.stdout)
+        _print_listing(md, sys.stdout, args.flat)
         _print_missing(template, missing, sys.stdout)
     return 0
 
@@ -157,12 +205,101 @@ def cmd_set(args) -> int:
     return 0
 
 
+def _print_notes(notes: List[str], stream) -> None:
+    """Tell the user about something that looks like a slip.  Notes are never stored."""
+    for note in notes:
+        print("imprint: note: %s" % note, file=stream)
+
+
 def _print_near_misses(raw_keys: List[str], stream) -> None:
     """Point out keys that look like a slip.  They have been stored as typed."""
-    for raw in dict.fromkeys(raw_keys):
-        note = near_miss_note(raw)
-        if note:
-            print("imprint: note: %s" % note, file=stream)
+    notes = [near_miss_note(raw) for raw in dict.fromkeys(raw_keys)]
+    _print_notes([note for note in notes if note], stream)
+
+
+def _column_fields(items: List[str]) -> Dict[str, str]:
+    """FIELD=VALUE arguments as a mapping; a field may be given only once."""
+    fields: Dict[str, str] = {}
+    for name, value in _pairs(items):
+        if name in fields:
+            raise ImprintError("%s is given twice" % name)
+        fields[name] = value
+    return fields
+
+
+def _show_column(md: Metadata, name: str, stream) -> None:
+    scope = (COLUMN_SCOPE, name)
+    entries = [e for e in md.entries if e.scope == scope]
+    if not entries:
+        print(format_scope(scope), file=stream)
+        print("%s(no metadata)" % _PART_INDENT, file=stream)
+        return
+    _print_part(scope, entries, _key_width([e.key for e in entries]), stream)
+
+
+def cmd_column(args) -> int:
+    if not args.name:
+        raise ImprintError("the column name is empty")
+    header = column_names(args.file)
+    md = read(args.file)
+    if not args.fields:
+        _show_column(md, args.name, sys.stdout)
+        note = column_note(args.name, header)
+        _print_notes([note] if note else [], sys.stderr)
+        return 0
+    notes = set_column_fields(md, args.name, _column_fields(args.fields), header)
+    write(args.file, md, backup=args.backup)
+    _print_notes(notes, sys.stderr)
+    return 0
+
+
+_NOT_IN_HEADER = " (not in the header)"
+
+
+def _column_row(column: ColumnDescription) -> List[str]:
+    """A column as a row of the table: its name, then each field."""
+    name = column.name if column.in_header else column.name + _NOT_IN_HEADER
+    return [name] + [column.text(field.name) for field in COLUMN_FIELDS]
+
+
+def _print_columns(columns: List[ColumnDescription], stream) -> None:
+    if not columns:
+        print("(no columns)", file=stream)
+        return
+    rows = [["Column"] + [field.label for field in COLUMN_FIELDS]]
+    rows.extend(_column_row(column) for column in columns)
+    widths = [max(len(_one_line(row[i])) for row in rows) for i in range(len(rows[0]))]
+    for row in rows:
+        cells = ["%-*s" % (width, _one_line(cell)) for width, cell in zip(widths, row)]
+        print("  ".join(cells).rstrip(), file=stream)
+    others = [column.name for column in columns if column.other_keys]
+    if others:
+        print("", file=stream)
+        print("Also described with other keys (see imprint list): %s" % ", ".join(others),
+              file=stream)
+
+
+def _columns_document(columns: List[ColumnDescription]) -> dict:
+    return {
+        "columns": [
+            {
+                "name": column.name,
+                "in_header": column.in_header,
+                "fields": {name: list(values) for name, values in column.values.items()},
+                "other_keys": list(column.other_keys),
+            }
+            for column in columns
+        ],
+    }
+
+
+def cmd_columns(args) -> int:
+    columns = describe_columns(read(args.file), column_names(args.file))
+    if args.json:
+        print(export.dump_json(_columns_document(columns)))
+    else:
+        _print_columns(columns, sys.stdout)
+    return 0
 
 
 def cmd_delete(args) -> int:
@@ -405,6 +542,19 @@ def _add_file_command(sub, name, func, help_text, writes=False, aliases=()):
     return sp
 
 
+def _add_column_commands(sub) -> None:
+    """Add the commands that describe the columns of a table."""
+    names = ", ".join(field.name for field in COLUMN_FIELDS)
+    sp = _add_file_command(sub, "column", cmd_column,
+                           "describe one column of a CSV or TSV table", writes=True)
+    sp.add_argument("name", metavar="NAME", help="the column's heading")
+    sp.add_argument("fields", metavar="FIELD=VALUE", nargs="*",
+                    help="FIELD is one of: %s; an empty VALUE removes the field" % names)
+    sp = _add_file_command(sub, "columns", cmd_columns,
+                           "list the columns of a CSV or TSV table and their descriptions")
+    sp.add_argument("--json", action="store_true", help="output JSON")
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="imprint",
@@ -414,6 +564,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="command", metavar="COMMAND")
 
     sp = _add_file_command(sub, "list", cmd_list, "show all metadata in a file", aliases=("ls",))
+    sp.add_argument("--flat", action="store_true",
+                    help="show each entry on one line, with its part written in front of the key")
     sp.add_argument("--json", action="store_true", help="output JSON")
     sp.add_argument("--template", metavar="NAME", nargs="?", const=DEFAULT_TEMPLATE,
                     help="also show the fields of a template that the file lacks; NAME is "
@@ -438,6 +590,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("keys", metavar="KEY", nargs="+")
 
     _add_file_command(sub, "clear", cmd_clear, "remove all metadata", writes=True)
+    _add_column_commands(sub)
 
     sp = _add_file_command(sub, "prefix", cmd_prefix, "list or declare namespace prefixes",
                            writes=True)
