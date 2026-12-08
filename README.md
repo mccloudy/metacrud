@@ -100,6 +100,16 @@ about it, and marks a described column the header row no longer has.
 Workbooks are not covered: this works on `.csv`, `.tsv` and `.tab` files, read
 as comma-separated or, for the last two, tab-separated.
 
+In the window, a table has three views, chosen in the View bar. "All entries"
+is the list of keys and values that every file has. "Column grid" shows each
+column of the table as a row of boxes, one for each of the four fields, to
+type straight into. "Column form" lists the columns and shows the selected one
+as a form. A box takes the short form (`DEG_C`) and is applied when you leave
+it or press Enter; an empty box removes the field. Notes about a column, unit
+or quantity kind that looks like a slip appear under the view and are not
+stored. A field that holds several values, and anything about a column beyond
+the four fields, is changed in "All entries". Nothing is written until Save.
+
 Keys are `prefix:name`. Bare names work too: `title`, `author`, `summary`,
 `keywords`, `owner`, `rights` map to Dublin Core and XMP terms, and anything
 else goes in the default `imprint:` namespace.

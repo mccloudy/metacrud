@@ -957,6 +957,33 @@ class ColumnTests(Base):
         self.assertEqual(by_name["old_name"].text("desc"), "Gone")
         self.assertEqual(imprint.describe_columns(Metadata(), []), [])
 
+    def test_short_form_and_standing_notes(self):
+        unit, kind, datatype, description = imprint.COLUMN_FIELDS
+        for field, stored, shown in [
+            (unit, "unit:DEG_C", "DEG_C"), (unit, "acme:furlong", "acme:furlong"),
+            (kind, "quantitykind:Temperature", "Temperature"), (kind, "unit:K", "unit:K"),
+            (datatype, "decimal", "decimal"), (description, "unit:K", "unit:K"),
+        ]:
+            with self.subTest(field=field.name, stored=stored):
+                self.assertEqual(field.shown(stored), shown)
+                self.assertEqual(field.stored(shown), stored)
+        md = Metadata()
+        self.assertEqual(imprint.column_notes(md, self.HEADER), [])
+        md.set("qudt:hasUnit", ["unit:DEGC", "unit:K"], ("column", "air_temp"))
+        md.set("qudt:hasUnit", ["unit:DEGC"], ("column", "old_name"))
+        md.set("dc:description", ["unit:NOPE"], ("column", "pressure"))
+        md.set("qudt:hasUnit", ["unit:NOPE"], ("sheet", "Summary"))
+        before = md.lines()
+        self.assertEqual(imprint.column_notes(md, self.HEADER), [
+            "unit:DEGC is not a unit term; did you mean unit:DEG_C?",
+            "old_name is not a column in the header row "
+            "(to list them: imprint columns FILE)",
+        ])
+        self.assertEqual(md.lines(), before)
+        columns = imprint.describe_columns(md, self.HEADER)
+        self.assertEqual(columns[1].shown(unit), "DEGC, K")
+        self.assertEqual(columns[0].shown(unit), "")
+
     def test_column_command(self):
         path = self.copy("sample.csv")
         original = rb(path)
@@ -3037,6 +3064,197 @@ class WindowLogicTests(Base):
 
     def stored_rows(self, app):
         return [row for row in app.tree.get_children() if not row.startswith("missing:")]
+
+    def test_views_offered_depend_on_the_file(self):
+        self.assertEqual([name for name, _ in gui.VIEWS], ["entries", "grid", "form"])
+        editor = gui.MetadataEditor()
+        self.assertEqual(editor.views(), gui.VIEWS[:1])
+        self.assertEqual((editor.tabular, editor.header, editor.columns()), (False, [], []))
+        self.assertEqual(editor.column_notes(), [])
+        _, editor = self.open()
+        self.assertTrue(editor.tabular)
+        self.assertEqual(editor.views(), gui.VIEWS)
+        self.assertEqual(editor.header, ["timestamp", "air_temp", "wind_speed", "pressure"])
+        self.assertEqual([column.name for column in editor.columns()], editor.header)
+        editor.load(self.copy("sample.txt"))
+        self.assertEqual(editor.views(), gui.VIEWS[:1])
+        self.assertEqual((editor.tabular, editor.header, editor.columns()), (False, [], []))
+
+    def test_column_boxes_change_the_metadata(self):
+        path, editor = self.open()
+        before = sha(path)
+        unit, kind, datatype, description = imprint.COLUMN_FIELDS
+        flat = editor.rows()
+        # Text equal to what the box shows changes nothing, in either form.
+        for text in ("DEG_C", " DEG_C ", ""):
+            with self.subTest(unchanged=text):
+                name = "air_temp" if text else "pressure"
+                editor.set_column_field(name, unit, text)
+                self.assertFalse(editor.dirty)
+                self.assertEqual(editor.rows(), flat)
+        editor.set_column_field("air_temp", kind, "Temperature")
+        self.assertTrue(editor.dirty)
+        editor.set_column_field("air_temp", description, " Air temperature at 2 m ")
+        editor.set_column_field("pressure", unit, "unit:HectoPA")
+        editor.set_column_field("pressure", datatype, "decimal")
+        scope = ("column", "air_temp")
+        self.assertEqual(editor.md.get("qudt:hasQuantityKind", scope),
+                         ["quantitykind:Temperature"])
+        self.assertEqual(editor.md.get("dc:description", scope), ["Air temperature at 2 m"])
+        self.assertEqual(editor.md.get("qudt:hasUnit", ("column", "pressure")), ["unit:HectoPA"])
+        by_name = {column.name: column for column in editor.columns()}
+        self.assertEqual([by_name["air_temp"].shown(field) for field in imprint.COLUMN_FIELDS],
+                         ["DEG_C", "Temperature", "", "Air temperature at 2 m"])
+        # An emptied box removes the field.
+        editor.set_column_field("pressure", datatype, "  ")
+        self.assertEqual(editor.md.get("csvw:datatype", ("column", "pressure")), [])
+        # The flat rows are the same entries, with their full keys.
+        self.assertEqual(editor.rows()[3:], [
+            ("column[air_temp].qudt:hasUnit", "unit:DEG_C"),
+            ("column[air_temp].qudt:hasQuantityKind", "quantitykind:Temperature"),
+            ("column[air_temp].dc:description", "Air temperature at 2 m"),
+            ("column[pressure].qudt:hasUnit", "unit:HectoPA"),
+        ])
+        self.assertEqual(sha(path), before)
+        editor.save()
+        self.assertEqual(imprint.read(path).lines(), editor.md.lines())
+
+    def test_column_notes_are_shown_and_never_stored(self):
+        path, editor = self.open()
+        unit = imprint.COLUMN_FIELDS[0]
+        self.assertEqual(editor.column_notes(), [])
+        editor.set_column_field("air_temp", unit, "DEGC")
+        editor.add("column[air_tmp].dc:description", "A slip")
+        self.assertEqual(editor.column_notes(), [
+            "unit:DEGC is not a unit term; did you mean unit:DEG_C?",
+            "air_tmp is not a column in the header row; did you mean air_temp?",
+        ])
+        self.assertEqual([(column.name, column.in_header) for column in editor.columns()][-1],
+                         ("air_tmp", False))
+        editor.save()
+        with open(path, encoding="utf-8", newline="") as handle:
+            text = handle.read()
+        self.assertIn("column[air_temp].qudt:hasUnit = unit:DEGC", text)
+        self.assertNotIn("did you mean", text)
+        editor.set_column_field("air_temp", unit, "DEG_C")
+        editor.set_column_field("air_tmp", imprint.COLUMN_FIELDS[3], "")
+        self.assertEqual(editor.column_notes(), [])
+
+    def test_a_field_with_several_values_is_left_to_the_entries(self):
+        _, editor = self.open()
+        unit = imprint.COLUMN_FIELDS[0]
+        editor.add("column[air_temp].qudt:hasUnit", "unit:K")
+        editor.dirty = False
+        editor.set_column_field("air_temp", unit, "DEG_C, K")
+        self.assertFalse(editor.dirty)
+        with self.assertRaises(ImprintError) as caught:
+            editor.set_column_field("air_temp", unit, "K")
+        self.assertIn("several values", str(caught.exception))
+        self.assertIn("All entries", str(caught.exception))
+        self.assertEqual(editor.md.get("qudt:hasUnit", ("column", "air_temp")),
+                         ["unit:DEG_C", "unit:K"])
+
+    def open_window(self, path):
+        """The window on a file, or a skipped test where there is no Tkinter or display."""
+        try:
+            from imprint import gui_window
+            import tkinter
+        except ImportError:
+            self.skipTest("Tkinter is not installed")
+        try:
+            app = gui_window.App(path, gui.StepTimer(False), load_template())
+        except tkinter.TclError as exc:
+            self.skipTest("no display: %s" % exc)
+        self.addCleanup(app.destroy)
+        app.update()
+        return app
+
+    def choose_view(self, app, name):
+        app.view.set(name)
+        app.show_view()
+        app.update()
+        return app.views[name]
+
+    def test_window_offers_the_column_views_for_tables_only(self):
+        path, _ = self.open()
+        app = self.open_window(path)
+        self.assertTrue(app.view_bar.winfo_ismapped())
+        self.assertEqual(app.shown_view, "entries")
+        self.assertTrue(all(button.instate(["!disabled"]) for button in app.entry_buttons))
+        flat = [tuple(app.tree.item(row, "values")) for row in self.stored_rows(app)]
+        self.assertEqual(flat, app.editor.rows())
+        self.choose_view(app, "grid")
+        self.assertTrue(all(button.instate(["disabled"]) for button in app.entry_buttons))
+        self.assertTrue(app.views["grid"].winfo_ismapped())
+        self.assertFalse(app.views["entries"].winfo_ismapped())
+        app.load(self.copy("sample.txt"))
+        app.update()
+        self.assertFalse(app.view_bar.winfo_ismapped())
+        self.assertEqual((app.shown_view, app.view.get()), ("entries", "entries"))
+        self.assertTrue(app.views["entries"].winfo_ismapped())
+        self.assertTrue(all(button.instate(["!disabled"]) for button in app.entry_buttons))
+
+    def test_window_column_grid_edits_and_saves(self):
+        path, _ = self.open()
+        app = self.open_window(path)
+        grid = self.choose_view(app, "grid")
+        fields = len(imprint.COLUMN_FIELDS)
+        self.assertEqual(len(grid.boxes), 4 * fields)
+        self.assertEqual([box.text.get() for box in grid.boxes[fields:2 * fields]],
+                         ["DEG_C", "", "", ""])
+        self.assertTrue(app.save_button.instate(["disabled"]))
+        kind = grid.boxes[fields + 1]
+        self.assertEqual((kind.column, kind.field.name), ("air_temp", "kind"))
+        # Leaving a box applies it.  (Enter does too, but a key press reaches the
+        # box only while this window has the keyboard, which a test cannot count on.)
+        kind.text.set("Temprature")
+        kind.entry.event_generate("<FocusOut>")
+        app.update()
+        self.assertEqual(app.title(), "*sample.csv - File metadata")
+        self.assertTrue(app.save_button.instate(["!disabled"]))
+        self.assertIn("did you mean quantitykind:Temperature?", grid.notes.cget("text"))
+        # Text still in a box when Save is pressed is applied first.
+        kind.text.set("Temperature")
+        grid.boxes[3 * fields].text.set("HectoPA")
+        app.save()
+        app.update()
+        self.assertEqual(app.status.get(), "Saved.")
+        self.assertEqual(grid.notes.cget("text"), "")
+        stored = imprint.read(path)
+        self.assertEqual(stored.get("qudt:hasQuantityKind", ("column", "air_temp")),
+                         ["quantitykind:Temperature"])
+        self.assertEqual(stored.get("qudt:hasUnit", ("column", "pressure")), ["unit:HectoPA"])
+        self.assertEqual(grid.boxes[3 * fields].text.get(), "HectoPA")
+
+    def test_window_column_form_follows_the_selected_column(self):
+        path, _ = self.open()
+        app = self.open_window(path)
+        form = self.choose_view(app, "form")
+        self.assertEqual(form.current, "timestamp")
+        self.assertEqual([form.tree.item(row, "values")[0] for row in form.tree.get_children()],
+                         ["timestamp", "air_temp", "wind_speed", "pressure"])
+        form.tree.selection_set("1")
+        app.update()
+        self.assertEqual((form.current, form.heading.get()), ("air_temp", "air_temp"))
+        self.assertEqual([box.text.get() for box in form.boxes], ["DEG_C", "", "", ""])
+        # What was typed for one column is applied when another is selected.
+        form.boxes[3].text.set("Air temperature at 2 m")
+        form.tree.selection_set("3")
+        app.update()
+        self.assertEqual(form.current, "pressure")
+        self.assertEqual([box.text.get() for box in form.boxes], ["", "", "", ""])
+        self.assertEqual(app.editor.md.get("dc:description", ("column", "air_temp")),
+                         ["Air temperature at 2 m"])
+        self.assertEqual(tuple(form.tree.item("1", "values")),
+                         ("air_temp", "DEG_C", "", "", "Air temperature at 2 m"))
+        # Unsaved changes are kept from one view to the next.
+        form.boxes[2].text.set("decimal")
+        grid = self.choose_view(app, "grid")
+        self.assertEqual(grid.boxes[-2].text.get(), "decimal")
+        self.choose_view(app, "entries")
+        self.assertIn(("column[pressure].csvw:datatype", "decimal"),
+                      [tuple(app.tree.item(row, "values")) for row in self.stored_rows(app)])
+        self.assertEqual(app.title(), "*sample.csv - File metadata")
 
     def missing_rows(self, app):
         return [row for row in app.tree.get_children() if row.startswith("missing:")]

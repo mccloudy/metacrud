@@ -337,6 +337,20 @@ $ imprint export weather.csv
 `imprint list weather.csv --flat` prints one entry on each line with the full
 key, `column[air_temp].qudt:hasUnit`, which is easier for a script to read.
 
+**In the window.** `imprint gui weather.csv` shows a table in three ways,
+chosen in the View bar at the top:
+
+| View | Shows |
+|---|---|
+| All entries | every key and value, with full keys, as for any file |
+| Column grid | a row of boxes for each column, one box for each field |
+| Column form | the list of columns, and the selected one as a form |
+
+Type in a box what you would give `imprint column`: `DEG_C` in Unit,
+`Temperature` in Kind. A box is applied when you leave it or press Enter, and
+an empty box removes the field. A slip is noted under the view, not stored.
+Nothing is written to the file until you press Save.
+
 A note on what `column[air_temp].qudt:hasUnit` means. In QUDT's own model a
 unit belongs to a single measured quantity: this reading, with this number, in
 this unit. Here the unit is attached to a whole column instead, as a short way

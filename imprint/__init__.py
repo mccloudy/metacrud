@@ -18,7 +18,7 @@ from .guide import help_text, help_topics
 from .keys import KeyChoice, complete_key, describe_key, known_keys, suggest_key
 from .completion import completion_script
 from .columns import (COLUMN_FIELDS, ColumnDescription, ColumnField, column_names, column_note,
-                      describe_columns, is_table, set_column_fields)
+                      column_notes, describe_columns, is_table, set_column_fields)
 
 __version__ = "1.2.0"
 __all__ = [
@@ -31,6 +31,7 @@ __all__ = [
     "KeyChoice", "complete_key", "describe_key", "known_keys", "suggest_key",
     "completion_script",
     "COLUMN_FIELDS", "ColumnDescription", "ColumnField", "column_names", "column_note",
+    "column_notes",
     "describe_columns", "is_table", "set_column_fields",
     "__version__",
 ]

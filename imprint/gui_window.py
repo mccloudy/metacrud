@@ -8,7 +8,9 @@ from tkinter import ttk, messagebox, filedialog
 from typing import Callable, Dict, List, Optional, Tuple
 
 from .gui import (HELP_BUTTONS, HELP_TITLE, MISSING_ROW, MetadataEditor, StepTimer, WINDOW_TITLE,
-                  KeyCompleter, filter_choices, grouped_choices, key_description, picked_key)
+                  VIEW_ENTRIES, VIEW_FORM, VIEW_GRID, VIEWS, KeyCompleter, filter_choices,
+                  grouped_choices, key_description, picked_key)
+from .gui_columns import ColumnForm, ColumnGrid
 from .guide import help_text
 from .keys import KeyChoice
 from .model import ImprintError
@@ -308,7 +310,10 @@ class RowTooltip:
 
 
 class App(tk.Tk):
-    """The main window: a table of keys and values with buttons to change them."""
+    """The main window: a table of keys and values with buttons to change them.
+
+    For a table there are two more views, of its columns, chosen in the view bar.
+    """
 
     def __init__(self, path: Optional[str], timer: StepTimer, template: Template):
         super().__init__()
@@ -319,7 +324,7 @@ class App(tk.Tk):
         self.timer = timer
         self.help_window: Optional[HelpWindow] = None
         self._build_file_bar()
-        self._build_table()
+        self._build_views()
         self._build_buttons()
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.bind("<Control-s>", lambda e: self.save())
@@ -336,9 +341,39 @@ class App(tk.Tk):
         ttk.Button(top, text="Help", command=self.show_help).pack(side="right", padx=(4, 0))
         ttk.Button(top, text="Open...", command=self.open_dialog).pack(side="right")
 
-    def _build_table(self) -> None:
-        middle = ttk.Frame(self)
-        middle.pack(fill="both", expand=True, padx=8, pady=4)
+    def _build_views(self) -> None:
+        """The view bar, and the views it chooses between; one of them is shown at a time."""
+        self.view = tk.StringVar(value=VIEW_ENTRIES)
+        self.shown_view = VIEW_ENTRIES
+        self.view_bar = ttk.Frame(self)
+        ttk.Label(self.view_bar, text="View:").pack(side="left")
+        for name, label in VIEWS:
+            ttk.Radiobutton(self.view_bar, text=label, value=name, variable=self.view,
+                            command=self.show_view).pack(side="left", padx=(8, 0))
+        self.body = ttk.Frame(self)
+        self.body.pack(fill="both", expand=True, padx=8, pady=4)
+        self.views: Dict[str, ttk.Frame] = {
+            VIEW_ENTRIES: self._build_table(),
+            VIEW_GRID: ColumnGrid(self.body, self.editor, self._apply),
+            VIEW_FORM: ColumnForm(self.body, self.editor, self._apply),
+        }
+        self.views[VIEW_ENTRIES].pack(fill="both", expand=True)
+
+    def show_view(self) -> None:
+        """Show the view chosen in the view bar, keeping what was typed in the last one."""
+        self._commit_view()
+        self.views[self.shown_view].pack_forget()
+        self.shown_view = self.view.get()
+        self.views[self.shown_view].pack(fill="both", expand=True)
+        self._refresh()
+
+    def _commit_view(self) -> None:
+        """Apply text typed in a column view that has not been applied yet."""
+        if self.shown_view != VIEW_ENTRIES:
+            self.views[self.shown_view].commit()
+
+    def _build_table(self) -> ttk.Frame:
+        middle = ttk.Frame(self.body)
         self.tree = ttk.Treeview(middle, columns=("key", "value"), show="headings",
                                  selectmode="browse")
         self.tree.heading("key", text="Key")
@@ -357,13 +392,18 @@ class App(tk.Tk):
         self.tree.bind("<Motion>", self.tooltip.pointer_moved)
         for event in ("<Leave>", "<ButtonPress>", "<KeyPress>"):
             self.tree.bind(event, lambda e: self.tooltip.hide(), add="+")
+        return middle
 
     def _build_buttons(self) -> None:
         bottom = ttk.Frame(self)
         bottom.pack(fill="x", padx=8, pady=(4, 8))
-        ttk.Button(bottom, text="Add", command=self.add).pack(side="left")
-        ttk.Button(bottom, text="Edit", command=self.edit).pack(side="left", padx=4)
-        ttk.Button(bottom, text="Delete", command=self.delete).pack(side="left")
+        # The buttons that act on the selected entry, which only "All entries" has.
+        self.entry_buttons = [ttk.Button(bottom, text="Add", command=self.add),
+                              ttk.Button(bottom, text="Edit", command=self.edit),
+                              ttk.Button(bottom, text="Delete", command=self.delete)]
+        self.entry_buttons[0].pack(side="left")
+        self.entry_buttons[1].pack(side="left", padx=4)
+        self.entry_buttons[2].pack(side="left")
         ttk.Button(bottom, text="Delete all", command=self.clear).pack(side="left", padx=4)
         self.apply_button = ttk.Button(bottom, text="Apply suggestions",
                                        command=self.apply_suggestions)
@@ -414,6 +454,7 @@ class App(tk.Tk):
             self.load(self.editor.path)
 
     def save(self):
+        self._commit_view()
         if not self.editor.path or not self.editor.dirty:
             return
         self.timer.log("saving")
@@ -436,6 +477,7 @@ class App(tk.Tk):
             self.timer.log("window destroyed")
 
     def _confirm_discard(self):
+        self._commit_view()
         if not self.editor.dirty:
             return True
         answer = messagebox.askyesnocancel(
@@ -460,11 +502,29 @@ class App(tk.Tk):
         for number, field in enumerate(self.editor.missing_fields()):
             self.tree.insert("", "end", iid=MISSING_ROW + str(number), tags=("missing",),
                              values=(field.label(), _missing_hint(field)))
+        self._refresh_views()
         self.save_button.state(["!disabled"] if self.editor.dirty else ["disabled"])
         self.apply_button.state(
             ["!disabled"] if self.editor.has_suggestions() else ["disabled"])
         self.title(self.editor.title())
         self._describe_selected()
+
+    def _refresh_views(self) -> None:
+        """Offer the views that suit the open file, and bring the one shown up to date."""
+        offered = [name for name, _ in self.editor.views()]
+        if self.shown_view not in offered:
+            self.view.set(VIEW_ENTRIES)
+            self.views[self.shown_view].pack_forget()
+            self.shown_view = VIEW_ENTRIES
+            self.views[VIEW_ENTRIES].pack(fill="both", expand=True)
+        if len(offered) > 1:
+            self.view_bar.pack(fill="x", padx=8, before=self.body)
+        else:
+            self.view_bar.pack_forget()
+        if self.shown_view != VIEW_ENTRIES:
+            self.views[self.shown_view].refresh()
+        for button in self.entry_buttons:
+            button.state(["!disabled"] if self.shown_view == VIEW_ENTRIES else ["disabled"])
 
     def _selected(self) -> Optional[int]:
         """The index of the selected stored entry, if one is selected."""
@@ -481,12 +541,15 @@ class App(tk.Tk):
         return self.editor.missing_fields()[int(sel[0][len(MISSING_ROW):])]
 
     def _apply(self, change, *args):
-        """Run one of the editor's changes; show the error if the input is refused."""
+        """Run one of the editor's changes; show the error if the input is refused.
+
+        The window is brought up to date either way, so a box whose text was
+        refused shows the stored value again.
+        """
         try:
             change(*args)
         except ImprintError as exc:
             messagebox.showerror(WINDOW_TITLE, str(exc), parent=self)
-            return
         self._refresh()
 
     def add(self):

@@ -20,6 +20,7 @@ The application code. Standard library only.
 | `vocabularies/` | The bundled indexes, one JSON file per prefix; generated, not edited by hand. Also `UCUM-LICENSE.md`, the licence of the units' UCUM codes |
 | `cli.py` | The `imprint` command |
 | `gui.py` | The window's entry point (`imprint gui`) and its editing logic, which needs no Tkinter |
+| `gui_columns.py` | The window's two views of a table's columns: the grid of boxes and the form |
 | `gui_window.py` | The window's Tkinter widgets, including the help window and the tooltip that describes a row |
 | `handlers/` | One module per format family; see its README |
 

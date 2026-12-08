@@ -51,6 +51,19 @@ class ColumnField:
             return "%s:%s" % (self.value_prefix, value)
         return value
 
+    def shown(self, stored: str) -> str:
+        """The short form of a stored value: 'unit:DEG_C' becomes 'DEG_C' for the unit field."""
+        start = self.value_prefix + ":"
+        if self.value_prefix and stored.startswith(start):
+            return stored[len(start):]
+        return stored
+
+    def notes(self, stored: str) -> List[str]:
+        """The notes for a stored value: one if it names a term that is not bundled."""
+        # Only a field that holds a vocabulary term can name one that does not exist.
+        note = value_note(stored) if self.value_prefix else None
+        return [note] if note else []
+
 
 # In the order they are shown: the description is last because it is the longest.
 COLUMN_FIELDS: Tuple[ColumnField, ...] = (
@@ -77,6 +90,10 @@ class ColumnDescription:
     def text(self, field_name: str) -> str:
         """The stored values of a field on one line, or '' when it is not set."""
         return ", ".join(self.values.get(field_name, ()))
+
+    def shown(self, field: ColumnField) -> str:
+        """The values of a field in their short form on one line, or '' when it is not set."""
+        return ", ".join(field.shown(value) for value in self.values.get(field.name, ()))
 
 
 def is_table(path: str) -> bool:
@@ -138,11 +155,25 @@ def set_column_fields(md: Metadata, name: str, fields: Mapping[str, str],
             continue
         stored = field.stored(value)
         md.set(field.key, [stored], scope)
-        # Only a field that holds a vocabulary term can name one that does not exist.
-        note = value_note(stored) if field.value_prefix else None
-        if note:
-            notes.append(note)
+        notes.extend(field.notes(stored))
     return notes
+
+
+def column_notes(md: Metadata, header: Sequence[str]) -> List[str]:
+    """The notes for the columns of a file as they stand, each said once.
+
+    A described column the header row does not have, and a unit or quantity
+    kind that is not bundled.  An empty list means nothing looks like a slip.
+    """
+    notes: List[str] = []
+    for column in describe_columns(md, header):
+        absent = column_note(column.name, header)
+        if absent:
+            notes.append(absent)
+        for field in COLUMN_FIELDS:
+            for stored in column.values.get(field.name, ()):
+                notes.extend(field.notes(stored))
+    return list(dict.fromkeys(notes))
 
 
 def column_note(name: str, header: Sequence[str]) -> Optional[str]:

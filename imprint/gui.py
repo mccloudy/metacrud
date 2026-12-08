@@ -12,15 +12,27 @@ import sys
 import time
 from typing import Dict, List, Optional, Tuple
 
+from .columns import (COLUMN_SCOPE, ColumnDescription, ColumnField, column_names, column_notes,
+                      describe_columns, is_table, set_column_fields)
 from .keys import KeyChoice, complete_key, describe_key, known_keys, matching_keys, \
     near_miss_note
-from .model import Metadata, parse_key, format_key, split_scope
+from .model import ImprintError, Metadata, parse_key, format_key, split_scope
 from .registry import write, handler_for
 from .template import Template, TemplateField, load_template
 
 WINDOW_TITLE = "File metadata"
 # Row ids of template fields the file lacks; stored entries use their index.
 MISSING_ROW = "missing:"
+# The ways the window shows a file: a name and the words on its button.  The
+# first suits every file; the others are for the columns of a table.
+VIEW_ENTRIES = "entries"
+VIEW_GRID = "grid"
+VIEW_FORM = "form"
+VIEWS: Tuple[Tuple[str, str], ...] = (
+    (VIEW_ENTRIES, "All entries"),
+    (VIEW_GRID, "Column grid"),
+    (VIEW_FORM, "Column form"),
+)
 HELP_TITLE = "imprint help"
 # The buttons of the help window: a help topic and the words on its button.
 HELP_BUTTONS: Tuple[Tuple[str, str], ...] = (
@@ -158,6 +170,9 @@ class MetadataEditor:
         self.md = Metadata()
         self.storage = ""
         self.dirty = False
+        # Whether the open file is a table, and the headings of its header row.
+        self.tabular = False
+        self.header: List[str] = []
 
     def load(self, path: str) -> None:
         """Read a file's metadata, dropping any unsaved changes.
@@ -168,7 +183,10 @@ class MetadataEditor:
             data = fh.read()
         handler = handler_for(path, data)
         md = handler.read(data)
+        tabular = is_table(path)
+        header = column_names(path) if tabular else []
         self.path, self.md, self.storage, self.dirty = path, md, handler.storage, False
+        self.tabular, self.header = tabular, header
 
     def save(self) -> None:
         """Write the metadata to the open file. Raises ImprintError or OSError."""
@@ -252,6 +270,34 @@ class MetadataEditor:
         labels = ([field.label() for field in self.missing_fields()] if missing
                   else [key for key, _ in self.rows()])
         return labels[int(number)] if int(number) < len(labels) else ""
+
+    def views(self) -> Tuple[Tuple[str, str], ...]:
+        """The views that suit the open file: the column views are for tables only."""
+        return VIEWS if self.tabular else VIEWS[:1]
+
+    def columns(self) -> List[ColumnDescription]:
+        """The columns of the open table: the header row's, then any other described."""
+        return describe_columns(self.md, self.header) if self.tabular else []
+
+    def set_column_field(self, name: str, field: ColumnField, text: str) -> None:
+        """Give one field of a column the text typed in its box; blank text removes it.
+
+        Text equal to what the box showed changes nothing.  Raises ImprintError,
+        also for a field that holds several values: those are edited as entries.
+        """
+        text = text.strip()
+        values = self.md.get(field.key, (COLUMN_SCOPE, name))
+        if text == ", ".join(field.shown(value) for value in values):
+            return
+        if len(values) > 1:
+            raise ImprintError("%s of %s holds several values; change them in %s"
+                               % (field.label, name, VIEWS[0][1]))
+        set_column_fields(self.md, name, {field.name: text})
+        self.dirty = True
+
+    def column_notes(self) -> List[str]:
+        """What looks like a slip in the columns as they stand.  Never stored in the file."""
+        return column_notes(self.md, self.header) if self.tabular else []
 
     def title(self) -> str:
         """The window title: the file name, starred while there are unsaved changes."""

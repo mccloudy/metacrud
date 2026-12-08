@@ -434,6 +434,25 @@ $ imprint export weather.csv
 \fBimprint list weather.csv \-\-flat\fR prints one entry on each line with the full
 key, \fBcolumn[air_temp].qudt:hasUnit\fR, which is easier for a script to read.
 .PP
+\fBIn the window.\fR \fBimprint gui weather.csv\fR shows a table in three ways,
+chosen in the View bar at the top:
+.PP
+.TP
+All entries
+every key and value, with full keys, as for any file
+.TP
+Column grid
+a row of boxes for each column, one box for each field
+.TP
+Column form
+the list of columns, and the selected one as a form
+.PP
+.PP
+Type in a box what you would give \fBimprint column\fR: \fBDEG_C\fR in Unit,
+\fBTemperature\fR in Kind. A box is applied when you leave it or press Enter, and
+an empty box removes the field. A slip is noted under the view, not stored.
+Nothing is written to the file until you press Save.
+.PP
 A note on what \fBcolumn[air_temp].qudt:hasUnit\fR means. In QUDT's own model a
 unit belongs to a single measured quantity: this reading, with this number, in
 this unit. Here the unit is attached to a whole column instead, as a short way
