@@ -142,15 +142,17 @@ match, pressing Tab again steps through them one by one, and round again
 after the last. If nothing matches, the bell sounds. Tab never leaves the Key
 box; press Enter there to go on to the Value box. The Down arrow moves into
 the list, and Enter or one click picks a key, so a field can be added
-without typing its name.
+without typing its name. A long explanation of a key is cut after its first
+sentences and ends in "…"; rest the mouse on it to read the whole of it.
 .PP
 Some keys take their value from a list: the unit and the kind of quantity,
 the data type of a column, and the document type (\fBdc:type\fR). For those the
 dialog shows a second list, under the Value box. Type part of a name, a word
 or a symbol (\fBhPa\fR, \fBm/s\fR, \fBcelsius\fR) to narrow it, and click a line to put
 that value in the box. When a column already has a kind of quantity, the
-units of that kind come first. The list is only a help: any other value can
-still be typed.
+units of that kind come first. Resting the mouse on a line shows what that
+value is, in full. The list is only a help: any other value can still be
+typed.
 .PP
 The main window explains the keys already in a file too. Rest the mouse on
 a row and a small note says what its key means, whether it holds one value
@@ -410,6 +412,11 @@ Holds: a description in words
 .br
 Stored under: \fBdc:description\fR
 .PP
+.PP
+A data type is written without a prefix, because that is how CSV on the Web
+writes its built\-in types. Nearly all of them are the XML Schema type of the
+same name: \fBdecimal\fR is \fBxsd:decimal\fR. The window shows that fuller name
+beside each one.
 .PP
 A field given with nothing after the \fB=\fR is removed. Anything else about a
 column is given by its full key in place of a field's name, for example

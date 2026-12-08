@@ -85,6 +85,24 @@ def picked_key(text: str, choice: KeyChoice) -> str:
     return choice.key
 
 
+# How much of a description the dialog shows under the key box: about three lines.
+DESCRIPTION_LIMIT = 190
+
+
+def shortened(text: str, limit: int = DESCRIPTION_LIMIT) -> str:
+    """A description cut to a few lines: its first sentences, then " …".
+
+    Text within the limit is returned whole.  Longer text keeps the whole
+    sentences that fit, or whole words where even the first sentence is too long.
+    """
+    if len(text) <= limit:
+        return text
+    sentence_end = text.rfind(". ", 0, limit)
+    if sentence_end >= limit // 3:
+        return text[:sentence_end + 1] + " …"
+    return text[:text.rfind(" ", 0, limit)].rstrip(" ,;:") + " …"
+
+
 # How many values a list in the window shows at once; typing narrows it.
 VALUE_LIST_LIMIT = 200
 # What separates a value from its description on one line of a drop-down list.

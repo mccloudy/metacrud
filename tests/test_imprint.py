@@ -274,7 +274,16 @@ class ValueTests(Base):
         dataset = imprint.value_choices("dc:type")[1]
         self.assertEqual((dataset.name(), dataset.description()),
                          ("Dataset", "Data encoded in a defined structure."))
-        self.assertEqual(imprint.value_choices("csvw:datatype")[0].description(), "")
+        # A data type is written without a prefix; its description says what it stands for.
+        types = {choice.value: choice.description()
+                 for choice in imprint.value_choices("csvw:datatype")}
+        for name, means in [("string", "xsd:string"), ("decimal", "xsd:decimal"),
+                            ("dateTime", "xsd:dateTime"), ("datetime", "xsd:dateTime"),
+                            ("number", "xsd:double"), ("any", "xsd:anyAtomicType"),
+                            ("binary", "xsd:base64Binary"), ("json", "csvw:JSON"),
+                            ("html", "rdf:HTML"), ("xml", "rdf:XMLLiteral")]:
+            with self.subTest(name=name):
+                self.assertEqual(types[name], means)
 
 
 class CrudTests(Base):
@@ -3656,11 +3665,72 @@ class WindowLogicTests(Base):
         celsius = gui.listed_values("°C", units)[0]
         self.assertEqual(gui.value_line(celsius), "unit:DEG_C   Degree Celsius  (°C)")
         self.assertEqual(gui.value_line(celsius, short=True), "DEG_C   Degree Celsius  (°C)")
-        self.assertEqual(gui.value_line(imprint.value_choices("csvw:datatype")[0]), "string")
+        self.assertEqual(gui.value_line(imprint.value_choices("csvw:datatype")[0]),
+                         "string   xsd:string")
         for choice in units + imprint.value_choices("dc:type"):
             for short in (False, True):
                 self.assertEqual(gui.line_value(gui.value_line(choice, short)),
                                  choice.name() if short else choice.value)
+
+    def test_a_long_description_is_cut_to_its_first_sentences(self):
+        short = "Title  A name given to the resource.  Holds one value."
+        self.assertEqual(gui.shortened(short), short)
+        long = imprint.describe_key("csvw:datatype").description()
+        self.assertGreater(len(long), gui.DESCRIPTION_LIMIT)
+        cut = gui.shortened(long)
+        self.assertLessEqual(len(cut), gui.DESCRIPTION_LIMIT + 2)
+        self.assertTrue(cut.endswith("datatype description object. …"), cut)
+        self.assertTrue(long.startswith(cut[:-2]))
+        # With no sentence end in reach, whole words are kept.
+        self.assertEqual(gui.shortened("one two three, four five", 16), "one two three …")
+        self.assertEqual(gui.shortened("A. " + "word " * 60, 40), "A. " + "word " * 6 + "word …")
+        for choice in imprint.known_keys():
+            with self.subTest(key=choice.key):
+                self.assertLessEqual(len(gui.shortened(choice.description())),
+                                     gui.DESCRIPTION_LIMIT + 2)
+
+    def test_window_dialog_cuts_a_long_description_and_shows_it_whole_on_hover(self):
+        path, _ = self.open()
+        app = self.open_window(path)
+        from imprint import gui_window
+        dialog = gui_window.EntryDialog(app, app.timer, "Add metadata",
+                                        choices=app.editor.key_choices(),
+                                        values_of=app.editor.value_choices)
+        self.addCleanup(dialog.destroy)
+        dialog.key_var.set("dc:title")
+        dialog.update()
+        # A short description is shown whole, and hovering adds nothing.
+        self.assertEqual(dialog.description.get(),
+                         "Title  A name given to the resource.  Holds one value.")
+        dialog.description_note.show()
+        self.assertFalse(dialog.description_note.visible())
+        # The value box is several lines for free text, one for a value from a list.
+        self.assertEqual(int(dialog.text.cget("height")), dialog.TEXT_LINES)
+        dialog.key_var.set("column[air_temp].csvw:datatype")
+        dialog.update()
+        self.assertEqual(int(dialog.text.cget("height")), dialog.LISTED_VALUE_LINES)
+        whole = imprint.describe_key("csvw:datatype").description()
+        self.assertEqual(dialog.description.get(), gui.shortened(whole))
+        self.assertTrue(dialog.description.get().endswith(" …"))
+        dialog.description_note.show()
+        dialog.update()
+        self.assertTrue(dialog.description_note.visible())
+        self.assertEqual(dialog.description_note.text.get(), whole)
+        dialog.description_note.hide()
+        self.assertFalse(dialog.description_note.visible())
+        # A listed value says what it is, and in full when the mouse rests on its line.
+        first = dialog.value_list.get_children()[0]
+        self.assertEqual((dialog.value_list.item(first, "text"),
+                          dialog.value_list.item(first, "values")[0]),
+                         ("string", "xsd:string"))
+        dialog.value_note.row = first
+        dialog.value_note.show()
+        dialog.update()
+        self.assertEqual(dialog.value_note.text.get(), "string  xsd:string")
+        dialog.value_note.hide()
+        dialog.key_var.set("project")
+        dialog.update()
+        self.assertEqual(int(dialog.text.cget("height")), dialog.TEXT_LINES)
 
     def listed_value_rows(self, dialog):
         return [dialog.value_list.item(row, "text") for row in dialog.value_list.get_children()]
@@ -3783,7 +3853,12 @@ class WindowLogicTests(Base):
         unit.fill_list()
         self.assertEqual(unit.entry.cget("values")[0], "unit:DEG_C   Degree Celsius  (°C)")
         datatype.fill_list()
-        self.assertEqual(datatype.entry.cget("values")[:3], ("string", "integer", "decimal"))
+        self.assertEqual(datatype.entry.cget("values")[:3],
+                         ("string   xsd:string", "integer   xsd:integer", "decimal   xsd:decimal"))
+        datatype.entry.current(2)
+        datatype.entry.event_generate("<<ComboboxSelected>>")
+        app.update()
+        self.assertEqual(app.editor.md.get("csvw:datatype", ("column", "air_temp")), ["decimal"])
         # Short names shorten the lines and what a pick puts in the box.
         app.short.set(True)
         app._short_changed()
