@@ -17,8 +17,8 @@ from .vocabulary import (PartLicence, Term, Vocabulary, find_term, load_vocabula
 from .guide import help_text, help_topics
 from .keys import KeyChoice, complete_key, describe_key, known_keys, suggest_key
 from .completion import completion_script
-from .columns import (COLUMN_FIELDS, ColumnDescription, ColumnField, column_names, column_note,
-                      describe_columns, is_table, set_column_fields)
+from .columns import (COLUMN_FIELDS, ColumnDescription, ColumnField, ColumnProperty,
+                      column_names, column_note, column_notes, describe_columns, is_table, set_column_fields)
 
 __version__ = "1.2.0"
 __all__ = [
@@ -30,7 +30,9 @@ __all__ = [
     "help_text", "help_topics",
     "KeyChoice", "complete_key", "describe_key", "known_keys", "suggest_key",
     "completion_script",
-    "COLUMN_FIELDS", "ColumnDescription", "ColumnField", "column_names", "column_note",
+    "COLUMN_FIELDS", "ColumnDescription", "ColumnField", "ColumnProperty", "column_names",
+    "column_note",
+    "column_notes",
     "describe_columns", "is_table", "set_column_fields",
     "__version__",
 ]

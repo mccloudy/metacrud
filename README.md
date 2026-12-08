@@ -92,13 +92,27 @@ file by four fields: `unit` and `kind` (a QUDT unit and quantity kind), `type`
 (the kind of value) and `desc` (a description). It writes ordinary keys about
 that column, such as `column[air_temp].qudt:hasUnit = unit:DEG_C`, which
 `imprint set` can also write directly, in any format. A field with nothing
-after the `=` is removed. A column that is not in the header row, or a unit or
+after the `=` is removed. Any other key of a column is given in full in place
+of a field's name (`dcterms:source="Sensor 4"`). A column that is not in the header row, or a unit or
 quantity kind that is not in the bundled QUDT lists, is stored as typed and
 reported with a note; the note is never written into the file.
 `imprint columns` lists every column of the header row with what is known
 about it, and marks a described column the header row no longer has.
 Workbooks are not covered: this works on `.csv`, `.tsv` and `.tab` files, read
 as comma-separated or, for the last two, tab-separated.
+
+In the window, a table has three views, chosen in the View bar. "All entries"
+is the list of keys and values that every file has. "Column outline" shows
+each column of the table as a heading with its keys listed beneath it, changed
+with Add, Edit and Delete as in "All entries". "Column form" lists the columns
+and shows the selected one as a form with a box for each key; a box is applied
+when you leave it or press Enter, and an empty box removes the key. Both
+always list the four fields and then any other key the column has, and Add
+puts any key on the selected column. Keys and values are shown as stored
+(`qudt:hasUnit`, `unit:DEG_C`); "Short names" shows `Unit` and `DEG_C`
+instead, and a unit may be typed either way. Notes about a column, unit or
+quantity kind that looks like a slip appear under the view and are not stored.
+Nothing is written until Save.
 
 Keys are `prefix:name`. Bare names work too: `title`, `author`, `summary`,
 `keywords`, `owner`, `rights` map to Dublin Core and XMP terms, and anything
