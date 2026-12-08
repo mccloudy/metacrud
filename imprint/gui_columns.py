@@ -2,8 +2,10 @@
 
 ColumnOutline lists every column with its keys beneath it, one after the
 other.  ColumnForm shows the columns as a table and the selected one as a
-form of boxes.  Both only show and collect text: what a change means is
-decided by MetadataEditor in gui.py, and the window applies it.
+form of boxes; the box of a key that takes its value from a list, such as
+the unit, is a drop-down box that can also be typed in.  Both only show and
+collect text: what a change means is decided by MetadataEditor in gui.py, and
+the window applies it.
 
 Both take `short`, the window's "Short names" switch: off, keys and values
 are shown as they are stored; on, the usual fields go by their labels and
@@ -16,7 +18,9 @@ from tkinter import ttk
 from typing import Callable, List, Optional
 
 from .columns import COLUMN_FIELDS, ColumnDescription, ColumnProperty
-from .gui import COLUMN_ROW, MetadataEditor, OutlineRow
+from .gui import (COLUMN_ROW, MetadataEditor, OutlineRow, line_value, listed_values,
+                  value_line)
+from .values import ValueChoice
 
 NOT_IN_HEADER = "(not in the header)"
 NOT_SET = "(not set)"
@@ -27,6 +31,8 @@ _UNSET_COLOUR = "#888"
 
 # Called with one of the editor's changes and its arguments; shows any error.
 Apply = Callable[..., None]
+# Given a key, the values to offer for it on the column the form shows.
+ValuesOf = Callable[[str], List[ValueChoice]]
 
 
 def column_label(column: ColumnDescription) -> str:
@@ -114,16 +120,30 @@ class ColumnOutline(ttk.Frame):
 
 
 class FieldBox:
-    """One box of the column form: a key of the column, and the text typed for it."""
+    """One box of the column form: a key of the column, and the text typed for it.
 
-    def __init__(self, parent, prop: ColumnProperty, apply: Callable[["FieldBox"], None]) -> None:
+    A key that takes its value from a list gets a drop-down box.  Its list is
+    made when it is opened: narrowed by half-typed text, otherwise complete.
+    Picking a line puts in its value and applies it; other text can be typed.
+    """
+
+    def __init__(self, parent, prop: ColumnProperty, apply: Callable[["FieldBox"], None],
+                 values_of: ValuesOf) -> None:
         self.key = prop.key
+        self.apply = apply
+        self.values_of = values_of
+        self.short = False
         self.text = tk.StringVar()
         self.label = ttk.Label(parent)
-        self.entry = ttk.Entry(parent, textvariable=self.text)
+        self.has_list = bool(values_of(prop.key))
+        if self.has_list:
+            self.entry = ttk.Combobox(parent, textvariable=self.text, postcommand=self.fill_list)
+            self.entry.bind("<<ComboboxSelected>>", lambda e: self._picked())
+        else:
+            self.entry = ttk.Entry(parent, textvariable=self.text)
         # The key a usual field is stored under, shown while it goes by its label.
         self.stored_as = ttk.Label(parent, foreground=_QUIET_COLOUR)
-        self.entry.bind("<FocusOut>", lambda e: apply(self))
+        self.entry.bind("<FocusOut>", lambda e: self._left())
         self.entry.bind("<Return>", lambda e: apply(self))
 
     def place(self, row: int) -> None:
@@ -134,10 +154,34 @@ class FieldBox:
 
     def show(self, prop: ColumnProperty, short: bool) -> None:
         """Show the key's value; a key holding several values cannot be typed over."""
+        self.short = short
         self.label.configure(text=prop.name(short))
         self.stored_as.configure(text=prop.key if prop.name(short) != prop.key else "")
         self.text.set(prop.text(short))
-        self.entry.state(["readonly"] if len(prop.values) > 1 else ["!readonly"])
+        several = len(prop.values) > 1
+        if self.has_list:
+            # A read-only drop-down box could still be picked from, so it is switched off.
+            self.entry.state(["disabled"] if several else ["!disabled"])
+        else:
+            self.entry.state(["readonly"] if several else ["!readonly"])
+
+    def fill_list(self) -> None:
+        """Fill the drop-down list for the text now in the box."""
+        found = listed_values(self.text.get(), self.values_of(self.key))
+        self.entry.configure(values=[value_line(choice, self.short) for choice in found])
+
+    def _left(self) -> None:
+        """The box lost the focus: apply its text, unless its own list was just opened."""
+        # The open list is a child window of the box; half-typed text is not final yet.
+        if str(self.entry.tk.call("focus")).startswith(str(self.entry) + "."):
+            return
+        self.apply(self)
+
+    def _picked(self) -> None:
+        """A line was picked from the list: keep its value, drop its description, apply."""
+        self.text.set(line_value(self.text.get()))
+        self.entry.selection_clear()
+        self.apply(self)
 
 
 class ColumnForm(ttk.Frame):
@@ -212,6 +256,12 @@ class ColumnForm(ttk.Frame):
         if self.current is not None and box in self.boxes:
             self.apply(self.editor.set_column_value, self.current, box.key, box.text.get())
 
+    def _values_of(self, key: str) -> List[ValueChoice]:
+        """The values to offer for a key of the column shown; its kind's units come first."""
+        if self.current is None:
+            return []
+        return self.editor.value_choices(self.editor.column_key_start(self.current) + key)
+
     def _selection_changed(self) -> None:
         """Turn the form to the column now selected, applying what was typed for the last."""
         selection = self.tree.selection()
@@ -239,7 +289,8 @@ class ColumnForm(ttk.Frame):
         for box in self.boxes:
             for widget in (box.label, box.entry, box.stored_as):
                 widget.destroy()
-        self.boxes = [FieldBox(self.form, prop, self._apply_box) for prop in properties]
+        self.boxes = [FieldBox(self.form, prop, self._apply_box, self._values_of)
+                      for prop in properties]
         for row, box in enumerate(self.boxes):
             box.place(row + 1)
 

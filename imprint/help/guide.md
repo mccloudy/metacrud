@@ -113,8 +113,16 @@ as in a terminal: `dc:cre` becomes `dc:creator`. When several keys still
 match, pressing Tab again steps through them one by one, and round again
 after the last. If nothing matches, the bell sounds. Tab never leaves the Key
 box; press Enter there to go on to the Value box. The Down arrow moves into
-the list, and Enter or a double-click picks a key, so a field can be added
+the list, and Enter or one click picks a key, so a field can be added
 without typing its name.
+
+Some keys take their value from a list: the unit and the kind of quantity,
+the data type of a column, and the document type (`dc:type`). For those the
+dialog shows a second list, under the Value box. Type part of a name, a word
+or a symbol (`hPa`, `m/s`, `celsius`) to narrow it, and click a line to put
+that value in the box. When a column already has a kind of quantity, the
+units of that kind come first. The list is only a help: any other value can
+still be typed.
 
 The main window explains the keys already in a file too. Rest the mouse on
 a row and a small note says what its key means, whether it holds one value
@@ -398,6 +406,12 @@ key the column has. Add puts a new key on the selected column: any key, not
 only the four. In the outline, Edit, Delete or a double click changes the
 selected line. In the form, a box is applied when you leave it or press Enter,
 and an empty box removes the key.
+
+In the form, the boxes for the unit, the kind of quantity and the data type
+have an arrow at the right that opens a list of values. Opened on an empty
+box, or on a value already chosen, it lists everything; opened on half-typed
+text such as `fahr`, only what that finds. Click a line to choose it. You can
+always type a value of your own instead.
 
 Keys and values are shown as they are stored, `qudt:hasUnit` and `unit:DEG_C`.
 Tick "Short names" to see `Unit` and `DEG_C` instead. Either way you may type

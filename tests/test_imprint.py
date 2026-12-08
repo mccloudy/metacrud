@@ -3629,6 +3629,185 @@ class WindowLogicTests(Base):
         self.assertEqual(imprint.read(path).get("qudt:hasUnit", ("column", "pressure")),
                          ["unit:HectoPA"])
 
+    def test_values_offered_in_the_window(self):
+        _, editor = self.open()
+        units = editor.value_choices("column[wind].qudt:hasUnit")
+        self.assertEqual(len(units), len(imprint.load_vocabulary("unit").terms))
+        self.assertFalse(units[0].suggested)
+        editor.add("column[wind].qudt:hasQuantityKind", "quantitykind:Speed")
+        units = editor.value_choices("column[wind].qudt:hasUnit")
+        self.assertTrue(units[0].suggested)
+        self.assertIn("unit:M-PER-SEC", [choice.value for choice in units if choice.suggested])
+        self.assertEqual(len(editor.value_choices("type")), 0)
+        self.assertEqual(len(editor.value_choices("dc:type")), 12)
+        for raw in ("title", "project", "acme:code", "column[", ""):
+            with self.subTest(key=raw):
+                self.assertEqual(editor.value_choices(raw), [])
+
+    def test_a_value_box_lists_what_its_text_finds(self):
+        units = imprint.value_choices("qudt:hasUnit")
+        self.assertEqual(gui.listed_values("", units), units)
+        # A value already in the box lists everything, so another can be picked.
+        self.assertEqual(gui.listed_values("unit:DEG_C", units), units)
+        self.assertEqual(gui.listed_values(" DEG_C ", units), units)
+        self.assertEqual([choice.value for choice in gui.listed_values("hPa", units)][:2],
+                         ["unit:HectoPA", "unit:HectoPA-PER-K"])
+        self.assertEqual(gui.listed_values("no-such-unit-anywhere", units), [])
+        celsius = gui.listed_values("°C", units)[0]
+        self.assertEqual(gui.value_line(celsius), "unit:DEG_C   Degree Celsius  (°C)")
+        self.assertEqual(gui.value_line(celsius, short=True), "DEG_C   Degree Celsius  (°C)")
+        self.assertEqual(gui.value_line(imprint.value_choices("csvw:datatype")[0]), "string")
+        for choice in units + imprint.value_choices("dc:type"):
+            for short in (False, True):
+                self.assertEqual(gui.line_value(gui.value_line(choice, short)),
+                                 choice.name() if short else choice.value)
+
+    def listed_value_rows(self, dialog):
+        return [dialog.value_list.item(row, "text") for row in dialog.value_list.get_children()]
+
+    def click(self, tree, row):
+        """One click on a row of a list: select it as the click would, then let go."""
+        tree.selection_set(row)
+        tree.event_generate("<ButtonRelease-1>", x=5, y=5)
+        tree.update()
+
+    def test_window_dialog_lists_the_values_of_a_key_and_one_click_picks(self):
+        path, _ = self.open()
+        app = self.open_window(path)
+        from imprint import gui_window
+        app.editor.add("column[air_temp].qudt:hasQuantityKind", "quantitykind:Temperature")
+        dialog = gui_window.EntryDialog(app, app.timer, "Add metadata", "column[air_temp].",
+                                        choices=app.editor.key_choices(),
+                                        values_of=app.editor.value_choices)
+        self.addCleanup(dialog.destroy)
+        dialog.update()
+        # No list for a key that takes any text.
+        self.assertFalse(dialog.value_frame.winfo_ismapped())
+        self.assertEqual(self.listed_value_rows(dialog), [])
+        # One click in the key list picks the key; a group heading picks nothing.
+        dialog.key_var.set("column[air_temp].hasUnit")
+        rows = [row for row in dialog.key_list.get_children()]
+        self.click(dialog.key_list, rows[0])
+        self.assertEqual(dialog.key_var.get(), "column[air_temp].hasUnit")
+        self.click(dialog.key_list, dialog.key_list.get_children(rows[0])[0])
+        self.assertEqual(dialog.key_var.get(), "column[air_temp].qudt:hasUnit")
+        dialog.update()
+        # The key takes units: the list appears, the column's kind first, and is cut short.
+        self.assertTrue(dialog.value_frame.winfo_ismapped())
+        listed = self.listed_value_rows(dialog)
+        self.assertEqual(listed[:3], ["unit:DEG_C", "unit:DEG_C_GROWING_CEREAL", "unit:DEG_F"])
+        self.assertEqual(len(listed), gui.VALUE_LIST_LIMIT + 1)
+        self.assertTrue(listed[-1].endswith("more: type to narrow the list)"))
+        # Typing narrows it by name, word or symbol; one click puts a value in the box.
+        dialog.text.insert("1.0", "fahr")
+        dialog._list_values()
+        self.assertEqual(self.listed_value_rows(dialog)[0], "unit:DEG_F")
+        first = dialog.value_list.get_children()[0]
+        self.assertEqual(dialog.value_list.item(first, "values")[0], "Degree Fahrenheit  (°F)")
+        self.click(dialog.value_list, first)
+        self.assertEqual(dialog.text.get("1.0", "end-1c"), "unit:DEG_F")
+        # Anything else can still be typed, and is what the dialog returns.
+        dialog.text.delete("1.0", "end")
+        dialog.text.insert("1.0", "my own unit")
+        dialog._list_values()
+        self.assertEqual(self.listed_value_rows(dialog), [])
+        dialog.key_var.set("dc:title")
+        dialog.update()
+        self.assertFalse(dialog.value_frame.winfo_ismapped())
+        dialog.key_var.set("dc:type")
+        dialog.text.delete("1.0", "end")
+        dialog._list_values()
+        dialog.update()
+        self.assertEqual(len(self.listed_value_rows(dialog)), 12)
+        dialog._ok()
+        self.assertEqual(dialog.result, ("dc:type", ""))
+
+    def test_window_edit_dialog_lists_values_and_a_plain_dialog_none(self):
+        path, _ = self.open()
+        app = self.open_window(path)
+        from imprint import gui_window
+        editing = gui_window.EntryDialog(app, app.timer, "Edit metadata",
+                                         "column[air_temp].qudt:hasUnit", "unit:DEG_C",
+                                         values_of=app.editor.value_choices)
+        self.addCleanup(editing.destroy)
+        editing.update()
+        self.assertTrue(editing.value_frame.winfo_ismapped())
+        # The stored value is in the box, so every unit is listed to pick another from.
+        self.assertEqual(len(self.listed_value_rows(editing)), gui.VALUE_LIST_LIMIT + 1)
+        plain = gui_window.EntryDialog(app, app.timer, "Set metadata",
+                                       "column[air_temp].qudt:hasUnit")
+        self.addCleanup(plain.destroy)
+        plain.update()
+        self.assertFalse(plain.value_frame.winfo_ismapped())
+
+    def test_window_column_form_offers_values_in_drop_down_boxes(self):
+        path, _ = self.open()
+        app = self.open_window(path)
+        form = self.choose_view(app, "form")
+        form.tree.selection_set("1")
+        app.update()
+        self.assertEqual([type(box.entry).__name__ for box in form.boxes],
+                         ["Combobox", "Combobox", "Combobox", "Entry"])
+        unit, kind, datatype = form.boxes[:3]
+        # Opened on a stored value, the list is complete; half-typed text narrows it.
+        unit.fill_list()
+        self.assertEqual(len(unit.entry.cget("values")),
+                         len(imprint.load_vocabulary("unit").terms))
+        unit.text.set("fahr")
+        unit.fill_list()
+        self.assertEqual(unit.entry.cget("values")[0], "unit:DEG_F   Degree Fahrenheit  (°F)")
+        # Opening the list does not apply what is half typed.
+        unit.entry.focus_force()
+        app.update()
+        app.tk.call("ttk::combobox::Post", unit.entry)
+        app.update()
+        app.tk.call("ttk::combobox::Unpost", unit.entry)
+        app.update()
+        self.assertEqual(app.editor.md.get("qudt:hasUnit", ("column", "air_temp")),
+                         ["unit:DEG_C"])
+        # Picking a line keeps its value, drops its description, and applies it.
+        unit.entry.current(0)
+        unit.entry.event_generate("<<ComboboxSelected>>")
+        app.update()
+        self.assertEqual(unit.text.get(), "unit:DEG_F")
+        self.assertEqual(app.editor.md.get("qudt:hasUnit", ("column", "air_temp")),
+                         ["unit:DEG_F"])
+        # With a quantity kind on the column, its units head the list.
+        kind.text.set("Temp")
+        kind.fill_list()
+        self.assertEqual(kind.entry.cget("values")[0], "quantitykind:Temperature")
+        kind.entry.current(0)
+        kind.entry.event_generate("<<ComboboxSelected>>")
+        app.update()
+        unit = form.boxes[0]
+        unit.fill_list()
+        self.assertEqual(unit.entry.cget("values")[0], "unit:DEG_C   Degree Celsius  (°C)")
+        datatype.fill_list()
+        self.assertEqual(datatype.entry.cget("values")[:3], ("string", "integer", "decimal"))
+        # Short names shorten the lines and what a pick puts in the box.
+        app.short.set(True)
+        app._short_changed()
+        unit = form.boxes[0]
+        unit.fill_list()
+        self.assertEqual(unit.entry.cget("values")[0], "DEG_C   Degree Celsius  (°C)")
+        unit.entry.current(0)
+        unit.entry.event_generate("<<ComboboxSelected>>")
+        app.update()
+        self.assertEqual(unit.text.get(), "DEG_C")
+        self.assertEqual(app.editor.md.get("qudt:hasUnit", ("column", "air_temp")),
+                         ["unit:DEG_C"])
+        # Anything else can be typed by hand; it is stored, with a note.
+        unit.text.set("furlongs")
+        unit.entry.event_generate("<FocusOut>")
+        app.update()
+        self.assertEqual(app.editor.md.get("qudt:hasUnit", ("column", "air_temp")),
+                         ["unit:furlongs"])
+        self.assertIn("unit:furlongs is not a unit term", form.notes.cget("text"))
+        # A key holding several values cannot be typed over or picked for.
+        app._apply(app.editor.add, "column[air_temp].qudt:hasUnit", "unit:K")
+        app.update()
+        self.assertTrue(form.boxes[0].entry.instate(["disabled"]))
+
     def missing_rows(self, app):
         return [row for row in app.tree.get_children() if row.startswith("missing:")]
 
