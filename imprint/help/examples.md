@@ -55,8 +55,10 @@ still missing.
 `weather.csv` holds hourly readings in four columns.
 
 ```console
-$ imprint terms unit | grep -F "[°C]"
-unit:DEG_C                        Degree Celsius [°C], UCUM Cel (BoilingPoint, CelsiusTemperature, ColdReceptorThreshold, DewPointTemperature, DryBulbTemperature, FlashPoint, MeltingPoint, Temperature, WetBulbTemperature)
+$ imprint terms unit celsius --kind Temperature
+unit:DEG_C                 Degree Celsius [°C], UCUM Cel (BoilingPoint, CelsiusTemperature, ColdReceptorThreshold, DewPointTemperature, DryBulbTemperature, FlashPoint, MeltingPoint, Temperature, WetBulbTemperature)
+unit:MilliDEG_C            Milli Degree Celsius [m°C], UCUM mCel (BoilingPoint, FlashPoint, MeltingPoint, Temperature)
+unit:DEG_C_GROWING_CEREAL  Degree Celsius Growing Cereal (Temperature)
 $ imprint set weather.csv title="Station 12 weather observations" author="Jane Doe" dcterms:license=https://creativecommons.org/licenses/by/4.0/
 $ imprint column weather.csv timestamp desc="Start of the hour, UTC" type=dateTime
 $ imprint column weather.csv air_temp desc="Air temperature at 2 m" unit=DEG_C type=decimal

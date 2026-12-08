@@ -210,6 +210,83 @@ class SplitValuesTests(unittest.TestCase):
             imprint.split_values("dc:subject", "a,b", "")
 
 
+class ValueTests(Base):
+    """The values a key is known to take."""
+
+    def values(self, *args, **kwargs):
+        return [choice.value for choice in imprint.value_choices(*args, **kwargs)]
+
+    def test_keys_with_a_list_of_values(self):
+        units = self.values("qudt:hasUnit")
+        self.assertEqual(units, [term.key() for term in imprint.load_vocabulary("unit").terms])
+        self.assertIn("quantitykind:Temperature", self.values("qudt:hasQuantityKind"))
+        self.assertEqual(self.values("csvw:datatype")[:3], ["string", "integer", "decimal"])
+        self.assertEqual(len(self.values("csvw:datatype")),
+                         len(set(self.values("csvw:datatype"))))
+        for key in ("dc:type", "dcterms:type"):
+            self.assertEqual(len(self.values(key)), 12)
+            self.assertIn("dcmitype:Dataset", self.values(key))
+
+    def test_keys_that_take_any_text_have_no_list(self):
+        for key in ("dc:title", "dc:creator", "imprint:project", "acme:code", "dc:format"):
+            with self.subTest(key=key):
+                self.assertEqual(imprint.value_choices(key), [])
+
+    def test_units_of_the_columns_quantity_kind_come_first(self):
+        md = Metadata()
+        md.set("qudt:hasQuantityKind", ["quantitykind:Temperature"], ("column", "air_temp"))
+        of_kind = [unit.key() for unit in imprint.load_vocabulary("unit").terms
+                   if "Temperature" in unit.quantity_kinds]
+        offered = self.values("qudt:hasUnit", ("column", "air_temp"), md)
+        self.assertEqual(offered[:len(of_kind)], of_kind)
+        choices = imprint.value_choices("qudt:hasUnit", ("column", "air_temp"), md)
+        self.assertEqual([choice.suggested for choice in choices],
+                         [True] * len(of_kind) + [False] * (len(offered) - len(of_kind)))
+        # A search keeps them first: a kelvin unit before the metre, for "m".
+        found = [choice.value for choice in imprint.matching_values("m", choices)]
+        self.assertLess(found.index("unit:MegaK"), found.index("unit:M"))
+        self.assertEqual(sorted(offered), sorted(self.values("qudt:hasUnit")))
+        # Another column, and the file as a whole, have no kind to go by.
+        self.assertEqual(self.values("qudt:hasUnit", ("column", "wind"), md),
+                         self.values("qudt:hasUnit"))
+        self.assertEqual(self.values("qudt:hasUnit", None, md), self.values("qudt:hasUnit"))
+
+    def test_the_files_own_media_type_is_offered_as_its_format(self):
+        for name, expected in [("data.csv", "text/csv"), ("report.pdf", "application/pdf"),
+                               ("photo.PNG", "image/png"), ("notes.txt", "text/plain"),
+                               ("no-extension", None), ("odd.zzzz", None)]:
+            with self.subTest(name=name):
+                self.assertEqual(imprint.media_type(os.path.join(self.dir, name)), expected)
+                for key in ("dc:format", "dcterms:format"):
+                    self.assertEqual(self.values(key, path=name), [expected] if expected else [])
+        self.assertEqual(self.values("dc:format", ("column", "a"), path="data.csv"), [])
+
+    def test_matching_values_puts_the_closest_first(self):
+        units = imprint.value_choices("qudt:hasUnit")
+        for text, first in [("hPa", "unit:HectoPA"), ("m/s", "unit:M-PER-SEC"),
+                            ("°C", "unit:DEG_C"), ("DEG_C", "unit:DEG_C"),
+                            ("unit:deg_c", "unit:DEG_C"), ("degree celsius", "unit:DEG_C"),
+                            ("fahrenheit", "unit:DEG_F")]:
+            with self.subTest(text=text):
+                self.assertEqual(imprint.matching_values(text, units)[0].value, first)
+        self.assertEqual(imprint.matching_values("", units), units)
+        self.assertEqual(imprint.matching_values("  ", units), units)
+        self.assertEqual(imprint.matching_values("no-such-unit-anywhere", units), [])
+        types = imprint.value_choices("csvw:datatype")
+        self.assertEqual([choice.value for choice in imprint.matching_values("dec", types)],
+                         ["decimal"])
+
+    def test_a_choice_describes_itself(self):
+        by_value = {choice.value: choice for choice in imprint.value_choices("qudt:hasUnit")}
+        celsius = by_value["unit:DEG_C"]
+        self.assertEqual((celsius.name(), celsius.description()),
+                         ("DEG_C", "Degree Celsius  (°C)"))
+        dataset = imprint.value_choices("dc:type")[1]
+        self.assertEqual((dataset.name(), dataset.description()),
+                         ("Dataset", "Data encoded in a defined structure."))
+        self.assertEqual(imprint.value_choices("csvw:datatype")[0].description(), "")
+
+
 class CrudTests(Base):
     """Create, read, update and delete on every supported format."""
 
@@ -833,6 +910,20 @@ class CliTests(Base):
         self.assertEqual(md.get("dc:creator"), ["Doe, Jane", "Roe, Sam"])
         self.assertEqual(md.get("dc:title"), ["Sales/by region"])
         self.assertEqual(md.get("dc:subject"), ["sales", "finance", "tax", "audit"])
+
+    def test_set_notes_a_value_that_names_no_bundled_term(self):
+        path = self.copy("sample.csv")
+        code, _, err = self.run_cli("set", path, "dc:type=dcmitype:Datset",
+                                    "column[a].qudt:hasUnit=unit:DEGC", "title=unit of work")
+        self.assertEqual(code, 0)
+        self.assertEqual(err.splitlines(), [
+            "imprint: note: dcmitype:Datset is not a dcmitype term; "
+            "did you mean dcmitype:Dataset?",
+            "imprint: note: unit:DEGC is not a unit term; did you mean unit:DEG_C?"])
+        md = imprint.read(path)
+        self.assertEqual(md.get("dc:type"), ["dcmitype:Datset"])
+        code, _, err = self.run_cli("add", path, "dc:type=dcmitype:Dataset")
+        self.assertEqual((code, err), (0, ""))
 
     def test_nothing_is_split_unless_asked(self):
         path = self.copy("sample.csv")
@@ -1548,6 +1639,7 @@ For a Transformation: the file the script is held in.\"\"\"@en .
 LICENCES = {
     "csvw": ("W3C Document License (2023)", "https://www.w3.org/copyright/document-license-2023/"),
     "dc": ("CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/"),
+    "dcmitype": ("CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/"),
     "dcterms": ("CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/"),
     "quantitykind": ("CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/"),
     "unit": ("CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/"),
@@ -1579,14 +1671,16 @@ class VocabularyTests(Base):
         # Each notice begins by naming what it covers.
         for prefix, label in [("dc", "Dublin Core - Portions of this software"),
                               ("dcterms", "Dublin Core - Portions of this software"),
+                              ("dcmitype", "Dublin Core - Portions of this software"),
                               ("csvw", "CSVW - Copyright © 2017 W3C®"),
                               ("quantitykind", "QUDT — Quantities, Units"),
                               ("unit", "QUDT — Quantities, Units")]:
             with self.subTest(prefix=prefix):
                 self.assertTrue(imprint.load_vocabulary(prefix).attribution.startswith(label))
         self.assertIn("\n\nUCUM - The UCUM code", imprint.load_vocabulary("unit").attribution)
-        self.assertEqual(imprint.load_vocabulary("dc").attribution,
-                         imprint.load_vocabulary("dcterms").attribution)
+        for prefix in ("dcterms", "dcmitype"):
+            self.assertEqual(imprint.load_vocabulary("dc").attribution,
+                             imprint.load_vocabulary(prefix).attribution)
         for prefix in ("unit", "quantitykind"):
             with self.subTest(prefix=prefix):
                 vocabulary = imprint.load_vocabulary(prefix)
@@ -1718,7 +1812,7 @@ class VocabularyTests(Base):
              "licence_url": "https://unitsofmeasure.org/license"}])
         code, out, _ = self.run_cli("terms", "--json")
         self.assertEqual([v["other_licences"] for v in json.loads(out)["vocabularies"]
-                          if v["prefix"] != "unit"], [[], [], [], []])
+                          if v["prefix"] != "unit"], [[], [], [], [], []])
 
     def test_full_ucum_licence_is_bundled(self):
         text = imprint.ucum_licence_text()
@@ -1745,7 +1839,7 @@ class VocabularyTests(Base):
         self.assertIn(KNOWN_PREFIXES["schema"], str(caught.exception))
         with self.assertRaises(ImprintError) as caught:
             imprint.load_vocabulary("acme")
-        self.assertIn("csvw, dc, dcterms, quantitykind, unit", str(caught.exception))
+        self.assertIn("csvw, dc, dcmitype, dcterms, quantitykind, unit", str(caught.exception))
         self.assertEqual(imprint.load_vocabulary("dc:").prefix, "dc")
 
     def test_terms_command_lists_the_vocabularies(self):
@@ -1802,6 +1896,63 @@ class VocabularyTests(Base):
         code, out, _ = self.run_cli("terms", "dcterms", "--json")
         created = [t for t in json.loads(out)["terms"] if t["key"] == "dcterms:created"][0]
         self.assertEqual((created["label"], created["value"]), ("Date Created", "date"))
+
+    def test_terms_command_searches_names_labels_symbols_and_codes(self):
+        for argv, first in [(["unit", "hPa"], "unit:HectoPA "),
+                            (["unit", "m/s"], "unit:M-PER-SEC "),
+                            (["unit", "°C"], "unit:DEG_C "),
+                            (["unit", "Cel"], "unit:DEG_C "),
+                            (["unit", "deg_c"], "unit:DEG_C "),
+                            (["unit", "unit:DEG_C"], "unit:DEG_C "),
+                            (["unit", "celsius"], "unit:DEG_C "),
+                            (["quantitykind", "atmosphericpress"],
+                             "quantitykind:AtmosphericPressure "),
+                            (["dcmitype", "data"], "dcmitype:Dataset "),
+                            (["dc", "creat"], "dc:creator ")]:
+            with self.subTest(argv=argv):
+                code, out, err = self.run_cli("terms", *argv)
+                self.assertEqual((code, err), (0, ""))
+                self.assertTrue(out.startswith(first), out[:80])
+                self.assertNotIn("Licence", out)
+
+    def test_terms_command_shows_the_units_of_a_quantity_kind(self):
+        code, out, err = self.run_cli("terms", "unit", "--kind", "Temperature")
+        self.assertEqual((code, err), (0, ""))
+        keys = [line.split()[0] for line in out.splitlines()]
+        self.assertIn("unit:DEG_C", keys)
+        self.assertIn("unit:K", keys)
+        self.assertNotIn("unit:M", keys)
+        self.assertEqual(keys, [unit.key() for unit in imprint.load_vocabulary("unit").terms
+                                if "Temperature" in unit.quantity_kinds])
+        code, out, _ = self.run_cli("terms", "unit", "fahr", "--kind", "quantitykind:Temperature")
+        self.assertEqual([line.split()[0] for line in out.splitlines()], ["unit:DEG_F"])
+        code, out, _ = self.run_cli("terms", "unit", "fahr", "--kind", "Temperature", "--json")
+        self.assertEqual([term["key"] for term in json.loads(out)["terms"]], ["unit:DEG_F"])
+
+    def test_terms_command_says_when_a_search_finds_nothing(self):
+        code, out, err = self.run_cli("terms", "unit", "no-such-unit-anywhere")
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("nothing in unit matches", err)
+        code, out, err = self.run_cli("terms", "unit", "--kind", "Temprature")
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("did you mean Temperature?", err)
+        for argv in (["dc", "--kind", "Temperature"], ["--kind", "Temperature"]):
+            with self.subTest(argv=argv):
+                code, out, err = self.run_cli("terms", *argv)
+                self.assertEqual((code, out), (2, ""))
+                self.assertIn("imprint terms unit --kind Temperature", err)
+
+    def test_document_types_are_bundled_as_values(self):
+        vocabulary = imprint.load_vocabulary("dcmitype")
+        self.assertEqual(len(vocabulary.terms), 12)
+        term = imprint.find_term("dcmitype:Dataset")
+        self.assertEqual((term.label, term.definition),
+                         ("Dataset", "Data encoded in a defined structure."))
+        # They are values of dc:type, not keys to offer.
+        self.assertNotIn("dcmitype:Dataset", [choice.key for choice in imprint.known_keys()])
+        md = Metadata()
+        md.set("dc:type", ["dcmitype:Dataset"])
+        self.assertEqual(md.prefixes["dcmitype"], "http://purl.org/dc/dcmitype/")
 
     def test_terms_command_refuses_what_is_not_bundled(self):
         code, out, err = self.run_cli("terms", "schema")
@@ -2190,7 +2341,8 @@ class ManualPageTests(Base):
                       "\\fBimprint columns\\fR [\\-\\-json] FILE",
                       "\\fBimprint prefix\\fR [\\-\\-backup] [\\-\\-remove NAME] FILE [NAME=IRI ...]",
                       "\\fBimprint export\\fR [\\-\\-format turtle|json|lines] FILE",
-                      "\\fBimprint terms\\fR [\\-\\-json] [\\-\\-ucum\\-licence] [PREFIX]",
+                      "\\fBimprint terms\\fR [\\-\\-kind NAME] [\\-\\-json] [\\-\\-ucum\\-licence] "
+                      "[PREFIX] [SEARCH]",
                       "\\fBimprint formats\\fR"):
             with self.subTest(usage=usage):
                 self.assertIn(usage + "\n.br\n", page)
@@ -2569,7 +2721,23 @@ class KeyTests(Base):
             (["column", path, "--backup", "air_temp", "unit=DEG_C", ""],
              ["kind=", "type=", "desc="]),
             (["column", path, "air_temp", "unit=DEG_C", "t"], ["type="]),
-            (["column", path, "air_temp", "unit=D"], []),
+            (["column", path, "air_temp", "unit=DEG_F-PER-SEC"],
+             ["unit=DEG_F-PER-SEC", "unit=DEG_F-PER-SEC2"]),
+            (["column", path, "air_temp", "unit=deg_f"], []),
+            (["column", path, "air_temp", "kind=AtmosphericP"], ["kind=AtmosphericPressure"]),
+            (["column", path, "air_temp", "type=dec"], ["type=decimal"]),
+            (["column", path, "air_temp", "desc=A"], []),
+            (["column", path, "air_temp", "dc:type=dcmitype:Da"], ["dc:type=dcmitype:Dataset"]),
+            (["set", path, "qudt:hasUnit=unit:DEG_F-PER-SEC"],
+             ["qudt:hasUnit=unit:DEG_F-PER-SEC", "qudt:hasUnit=unit:DEG_F-PER-SEC2"]),
+            (["add", path, "column[wind].qudt:hasQuantityKind=quantitykind:AtmosphericP"],
+             ["column[wind].qudt:hasQuantityKind=quantitykind:AtmosphericPressure"]),
+            (["set", path, "csvw:datatype=bo"], ["csvw:datatype=boolean"]),
+            (["set", path, "type=dcmitype:Sof"], []),
+            (["set", path, "dc:type=dcmitype:Sof"], ["dc:type=dcmitype:Software"]),
+            (["set", path, "dc:format="], ["dc:format=text/csv"]),
+            (["set", path, "column[a].dc:format="], []),
+            (["set", path, "nosuch:key=x"], []),
             (["columns", path, "--"], ["--help", "--json"]),
             (["set", path, "--"], ["--backup", "--help", "--prefix", "--split"]),
             (["add", "--split", ",", path, "auth"], ["author="]),
@@ -2578,7 +2746,7 @@ class KeyTests(Base):
             (["apply", path, "--template", "d"], ["dublin-core"]),
             (["export", path, "--format", ""], ["turtle", "json", "lines"]),
             (["export", path, "--format", "j"], ["json"]),
-            (["terms", ""], ["csvw", "dc", "dcterms", "quantitykind", "unit"]),
+            (["terms", ""], ["csvw", "dc", "dcmitype", "dcterms", "quantitykind", "unit"]),
             (["terms", "dc", ""], []),
             (["help", "s"], ["syntax"]),
             (["completion", ""], ["bash", "zsh", "powershell"]),

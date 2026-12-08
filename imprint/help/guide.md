@@ -93,14 +93,13 @@ terms are defined. A collection of terms under one prefix is called a
 You can look a term up without leaving the terminal:
 
 ```console
-$ imprint terms dc | grep -F "dc:creator"
-dc:creator      Creator: An entity primarily responsible for making the resource.
+$ imprint terms dc creator
+dc:creator  Creator: An entity primarily responsible for making the resource.
 ```
 
-`imprint terms` on its own lists the vocabularies that come with imprint, and
-`imprint terms dc` lists every term of one. `grep -F` keeps only the lines
-containing the text you give; on Windows use `findstr /c:"dc:creator"` in its
-place.
+`imprint terms` on its own lists the vocabularies that come with imprint,
+`imprint terms dc` lists every term of one, and a word after the name keeps
+only the terms that have it in their name or label.
 
 ### Help while you type
 
@@ -138,6 +137,15 @@ Then `imprint set weather.csv dc:cre` followed by Tab gives `dc:creator=`,
 ready for the value. Tab also completes commands, options, the keys a file
 already holds after `get` and `delete`, and the topics of `imprint help`. In
 zsh, put a key that contains brackets in quotes.
+
+For a few keys Tab goes on to complete the value. After `qudt:hasUnit=` it
+offers the units, after `qudt:hasQuantityKind=` the kinds of quantity, after
+`csvw:datatype=` the data types, after `dc:type=` the document types such as
+`dcmitype:Dataset`, and after `dc:format=` the file's own media type, such as
+`text/csv`. With `imprint column` the same works after `unit=`, `kind=` and
+`type=`. Tab completes from the start of a name; to find a unit by its symbol
+or a word, use `imprint terms unit` as shown in section 7. A value that is on
+no list is still accepted.
 
 If a key looks like a slip, imprint stores it as you typed it and tells you:
 
@@ -250,16 +258,34 @@ column`, which writes these keys for you. The next section uses it.
 Celsius. This section fixes that.
 
 **Find the unit.** QUDT names every unit. There are thousands, so search the
-list. Searching for the symbol in square brackets is the quickest way:
+list: give `imprint terms unit` a word, a symbol or a code to look for.
 
 ```console
-$ imprint terms unit | grep -F "[°C]"
-unit:DEG_C                        Degree Celsius [°C], UCUM Cel (BoilingPoint, CelsiusTemperature, ColdReceptorThreshold, DewPointTemperature, DryBulbTemperature, FlashPoint, MeltingPoint, Temperature, WetBulbTemperature)
-$ imprint terms unit | grep -F "[m/s]"
-unit:M-PER-SEC                    Metre per Second [m/s], UCUM m.s-1 (ElectromagneticWavePhaseSpeed, LinearVelocity, SpecificThrust, Speed, Velocity)
-$ imprint terms unit | grep -F "[hPa]"
-unit:HectoPA                      Hectopascal [hPa], UCUM hPa (ForcePerArea, ModulusOfElasticity)
+$ imprint terms unit hPa
+unit:HectoPA             Hectopascal [hPa], UCUM hPa (ForcePerArea, ModulusOfElasticity)
+unit:HectoPA-PER-K       Hectopascal per Kelvin [hPa/K], UCUM hPa.K-1 (PressureCoefficient)
+unit:HectoPA-PER-M       Hectopascal per Metre [hPa/m], UCUM hPa.m-1 (PressureGradient)
+unit:HectoPA-PER-HR      Hectopascal per Hour [hPa/h], UCUM hPa.h-1 (ForcePerAreaTime)
+unit:HectoPA-PER-BAR     Hectopascal per Bar [hPa/bar], UCUM hPa.bar-1 (PressureRatio)
+unit:HectoPA-L-PER-SEC   Hectopascal Litre per Second [hPa·L/s], UCUM hPa.L.s-1 (Power)
+unit:HectoPA-M3-PER-SEC  Hectopascal Cubic Metre per Second [hPa·m³/s], UCUM hPa.m3.s-1 (Power)
+unit:PicoA-PER-HectoPA   Picoampere per Hectopascal [pA/hPa], UCUM pA.hPa-1 (Unknown)
 ```
+
+The closest match comes first. `--kind` keeps only the units that measure one
+kind of quantity, which shortens the list a good deal:
+
+```console
+$ imprint terms unit celsius --kind Temperature
+unit:DEG_C                 Degree Celsius [°C], UCUM Cel (BoilingPoint, CelsiusTemperature, ColdReceptorThreshold, DewPointTemperature, DryBulbTemperature, FlashPoint, MeltingPoint, Temperature, WetBulbTemperature)
+unit:MilliDEG_C            Milli Degree Celsius [m°C], UCUM mCel (BoilingPoint, FlashPoint, MeltingPoint, Temperature)
+unit:DEG_C_GROWING_CEREAL  Degree Celsius Growing Cereal (Temperature)
+$ imprint terms unit m/s --kind Speed
+unit:M-PER-SEC       Metre per Second [m/s], UCUM m.s-1 (ElectromagneticWavePhaseSpeed, LinearVelocity, SpecificThrust, Speed, Velocity)
+unit:MicroM-PER-SEC  Micrometre per Second [μm/s], UCUM um.s-1 (ElectromagneticWavePhaseSpeed, LinearVelocity, Speed, Velocity)
+```
+
+`imprint terms quantitykind temp` searches the kinds of quantity the same way.
 
 Each line gives the name to use (`unit:DEG_C`), the unit in words, its symbol,
 its UCUM code where it has one, and the kinds of quantity it measures. Use the
@@ -619,9 +645,9 @@ Any other name without a prefix is stored as `imprint:name`.
 `imprint prefix FILE name=address`, or with an `@prefix` line in a template.
 `imprint prefix FILE` lists the prefixes a file uses.
 
-`imprint terms` describes the terms of `dc`, `dcterms`, `csvw`, `unit` and
-`quantitykind`. The other prefixes work as keys, but their terms are not
-described.
+`imprint terms` describes the terms of `dc`, `dcterms`, `dcmitype`, `csvw`,
+`unit` and `quantitykind`. The other prefixes work as keys, but their terms
+are not described.
 
 ### Commands
 
@@ -640,7 +666,8 @@ imprint prefix FILE [NAME=ADDRESS ...]    list or declare prefixes
 imprint apply  FILE [--template NAME]     write a template's suggested values
 imprint copy   SOURCE TARGET              copy from one file to another
 imprint export FILE [--format turtle|json|lines]
-imprint terms  [PREFIX]                   look up vocabulary terms
+imprint terms  [PREFIX [SEARCH]]          look up vocabulary terms
+imprint terms  unit --kind NAME           the units of one quantity kind
 imprint formats                           the kinds of file supported
 imprint gui    [FILE]                     the window
 imprint help   [TOPIC]                    this guide, examples, a template

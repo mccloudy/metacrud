@@ -9,10 +9,11 @@ The application code. Standard library only.
 | `xmp.py` | Reads, edits and writes XMP packets (used by the PNG, JPG and PDF handlers) |
 | `export.py` | Converts metadata to Turtle and JSON |
 | `template.py` | Templates: the fields a file is expected to have, and their suggested values |
-| `vocabulary.py` | The bundled vocabularies: what the terms of Dublin Core, CSV on the Web and QUDT are |
+| `vocabulary.py` | The bundled vocabularies: what the terms of Dublin Core, the DCMI document types, CSV on the Web and QUDT are |
 | `guide.py` | The built-in help: reads the guide, the worked examples and the starter template, and turns their Markdown into plain text for the terminal |
 | `help/` | Those texts: `guide.md`, `examples.md`, `starter.template` |
 | `columns.py` | Columns of a CSV or TSV table: reading the header row, and describing a column by four short field names or any full key |
+| `values.py` | Known values: the units, quantity kinds, data types and document types a key takes, the file's own media type, and searching them |
 | `keys.py` | Known keys: the ones to offer, what each means, completing a half-typed key, and the likely intended key for a near miss |
 | `manpage.py` | The Linux manual pages `imprint(1)`, `imprint-guide(7)` and `imprint-examples(7)`, generated from the command-line parser and the help documents |
 | `completion.py` | Shell completion: what Tab offers for a half-typed command (`imprint complete`), and the scripts for bash, zsh and PowerShell |
@@ -103,7 +104,7 @@ print(term.label, term.definition, term.value)     # value: "text", "date", "res
 unit = imprint.find_term("unit:DEG_C")
 print(unit.label, unit.symbol, unit.quantity_kinds)
 
-for prefix in imprint.vocabulary_names():          # csvw, dc, dcterms, quantitykind, unit
+for prefix in imprint.vocabulary_names():          # csvw, dc, dcmitype, dcterms, quantitykind, unit
     vocabulary = imprint.load_vocabulary(prefix)
     print(vocabulary.title, vocabulary.version, vocabulary.licence, len(vocabulary.terms))
 ```
@@ -127,6 +128,24 @@ imprint.complete_key("dc:cre", choices).text          # "dc:creator"
 imprint.suggest_key("dc:creater")                     # "dc:creator"; None when nothing is close
 script = imprint.completion_script("bash")            # also "zsh", "powershell"
 ```
+
+Some keys take their value from a list, which can be asked for and searched:
+
+```python
+units = imprint.value_choices("qudt:hasUnit")         # ValueChoice: value, label, symbol, ...
+imprint.matching_values("hPa", units)[0].value        # "unit:HectoPA"; the closest first
+imprint.value_choices("dc:type")                      # dcmitype:Dataset, dcmitype:Image, ...
+imprint.value_choices("csvw:datatype")                # string, integer, decimal, ...
+imprint.value_choices("dc:format", path="data.csv")   # the file's own type: text/csv
+imprint.value_choices("dc:title")                     # []: any text
+
+md = imprint.read("weather.csv")                      # a column that has a quantity kind
+imprint.value_choices("qudt:hasUnit", ("column", "air_temp"), md)   # gets its units first
+```
+
+A value that is on no list is still accepted. `values.py` is the only place
+that says which key takes which values; shell completion and `imprint terms`
+ask there.
 
 `known_keys` also takes a template and a file's metadata, whose keys are then
 offered too. None of this restricts what can be stored: a key that is not

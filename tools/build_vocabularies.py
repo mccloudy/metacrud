@@ -30,6 +30,7 @@ OUTPUT_DIR = os.path.join(ROOT, "imprint", "vocabularies")
 DC = Namespace("http://purl.org/dc/elements/1.1/")
 DCTERMS = Namespace("http://purl.org/dc/terms/")
 DCAM = Namespace("http://purl.org/dc/dcam/")
+DCMITYPE = Namespace("http://purl.org/dc/dcmitype/")
 QUDT = Namespace("http://qudt.org/schema/qudt/")
 CSVW = Namespace("http://www.w3.org/ns/csvw#")
 
@@ -46,8 +47,8 @@ DCMI_ATTRIBUTION = (
     "Dublin Core - Portions of this software may use RDF schemas Copyright © 2011 DCMI, the "
     "Dublin Core™ Metadata Initiative (http://dublincore.org/). These are licensed "
     "under the Creative Commons 4.0 Attribution license (" + CC_BY_URL + "). "
-    "This index is derived from them: it keeps each property's name, label, "
-    "definition and the kind of value it expects."
+    "This index is derived from them: it keeps each term's name, label and "
+    "definition and, for a property, the kind of value it expects."
 )
 # The credit line QUDT asks for, with the release and what is kept filled in per source.
 QUDT_ATTRIBUTION = (
@@ -181,6 +182,12 @@ def dublin_core_terms(graph: Graph, source: Source) -> List[dict]:
     return terms
 
 
+def dublin_core_types(graph: Graph, source: Source) -> List[dict]:
+    """The classes of the DCMI Type Vocabulary: the kinds of thing a resource can be."""
+    return [property_entry(graph, subject, source.namespace)
+            for subject in subjects_in(graph, RDFS.Class, source.namespace)]
+
+
 def check_csvw_date(graph: Graph, source: Source) -> None:
     """Refuse a CSV on the Web file that is not the edition the index will claim to be."""
     declared = sorted(str(date) for date in graph.objects(URIRef(source.namespace), DCTERMS.date))
@@ -250,6 +257,9 @@ SOURCES = (
     Source("dc", str(DC), "Dublin Core Metadata Element Set, Version 1.1", DCMI_ISSUED,
            DCMI_FILES + "dublin_core_elements.ttl", "dublin_core_elements.ttl",
            CC_BY, CC_BY_URL, DCMI_ATTRIBUTION, dublin_core_terms),
+    Source("dcmitype", str(DCMITYPE), "DCMI Type Vocabulary", DCMI_ISSUED,
+           DCMI_FILES + "dublin_core_type.ttl", "dublin_core_type.ttl",
+           CC_BY, CC_BY_URL, DCMI_ATTRIBUTION, dublin_core_types),
     Source("dcterms", str(DCTERMS), "DCMI Metadata Terms", DCMI_ISSUED,
            DCMI_FILES + "dublin_core_terms.ttl", "dublin_core_terms.ttl",
            CC_BY, CC_BY_URL, DCMI_ATTRIBUTION, dublin_core_terms),

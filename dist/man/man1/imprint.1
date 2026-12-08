@@ -28,7 +28,7 @@ imprint \- embed key\-value metadata inside files
 .br
 \fBimprint formats\fR
 .br
-\fBimprint terms\fR [\-\-json] [\-\-ucum\-licence] [PREFIX]
+\fBimprint terms\fR [\-\-kind NAME] [\-\-json] [\-\-ucum\-licence] [PREFIX] [SEARCH]
 .br
 \fBimprint gui\fR [\-\-template NAME] [\-\-debug] [FILE]
 .br
@@ -155,9 +155,12 @@ Convert metadata to Turtle, JSON or plain lines.
 The form to write (default: turtle).
 .SS "imprint formats"
 List supported file formats.
-.SS "imprint terms [\-\-json] [\-\-ucum\-licence] [PREFIX]"
+.SS "imprint terms [\-\-kind NAME] [\-\-json] [\-\-ucum\-licence] [PREFIX] [SEARCH]"
 List the bundled vocabularies, or the terms of one.
 .PP
+.TP
+\fB\-\-kind NAME\fR
+With PREFIX unit: show only the units of this quantity kind, such as Temperature.
 .TP
 \fB\-\-json\fR
 Output JSON.

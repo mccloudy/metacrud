@@ -8,6 +8,8 @@ records where it came from, its version and its licence, then lists the terms:
     dc, dcterms           the properties, each with a label, a definition and the
                           kind of value it expects ("text", "date", "resource",
                           or "" where the vocabulary does not say)
+    dcmitype              the DCMI document types ("Dataset", "Image"), each with
+                          a label and a definition; they are values, not keys
     csvw                  the CSV on the Web properties, each with a label and a
                           definition
     unit, quantitykind    QUDT units and quantity kinds, each with a label, a
@@ -29,7 +31,7 @@ from typing import Dict, List, Optional, Tuple
 
 from .model import ImprintError, KNOWN_PREFIXES
 
-_BUNDLED = ("csvw", "dc", "dcterms", "quantitykind", "unit")
+_BUNDLED = ("csvw", "dc", "dcmitype", "dcterms", "quantitykind", "unit")
 
 
 @dataclass(frozen=True)
