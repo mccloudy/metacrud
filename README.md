@@ -73,6 +73,7 @@ to keep the original as `FILE.bak`.
 ```
 imprint set report.docx title="Q3 Sales" author="Jane Doe" owner=Finance project=Apollo
 imprint add report.docx keywords=sales keywords=finance
+imprint add --split , report.docx keywords=budget,forecast    # the same, typed as one
 imprint list report.docx
 
 imprint set data.csv title="Station 12 weather observations"

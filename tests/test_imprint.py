@@ -187,6 +187,29 @@ class ModelTests(unittest.TestCase):
         self.assertIn("@prefix unit: <http://qudt.org/vocab/unit/> .", ttl)
 
 
+class SplitValuesTests(unittest.TestCase):
+    def test_split_values(self):
+        for key, value, separator, expected in [
+            ("dc:subject", "sales,finance", ",", ["sales", "finance"]),
+            ("dc:subject", " sales , finance ", ",", ["sales", "finance"]),
+            ("dc:subject", "sales,,finance,", ",", ["sales", "finance"]),
+            ("dc:subject", "sales", ",", ["sales"]),
+            ("dc:subject", " , ", ",", []),
+            ("dc:creator", "Doe, Jane/Roe, Sam", "/", ["Doe, Jane", "Roe, Sam"]),
+            ("dc:creator", "a; b;c", "; ", ["a", "b;c"]),
+            ("imprint:project", "x|y", "|", ["x", "y"]),
+            ("dc:title", "Sales, by region", ",", ["Sales, by region"]),
+            ("dc:description", "a,b", ",", ["a,b"]),
+            ("dc:rights", "a,b", ",", ["a,b"]),
+        ]:
+            with self.subTest(value=value, separator=separator):
+                self.assertEqual(imprint.split_values(key, value, separator), expected)
+
+    def test_an_empty_separator_is_refused(self):
+        with self.assertRaises(ImprintError):
+            imprint.split_values("dc:subject", "a,b", "")
+
+
 class CrudTests(Base):
     """Create, read, update and delete on every supported format."""
 
@@ -794,6 +817,40 @@ class CliTests(Base):
                 self.assertTrue(callable(args["func"]))
                 for name, value in expected.items():
                     self.assertEqual(args[name], value, name)
+
+    def test_split_stores_several_values_typed_as_one(self):
+        path = self.copy("sample.csv")
+        code, _, err = self.run_cli("add", "--split", ",", path, "keywords=sales, finance,,tax",
+                                    "column[wind].dc:subject=a,b", "keywords=audit")
+        self.assertEqual(code, 0, err)
+        md = imprint.read(path)
+        self.assertEqual(md.get("dc:subject"), ["sales", "finance", "tax", "audit"])
+        self.assertEqual(md.get("dc:subject", ("column", "wind")), ["a", "b"])
+        code, _, err = self.run_cli("set", "--split", "/", path, "author=Doe, Jane/Roe, Sam",
+                                    "title=Sales/by region")
+        self.assertEqual(code, 0, err)
+        md = imprint.read(path)
+        self.assertEqual(md.get("dc:creator"), ["Doe, Jane", "Roe, Sam"])
+        self.assertEqual(md.get("dc:title"), ["Sales/by region"])
+        self.assertEqual(md.get("dc:subject"), ["sales", "finance", "tax", "audit"])
+
+    def test_nothing_is_split_unless_asked(self):
+        path = self.copy("sample.csv")
+        code, _, err = self.run_cli("set", path, "keywords=sales,finance", "author=Doe, Jane")
+        self.assertEqual(code, 0, err)
+        md = imprint.read(path)
+        self.assertEqual(md.get("dc:subject"), ["sales,finance"])
+        self.assertEqual(md.get("dc:creator"), ["Doe, Jane"])
+
+    def test_split_at_nothing_is_refused_and_the_file_is_untouched(self):
+        path = self.copy("sample.csv")
+        with open(path, "rb") as handle:
+            before = handle.read()
+        code, _, err = self.run_cli("add", "--split", "", path, "keywords=a,b")
+        self.assertNotEqual(code, 0)
+        self.assertIn("split", err)
+        with open(path, "rb") as handle:
+            self.assertEqual(handle.read(), before)
 
     def test_read_only_commands_have_no_backup_option(self):
         parser = build_parser()
@@ -2126,7 +2183,8 @@ class ManualPageTests(Base):
                     if action.option_strings and action.help != "show this help message and exit":
                         self.assertTrue(action.help, "%s %s has no description"
                                         % (name, action.option_strings))
-        for usage in ("\\fBimprint set\\fR [\\-\\-backup] [\\-\\-prefix NAME=IRI] FILE KEY=VALUE ...",
+        for usage in ("\\fBimprint set\\fR [\\-\\-backup] [\\-\\-prefix NAME=IRI] "
+                      "[\\-\\-split TEXT] FILE KEY=VALUE ...",
                       "\\fBimprint list\\fR [\\-\\-flat] [\\-\\-json] [\\-\\-template [NAME]] FILE",
                       "\\fBimprint column\\fR [\\-\\-backup] FILE NAME [FIELD=VALUE ...]",
                       "\\fBimprint columns\\fR [\\-\\-json] FILE",
@@ -2513,7 +2571,9 @@ class KeyTests(Base):
             (["column", path, "air_temp", "unit=DEG_C", "t"], ["type="]),
             (["column", path, "air_temp", "unit=D"], []),
             (["columns", path, "--"], ["--help", "--json"]),
-            (["set", path, "--"], ["--backup", "--help", "--prefix"]),
+            (["set", path, "--"], ["--backup", "--help", "--prefix", "--split"]),
+            (["add", "--split", ",", path, "auth"], ["author="]),
+            (["add", "--split", ""], []),
             (["list", path, "--template", ""], ["dublin-core"]),
             (["apply", path, "--template", "d"], ["dublin-core"]),
             (["export", path, "--format", ""], ["turtle", "json", "lines"]),

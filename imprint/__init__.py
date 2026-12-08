@@ -9,7 +9,8 @@ Public API:
     from imprint import completion_script
     from imprint import column_names, describe_columns, set_column_fields, COLUMN_FIELDS
 """
-from .model import Metadata, Entry, ImprintError, parse_key, format_key, format_scope
+from .model import (Metadata, Entry, ImprintError, parse_key, format_key, format_scope,
+                    split_values)
 from .registry import handler_for, read, write, supported_formats
 from .template import Template, TemplateField, load_template
 from .vocabulary import (PartLicence, Term, Vocabulary, find_term, load_vocabulary, ucum_licence_text,
@@ -23,6 +24,7 @@ from .columns import (COLUMN_FIELDS, ColumnDescription, ColumnField, ColumnPrope
 __version__ = "1.2.0"
 __all__ = [
     "Metadata", "Entry", "ImprintError", "parse_key", "format_key", "format_scope",
+    "split_values",
     "handler_for", "read", "write", "supported_formats",
     "Template", "TemplateField", "load_template",
     "PartLicence", "Term", "Vocabulary", "find_term", "load_vocabulary", "vocabulary_names",

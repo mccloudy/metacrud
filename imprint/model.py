@@ -85,6 +85,22 @@ ALIASES: Dict[str, str] = {
 # Keys that hold exactly one value (XMP language alternatives / single text).
 SINGLE_VALUED = {"dc:title", "dc:description", "dc:rights"}
 
+
+def split_values(key: str, value: str, separator: str) -> List[str]:
+    """Several values typed as one, such as "sales,finance" split at ",".
+
+    The spaces around each value are dropped, and so are empty values.  A key
+    that holds one value is never split.  Raises ImprintError for an empty
+    separator.
+    """
+    if not separator:
+        raise ImprintError("the text to split values at is empty")
+    if key in SINGLE_VALUED:
+        return [value]
+    pieces = [piece.strip() for piece in value.split(separator)]
+    return [piece for piece in pieces if piece]
+
+
 _NCNAME = r"[A-Za-z_][A-Za-z0-9_.\-]*"
 _KEY_RE = re.compile(r"^(?:(%s):)?(%s)$" % (_NCNAME, _NCNAME))
 _SCOPED_RE = re.compile(

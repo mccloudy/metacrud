@@ -6,9 +6,9 @@ imprint \- embed key\-value metadata inside files
 .br
 \fBimprint get\fR FILE KEY
 .br
-\fBimprint set\fR [\-\-backup] [\-\-prefix NAME=IRI] FILE KEY=VALUE ...
+\fBimprint set\fR [\-\-backup] [\-\-prefix NAME=IRI] [\-\-split TEXT] FILE KEY=VALUE ...
 .br
-\fBimprint add\fR [\-\-backup] [\-\-prefix NAME=IRI] FILE KEY=VALUE ...
+\fBimprint add\fR [\-\-backup] [\-\-prefix NAME=IRI] [\-\-split TEXT] FILE KEY=VALUE ...
 .br
 \fBimprint delete\fR [\-\-backup] FILE KEY ...
 .br
@@ -74,7 +74,7 @@ Output JSON.
 Also show the fields of a template that the file lacks; NAME is a template file or a built\-in name (default: dublin\-core).
 .SS "imprint get FILE KEY"
 Print the value(s) of one key.
-.SS "imprint set [\-\-backup] [\-\-prefix NAME=IRI] FILE KEY=VALUE ..."
+.SS "imprint set [\-\-backup] [\-\-prefix NAME=IRI] [\-\-split TEXT] FILE KEY=VALUE ..."
 Create or replace keys.
 .PP
 .TP
@@ -83,7 +83,10 @@ Keep the original as FILE.bak.
 .TP
 \fB\-\-prefix NAME=IRI\fR
 Declare a namespace prefix first.
-.SS "imprint add [\-\-backup] [\-\-prefix NAME=IRI] FILE KEY=VALUE ..."
+.TP
+\fB\-\-split TEXT\fR
+Split each VALUE into several values at TEXT, so that \-\-split , stores keywords=sales,finance as two values; a key that holds one value, such as title, is not split.
+.SS "imprint add [\-\-backup] [\-\-prefix NAME=IRI] [\-\-split TEXT] FILE KEY=VALUE ..."
 Append a further value to keys.
 .PP
 .TP
@@ -92,6 +95,9 @@ Keep the original as FILE.bak.
 .TP
 \fB\-\-prefix NAME=IRI\fR
 Declare a namespace prefix first.
+.TP
+\fB\-\-split TEXT\fR
+Split each VALUE into several values at TEXT, so that \-\-split , stores keywords=sales,finance as two values; a key that holds one value, such as title, is not split.
 .SS "imprint delete [\-\-backup] FILE KEY ..."
 Remove keys.
 Also typed as \fBimprint rm\fR.

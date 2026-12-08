@@ -31,7 +31,8 @@ import sys
 from typing import Dict, List, Optional, Tuple
 
 from . import __version__
-from .model import Entry, Metadata, ImprintError, parse_key, format_key, format_scope
+from .model import Entry, Metadata, ImprintError, parse_key, format_key, format_scope, \
+    split_values
 from .registry import read, write, handler_for, supported_formats
 from .template import DEFAULT_TEMPLATE, Template, TemplateField, load_template
 from .vocabulary import (Term, Vocabulary, load_vocabulary, ucum_licence_text,
@@ -192,8 +193,10 @@ def cmd_set(args) -> int:
     for name, iri in _pairs(args.prefix or []):
         md.declare_prefix(name, iri)
     grouped = {}
-    for key, value in _pairs(args.pairs):
-        grouped.setdefault(parse_key(key), []).append(value)
+    for raw_key, value in _pairs(args.pairs):
+        scope, key = parse_key(raw_key)
+        values = [value] if args.split is None else split_values(key, value, args.split)
+        grouped.setdefault((scope, key), []).extend(values)
     for (scope, key), values in grouped.items():
         if args.append:
             for v in values:
@@ -542,6 +545,16 @@ def _add_file_command(sub, name, func, help_text, writes=False, aliases=()):
     return sp
 
 
+def _add_value_options(sp) -> None:
+    """Add the options shared by the commands that take KEY=VALUE arguments."""
+    sp.add_argument("--prefix", metavar="NAME=IRI", action="append",
+                    help="declare a namespace prefix first")
+    sp.add_argument("--split", metavar="TEXT",
+                    help="split each VALUE into several values at TEXT, so that "
+                         "--split , stores keywords=sales,finance as two values; "
+                         "a key that holds one value, such as title, is not split")
+
+
 def _add_column_commands(sub) -> None:
     """Add the commands that describe the columns of a table."""
     names = ", ".join(field.name for field in COLUMN_FIELDS)
@@ -577,14 +590,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = _add_file_command(sub, "set", cmd_set, "create or replace keys", writes=True)
     sp.add_argument("pairs", metavar="KEY=VALUE", nargs="+")
-    sp.add_argument("--prefix", metavar="NAME=IRI", action="append",
-                    help="declare a namespace prefix first")
+    _add_value_options(sp)
     sp.set_defaults(append=False)
 
     sp = _add_file_command(sub, "add", cmd_set, "append a further value to keys", writes=True)
     sp.add_argument("pairs", metavar="KEY=VALUE", nargs="+")
-    sp.add_argument("--prefix", metavar="NAME=IRI", action="append",
-                    help="declare a namespace prefix first")
+    _add_value_options(sp)
     sp.set_defaults(append=True)
 
     sp = _add_file_command(sub, "delete", cmd_delete, "remove keys", writes=True, aliases=("rm",))

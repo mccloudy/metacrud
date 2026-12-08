@@ -201,8 +201,29 @@ sales
 finance
 ```
 
+Several values can also be typed as one. `--split` says where one value ends
+and the next begins, here at each comma:
+
+```console
+$ imprint set --split , report.docx keywords=sales,finance
+$ imprint get report.docx keywords
+sales
+finance
+```
+
+Without `--split` nothing is ever split, so a comma in a value is safe:
+`author="Doe, Jane"` is one author. To give several such names at once, split
+at something the values do not contain:
+
+```text
+imprint add --split / report.docx author="Doe, Jane/Roe, Sam"
+```
+
+Spaces around each value are dropped. The window has no such shortcut: add
+the values there one at a time.
+
 `dc:title`, `dc:description` and `dc:rights` hold one value each, because the
-programs that read them expect one.
+programs that read them expect one. They are never split.
 
 ## 6. Describing one part of a file
 
@@ -584,6 +605,8 @@ Any other name without a prefix is stored as `imprint:name`.
 - A value is text. A value such as `unit:DEG_C` names a term of a vocabulary.
 - The same key several times means several values. `dc:title`,
   `dc:description` and `dc:rights` hold one.
+- `set` and `add` take `--split TEXT`, which splits each value into several
+  at TEXT. Nothing is split without it.
 - Where facts are written as lines (in a text file's block, in a template, in
   `export --format lines`), a line break inside a value is written `\n`, a
   carriage return `\r` and a backslash `\\`.
@@ -608,6 +631,7 @@ imprint list   FILE --flat                one entry on each line, full keys
 imprint get    FILE KEY                   print one key's values
 imprint set    FILE KEY=VALUE ...         write, replacing
 imprint add    FILE KEY=VALUE ...         write, keeping what is there
+imprint set    --split , FILE KEY=A,B     several values typed as one
 imprint delete FILE KEY ...               remove keys
 imprint clear  FILE                       remove everything
 imprint column FILE NAME [FIELD=VALUE ...]   describe a column of a table
