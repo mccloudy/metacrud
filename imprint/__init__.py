@@ -24,6 +24,7 @@ from .columns import (COLUMN_FIELDS, ColumnDescription, ColumnField, ColumnPrope
 __version__ = "1.2.0"
 __all__ = [
     "Metadata", "Entry", "ImprintError", "parse_key", "format_key", "format_scope",
+    "split_values",
     "handler_for", "read", "write", "supported_formats",
     "Template", "TemplateField", "load_template",
     "PartLicence", "Term", "Vocabulary", "find_term", "load_vocabulary", "vocabulary_names",
