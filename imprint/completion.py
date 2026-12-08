@@ -215,7 +215,7 @@ def _values_of_key(raw_key: str, typed: str, path: str) -> List[str]:
         scope, key = parse_key(raw_key)
     except ImprintError:
         return []
-    choices = value_choices(key, scope, _stored(path), path)
+    choices = value_choices(key, scope, _stored(path))
     return _starting(typed, [choice.value for choice in choices])
 
 
@@ -269,7 +269,7 @@ def _column_values(current: str, path: str, column: str) -> List[str]:
     scope = (COLUMN_SCOPE, column)
     for field in COLUMN_FIELDS:
         if field.name == name:
-            choices = value_choices(field.key, scope, _stored(path), path)
+            choices = value_choices(field.key, scope, _stored(path))
             short = [field.shown(choice.value) for choice in choices]
             return [name + "=" + value for value in _starting(typed, short)]
     values = _values_of_key(format_key(scope, name), typed, path)

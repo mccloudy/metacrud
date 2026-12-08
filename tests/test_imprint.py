@@ -251,16 +251,6 @@ class ValueTests(Base):
                          self.values("qudt:hasUnit"))
         self.assertEqual(self.values("qudt:hasUnit", None, md), self.values("qudt:hasUnit"))
 
-    def test_the_files_own_media_type_is_offered_as_its_format(self):
-        for name, expected in [("data.csv", "text/csv"), ("report.pdf", "application/pdf"),
-                               ("photo.PNG", "image/png"), ("notes.txt", "text/plain"),
-                               ("no-extension", None), ("odd.zzzz", None)]:
-            with self.subTest(name=name):
-                self.assertEqual(imprint.media_type(os.path.join(self.dir, name)), expected)
-                for key in ("dc:format", "dcterms:format"):
-                    self.assertEqual(self.values(key, path=name), [expected] if expected else [])
-        self.assertEqual(self.values("dc:format", ("column", "a"), path="data.csv"), [])
-
     def test_matching_values_puts_the_closest_first(self):
         units = imprint.value_choices("qudt:hasUnit")
         for text, first in [("hPa", "unit:HectoPA"), ("m/s", "unit:M-PER-SEC"),
@@ -2735,8 +2725,7 @@ class KeyTests(Base):
             (["set", path, "csvw:datatype=bo"], ["csvw:datatype=boolean"]),
             (["set", path, "type=dcmitype:Sof"], []),
             (["set", path, "dc:type=dcmitype:Sof"], ["dc:type=dcmitype:Software"]),
-            (["set", path, "dc:format="], ["dc:format=text/csv"]),
-            (["set", path, "column[a].dc:format="], []),
+            (["set", path, "dc:format="], []),
             (["set", path, "nosuch:key=x"], []),
             (["columns", path, "--"], ["--help", "--json"]),
             (["set", path, "--"], ["--backup", "--help", "--prefix", "--split"]),

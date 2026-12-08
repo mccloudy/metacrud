@@ -7,8 +7,6 @@ A few keys take their value from a fixed list:
     qudt:hasQuantityKind    the QUDT quantity kinds ("quantitykind:Temperature")
     csvw:datatype           the data types of CSV on the Web ("decimal")
     dc:type, dcterms:type   the DCMI document types ("dcmitype:Dataset")
-    dc:format,              the media type of the file itself ("text/csv"),
-    dcterms:format          where its extension is a well-known one
 
 This is the only place that says which key takes which values.  Shell
 completion, `imprint terms` and the window all ask here.  Nothing here
@@ -16,7 +14,6 @@ restricts what can be stored: a value that is not on a list is still accepted.
 """
 from __future__ import annotations
 
-import mimetypes
 from dataclasses import dataclass, replace
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -35,8 +32,6 @@ _TERM_VALUES: Dict[str, str] = {
     "dcterms:type": "dcmitype",
 }
 
-_FORMAT_KEYS: Tuple[str, ...] = ("dc:format", "dcterms:format")
-
 # The built-in data types of CSV on the Web (Metadata Vocabulary for Tables,
 # section 5.11.1), the everyday ones first.
 CSVW_DATATYPES: Tuple[str, ...] = (
@@ -49,11 +44,6 @@ CSVW_DATATYPES: Tuple[str, ...] = (
     "token", "unsignedByte", "unsignedInt", "unsignedLong", "unsignedShort", "xml",
     "yearMonthDuration",
 )
-
-# Python's own table of media types, without the machine's additions, so that
-# a file gets the same answer on every system.
-_MEDIA_TYPES = mimetypes.MimeTypes(filenames=())
-
 
 @dataclass(frozen=True)
 class ValueChoice:
@@ -82,13 +72,12 @@ class ValueChoice:
         return self.value.partition(":")[2] or self.value
 
 
-def value_choices(key: str, scope: Scope = None, md: Optional[Metadata] = None,
-                  path: Optional[str] = None) -> List[ValueChoice]:
+def value_choices(key: str, scope: Scope = None,
+                  md: Optional[Metadata] = None) -> List[ValueChoice]:
     """The values to offer for a key, or an empty list when it takes any text.
 
     Given the file's metadata and the part the key is about, the units of the
-    quantity kind already stored for that part come first.  Given the file's
-    path, its own media type is offered as its format.
+    quantity kind already stored for that part come first.
     """
     if key in _TERM_VALUES:
         choices = [term_choice(term) for term in load_vocabulary(_TERM_VALUES[key]).terms]
@@ -97,9 +86,6 @@ def value_choices(key: str, scope: Scope = None, md: Optional[Metadata] = None,
         return choices
     if key == DATATYPE_KEY:
         return [ValueChoice(name) for name in CSVW_DATATYPES]
-    if key in _FORMAT_KEYS and scope is None and path:
-        found = media_type(path)
-        return [ValueChoice(found)] if found else []
     return []
 
 
@@ -137,12 +123,6 @@ def matching_terms(text: str, terms: Sequence[Term]) -> List[Term]:
     by_value = {term.key(): term for term in terms}
     found = matching_values(text, [term_choice(term) for term in terms])
     return [by_value[choice.value] for choice in found]
-
-
-def media_type(path: str) -> Optional[str]:
-    """The media type a file's extension stands for, such as 'text/csv'; None if not known."""
-    found, _ = _MEDIA_TYPES.guess_type(path)
-    return found
 
 
 def _of_kinds_first(choices: List[ValueChoice], kinds: List[str]) -> List[ValueChoice]:

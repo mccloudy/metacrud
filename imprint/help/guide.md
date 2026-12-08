@@ -140,12 +140,11 @@ zsh, put a key that contains brackets in quotes.
 
 For a few keys Tab goes on to complete the value. After `qudt:hasUnit=` it
 offers the units, after `qudt:hasQuantityKind=` the kinds of quantity, after
-`csvw:datatype=` the data types, after `dc:type=` the document types such as
-`dcmitype:Dataset`, and after `dc:format=` the file's own media type, such as
-`text/csv`. With `imprint column` the same works after `unit=`, `kind=` and
-`type=`. Tab completes from the start of a name; to find a unit by its symbol
-or a word, use `imprint terms unit` as shown in section 7. A value that is on
-no list is still accepted.
+`csvw:datatype=` the data types, and after `dc:type=` the document types
+such as `dcmitype:Dataset`. With `imprint column` the same works after
+`unit=`, `kind=` and `type=`. Tab completes from the start of a name; to
+find a unit by its symbol or a word, use `imprint terms unit` as shown in
+section 7. A value that is on no list is still accepted.
 
 If a key looks like a slip, imprint stores it as you typed it and tells you:
 
