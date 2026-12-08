@@ -8,7 +8,7 @@
     imprint delete FILE KEY [KEY ...]
     imprint clear  FILE
     imprint column FILE NAME [FIELD=VALUE ...]        describe a column of a CSV or TSV table;
-                                                      FIELD: unit, kind, type or desc
+                                                      FIELD: unit, kind, type, desc or a full key
     imprint columns FILE [--json]                     the columns of a table and their descriptions
     imprint prefix FILE [NAME=IRI ...] [--remove NAME]
     imprint apply  FILE [--template NAME]             write the template's suggested values
@@ -549,7 +549,8 @@ def _add_column_commands(sub) -> None:
                            "describe one column of a CSV or TSV table", writes=True)
     sp.add_argument("name", metavar="NAME", help="the column's heading")
     sp.add_argument("fields", metavar="FIELD=VALUE", nargs="*",
-                    help="FIELD is one of: %s; an empty VALUE removes the field" % names)
+                    help="FIELD is one of: %s, or a full key such as dcterms:source; "
+                         "an empty VALUE removes the field" % names)
     sp = _add_file_command(sub, "columns", cmd_columns,
                            "list the columns of a CSV or TSV table and their descriptions")
     sp.add_argument("--json", action="store_true", help="output JSON")

@@ -12,7 +12,7 @@ The application code. Standard library only.
 | `vocabulary.py` | The bundled vocabularies: what the terms of Dublin Core, CSV on the Web and QUDT are |
 | `guide.py` | The built-in help: reads the guide, the worked examples and the starter template, and turns their Markdown into plain text for the terminal |
 | `help/` | Those texts: `guide.md`, `examples.md`, `starter.template` |
-| `columns.py` | Columns of a CSV or TSV table: reading the header row, and describing a column by four short field names |
+| `columns.py` | Columns of a CSV or TSV table: reading the header row, and describing a column by four short field names or any full key |
 | `keys.py` | Known keys: the ones to offer, what each means, completing a half-typed key, and the likely intended key for a near miss |
 | `manpage.py` | The Linux manual pages `imprint(1)`, `imprint-guide(7)` and `imprint-examples(7)`, generated from the command-line parser and the help documents |
 | `completion.py` | Shell completion: what Tab offers for a half-typed command (`imprint complete`), and the scripts for bash, zsh and PowerShell |
@@ -20,7 +20,7 @@ The application code. Standard library only.
 | `vocabularies/` | The bundled indexes, one JSON file per prefix; generated, not edited by hand. Also `UCUM-LICENSE.md`, the licence of the units' UCUM codes |
 | `cli.py` | The `imprint` command |
 | `gui.py` | The window's entry point (`imprint gui`) and its editing logic, which needs no Tkinter |
-| `gui_columns.py` | The window's two views of a table's columns: the grid of boxes and the form |
+| `gui_columns.py` | The window's two views of a table's columns: the outline and the form |
 | `gui_window.py` | The window's Tkinter widgets, including the help window and the tooltip that describes a row |
 | `handlers/` | One module per format family; see its README |
 
@@ -55,7 +55,8 @@ for entry in imprint.read("report.pdf").entries:
 resolving aliases and bare names.
 
 The columns of a CSV or TSV table can be described by short field names
-(`unit`, `kind`, `type`, `desc`; the table is `imprint.COLUMN_FIELDS`):
+(`unit`, `kind`, `type`, `desc`; the table is `imprint.COLUMN_FIELDS`) or by
+any full key (`"dcterms:source"`):
 
 ```python
 header = imprint.column_names("weather.csv")       # the headings of the header row
@@ -68,6 +69,8 @@ for note in notes:                                 # an unknown unit or column: 
 
 for column in imprint.describe_columns(md, header):
     print(column.name, column.in_header, column.text("unit"), column.other_keys)
+    for prop in column.properties():               # every key: the four fields, then the rest
+        print(prop.key, prop.values, prop.text(short=True))
 ```
 
 `Metadata.by_scope()` gives the entries grouped by the part of the file they

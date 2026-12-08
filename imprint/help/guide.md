@@ -264,7 +264,8 @@ $ imprint column weather.csv wind_speed unit=M-PER-SEC
 | `desc` | a description in words | `dc:description` |
 
 A field given with nothing after the `=` is removed. Anything else about a
-column is written with `imprint set` and the full key, as in section 6.
+column is given by its full key in place of a field's name, for example
+`dcterms:source="Sensor 4"`, and is stored exactly as typed.
 
 A slip is stored as typed, and imprint says so. The note is printed for you;
 it is not written into the file. Here the unit's name has the wrong capital
@@ -343,13 +344,19 @@ chosen in the View bar at the top:
 | View | Shows |
 |---|---|
 | All entries | every key and value, with full keys, as for any file |
-| Column grid | a row of boxes for each column, one box for each field |
-| Column form | the list of columns, and the selected one as a form |
+| Column outline | each column as a heading, with its keys listed beneath it |
+| Column form | the list of columns, and the selected one as a form of boxes |
 
-Type in a box what you would give `imprint column`: `DEG_C` in Unit,
-`Temperature` in Kind. A box is applied when you leave it or press Enter, and
-an empty box removes the field. A slip is noted under the view, not stored.
-Nothing is written to the file until you press Save.
+Both column views always list the four fields, set or not, and then any other
+key the column has. Add puts a new key on the selected column: any key, not
+only the four. In the outline, Edit, Delete or a double click changes the
+selected line. In the form, a box is applied when you leave it or press Enter,
+and an empty box removes the key.
+
+Keys and values are shown as they are stored, `qudt:hasUnit` and `unit:DEG_C`.
+Tick "Short names" to see `Unit` and `DEG_C` instead. Either way you may type
+`DEG_C` or `unit:DEG_C` for a unit. A slip is noted under the view, not
+stored. Nothing is written to the file until you press Save.
 
 A note on what `column[air_temp].qudt:hasUnit` means. In QUDT's own model a
 unit belongs to a single measured quantity: this reading, with this number, in

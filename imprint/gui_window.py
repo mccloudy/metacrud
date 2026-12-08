@@ -8,9 +8,9 @@ from tkinter import ttk, messagebox, filedialog
 from typing import Callable, Dict, List, Optional, Tuple
 
 from .gui import (HELP_BUTTONS, HELP_TITLE, MISSING_ROW, MetadataEditor, StepTimer, WINDOW_TITLE,
-                  VIEW_ENTRIES, VIEW_FORM, VIEW_GRID, VIEWS, KeyCompleter, filter_choices,
-                  grouped_choices, key_description, picked_key)
-from .gui_columns import ColumnForm, ColumnGrid
+                  UNSET_ROW, VIEW_ENTRIES, VIEW_FORM, VIEW_OUTLINE, VIEWS, KeyCompleter,
+                  filter_choices, grouped_choices, key_description, picked_key)
+from .gui_columns import ColumnForm, ColumnOutline
 from .guide import help_text
 from .keys import KeyChoice
 from .model import ImprintError
@@ -55,6 +55,7 @@ class EntryDialog(tk.Toplevel):
         self._take_input_grab()
         self.lift()
         (self.key_entry if self.choices is not None else self.text).focus_set()
+        self.key_entry.icursor("end")
         self.timer.log("dialog shown")
         self.wait_window(self)
         self.timer.log("dialog closed")
@@ -312,7 +313,8 @@ class RowTooltip:
 class App(tk.Tk):
     """The main window: a table of keys and values with buttons to change them.
 
-    For a table there are two more views, of its columns, chosen in the view bar.
+    For a table there are two more views, of its columns, chosen in the view bar:
+    an outline of the columns with their keys beneath, and a form of boxes.
     """
 
     def __init__(self, path: Optional[str], timer: StepTimer, template: Template):
@@ -345,19 +347,46 @@ class App(tk.Tk):
         """The view bar, and the views it chooses between; one of them is shown at a time."""
         self.view = tk.StringVar(value=VIEW_ENTRIES)
         self.shown_view = VIEW_ENTRIES
+        # Off: the column views show keys and values as stored.  On: by label, without prefixes.
+        self.short = tk.BooleanVar(value=False)
         self.view_bar = ttk.Frame(self)
         ttk.Label(self.view_bar, text="View:").pack(side="left")
         for name, label in VIEWS:
             ttk.Radiobutton(self.view_bar, text=label, value=name, variable=self.view,
                             command=self.show_view).pack(side="left", padx=(8, 0))
+        self.short_button = ttk.Checkbutton(self.view_bar, text="Short names",
+                                            variable=self.short, command=self._short_changed)
+        self.short_button.pack(side="right")
         self.body = ttk.Frame(self)
         self.body.pack(fill="both", expand=True, padx=8, pady=4)
+        self.outline = ColumnOutline(self.body, self.editor, self.short)
         self.views: Dict[str, ttk.Frame] = {
             VIEW_ENTRIES: self._build_table(),
-            VIEW_GRID: ColumnGrid(self.body, self.editor, self._apply),
-            VIEW_FORM: ColumnForm(self.body, self.editor, self._apply),
+            VIEW_OUTLINE: self.outline,
+            VIEW_FORM: ColumnForm(self.body, self.editor, self.short, self._apply),
         }
+        # The tables whose rows are entries, by view; the selected row is asked of these.
+        self.trees: Dict[str, ttk.Treeview] = {VIEW_ENTRIES: self.tree,
+                                               VIEW_OUTLINE: self.outline.tree}
+        self.tooltip = self._describe_rows(self.tree)
+        self.tooltips = [self.tooltip, self._describe_rows(self.outline.tree)]
         self.views[VIEW_ENTRIES].pack(fill="both", expand=True)
+
+    def _describe_rows(self, tree: ttk.Treeview) -> RowTooltip:
+        """Make a table of entries act on its rows: describe, edit and delete them."""
+        tree.bind("<Double-1>", lambda e: self.edit())
+        tree.bind("<Delete>", lambda e: self.delete())
+        tree.bind("<<TreeviewSelect>>", lambda e: self._describe_selected())
+        tooltip = RowTooltip(tree, self.editor.row_description)
+        tree.bind("<Motion>", tooltip.pointer_moved)
+        for event in ("<Leave>", "<ButtonPress>", "<KeyPress>"):
+            tree.bind(event, lambda e: tooltip.hide(), add="+")
+        return tooltip
+
+    def _short_changed(self) -> None:
+        """Show the column views the other way, keeping what was typed."""
+        self._commit_view()
+        self._refresh()
 
     def show_view(self) -> None:
         """Show the view chosen in the view bar, keeping what was typed in the last one."""
@@ -385,25 +414,17 @@ class App(tk.Tk):
         self.tree.configure(yscrollcommand=scroll.set)
         self.tree.pack(side="left", fill="both", expand=True)
         scroll.pack(side="right", fill="y")
-        self.tree.bind("<Double-1>", lambda e: self.edit())
-        self.tree.bind("<Delete>", lambda e: self.delete())
-        self.tree.bind("<<TreeviewSelect>>", lambda e: self._describe_selected())
-        self.tooltip = RowTooltip(self.tree, self.editor.row_description)
-        self.tree.bind("<Motion>", self.tooltip.pointer_moved)
-        for event in ("<Leave>", "<ButtonPress>", "<KeyPress>"):
-            self.tree.bind(event, lambda e: self.tooltip.hide(), add="+")
         return middle
 
     def _build_buttons(self) -> None:
         bottom = ttk.Frame(self)
         bottom.pack(fill="x", padx=8, pady=(4, 8))
-        # The buttons that act on the selected entry, which only "All entries" has.
-        self.entry_buttons = [ttk.Button(bottom, text="Add", command=self.add),
-                              ttk.Button(bottom, text="Edit", command=self.edit),
-                              ttk.Button(bottom, text="Delete", command=self.delete)]
-        self.entry_buttons[0].pack(side="left")
-        self.entry_buttons[1].pack(side="left", padx=4)
-        self.entry_buttons[2].pack(side="left")
+        ttk.Button(bottom, text="Add", command=self.add).pack(side="left")
+        # The buttons that act on the selected row; the column form has boxes instead.
+        self.row_buttons = [ttk.Button(bottom, text="Edit", command=self.edit),
+                            ttk.Button(bottom, text="Delete", command=self.delete)]
+        self.row_buttons[0].pack(side="left", padx=4)
+        self.row_buttons[1].pack(side="left")
         ttk.Button(bottom, text="Delete all", command=self.clear).pack(side="left", padx=4)
         self.apply_button = ttk.Button(bottom, text="Apply suggestions",
                                        command=self.apply_suggestions)
@@ -491,11 +512,12 @@ class App(tk.Tk):
 
     def _describe_selected(self) -> None:
         """Show what the selected row's key means, for those not using the mouse."""
-        selection = self.tree.selection()
-        self.described.set(self.editor.row_description(selection[0]) if selection else "")
+        row = self._selected_row()
+        self.described.set(self.editor.row_description(row) if row else "")
 
     def _refresh(self):
-        self.tooltip.hide()
+        for tooltip in self.tooltips:
+            tooltip.hide()
         self.tree.delete(*self.tree.get_children())
         for index, row in enumerate(self.editor.rows()):
             self.tree.insert("", "end", iid=str(index), values=row)
@@ -523,22 +545,30 @@ class App(tk.Tk):
             self.view_bar.pack_forget()
         if self.shown_view != VIEW_ENTRIES:
             self.views[self.shown_view].refresh()
-        for button in self.entry_buttons:
-            button.state(["!disabled"] if self.shown_view == VIEW_ENTRIES else ["disabled"])
+        for button in self.row_buttons:
+            button.state(["!disabled"] if self.shown_view in self.trees else ["disabled"])
+
+    def _selected_row(self) -> str:
+        """The id of the row selected in the view shown, or "" when there is none."""
+        tree = self.trees.get(self.shown_view)
+        selection = tree.selection() if tree is not None else ()
+        return selection[0] if selection else ""
 
     def _selected(self) -> Optional[int]:
         """The index of the selected stored entry, if one is selected."""
-        sel = self.tree.selection()
-        if not sel or sel[0].startswith(MISSING_ROW):
-            return None
-        return int(sel[0])
+        row = self._selected_row()
+        return int(row) if row.isdigit() else None
 
     def _selected_missing(self) -> Optional[TemplateField]:
         """The selected template field that is not yet set, if one is selected."""
-        sel = self.tree.selection()
-        if not sel or not sel[0].startswith(MISSING_ROW):
+        row = self._selected_row()
+        if not row.startswith(MISSING_ROW):
             return None
-        return self.editor.missing_fields()[int(sel[0][len(MISSING_ROW):])]
+        return self.editor.missing_fields()[int(row[len(MISSING_ROW):])]
+
+    def _in_columns(self) -> bool:
+        """Whether a column view is shown, where a usual field's value may be typed short."""
+        return self.shown_view != VIEW_ENTRIES
 
     def _apply(self, change, *args):
         """Run one of the editor's changes; show the error if the input is refused.
@@ -555,16 +585,28 @@ class App(tk.Tk):
     def add(self):
         if not self.editor.path:
             return
-        result = EntryDialog(self, self.timer, "Add metadata",
+        self._commit_view()
+        result = EntryDialog(self, self.timer, "Add metadata", self._key_start(),
                              choices=self.editor.key_choices()).ask()
         if not result or not result[0]:
             return
-        self._apply(self.editor.add, *result)
+        self._apply(self.editor.add_in_columns if self._in_columns() else self.editor.add,
+                    *result)
+
+    def _key_start(self) -> str:
+        """What the Add dialog's key begins with: the column selected in a column view."""
+        if not self._in_columns():
+            return ""
+        column = self.views[self.shown_view].selected_column()
+        return self.editor.column_key_start(column) if column is not None else ""
 
     def edit(self):
         field = self._selected_missing()
         if field is not None:
             self._fill(field)
+            return
+        if self._selected_row().startswith(UNSET_ROW):
+            self._set_unset(self.editor.unset_key(self._selected_row()))
             return
         index = self._selected()
         if index is None:
@@ -572,7 +614,14 @@ class App(tk.Tk):
         key, value = self.editor.rows()[index][0], self.editor.md.entries[index].value
         result = EntryDialog(self, self.timer, "Edit metadata", key, value).ask()
         if result:
-            self._apply(self.editor.edit, index, result[1])
+            self._apply(self.editor.edit_in_columns if self._in_columns() else self.editor.edit,
+                        index, result[1])
+
+    def _set_unset(self, key: str):
+        """Ask for the value of a usual field that a column has none for."""
+        result = EntryDialog(self, self.timer, "Set metadata", key).ask()
+        if result and result[1].strip():
+            self._apply(self.editor.add_in_columns, key, result[1])
 
     def _fill(self, field: TemplateField):
         result = EntryDialog(self, self.timer, "Set metadata", field.label(),

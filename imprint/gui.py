@@ -10,10 +10,11 @@ from __future__ import annotations
 import os
 import sys
 import time
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, NamedTuple, Optional, Tuple
 
-from .columns import (COLUMN_SCOPE, ColumnDescription, ColumnField, column_names, column_notes,
-                      describe_columns, is_table, set_column_fields)
+from .columns import (COLUMN_SCOPE, ColumnDescription, ColumnProperty, column_names,
+                      column_notes, describe_columns, field_for_key, is_table,
+                      set_column_fields)
 from .keys import KeyChoice, complete_key, describe_key, known_keys, matching_keys, \
     near_miss_note
 from .model import ImprintError, Metadata, parse_key, format_key, split_scope
@@ -26,13 +27,25 @@ MISSING_ROW = "missing:"
 # The ways the window shows a file: a name and the words on its button.  The
 # first suits every file; the others are for the columns of a table.
 VIEW_ENTRIES = "entries"
-VIEW_GRID = "grid"
+VIEW_OUTLINE = "outline"
 VIEW_FORM = "form"
 VIEWS: Tuple[Tuple[str, str], ...] = (
     (VIEW_ENTRIES, "All entries"),
-    (VIEW_GRID, "Column grid"),
+    (VIEW_OUTLINE, "Column outline"),
     (VIEW_FORM, "Column form"),
 )
+# Row ids of the column outline: a column's heading, and a usual field it has
+# no value for.  Each is followed by the column's number; stored entries use
+# their index, as in the table of all entries.
+COLUMN_ROW = "column:"
+UNSET_ROW = "unset:"
+
+
+class OutlineRow(NamedTuple):
+    """One line under a column in the outline: a key, and one value or None when unset."""
+    row_id: str
+    prop: ColumnProperty
+    value: Optional[str]
 HELP_TITLE = "imprint help"
 # The buttons of the help window: a help topic and the words on its button.
 HELP_BUTTONS: Tuple[Tuple[str, str], ...] = (
@@ -255,14 +268,16 @@ class MetadataEditor:
     def row_description(self, row_id: str) -> str:
         """What is known about the key of a table row, or "" if nothing is.
 
-        A row id is the index of a stored entry, or MISSING_ROW and a number
-        for a template field the file lacks.
+        A row id is the index of a stored entry, MISSING_ROW and a number for
+        a template field the file lacks, or a row id of the column outline.
         """
         known = describe_key(self._row_key(row_id))
         return known.description() if known is not None else ""
 
     def _row_key(self, row_id: str) -> str:
         """The key shown in a table row, or "" if there is no such row."""
+        if row_id.startswith(UNSET_ROW):
+            return self.unset_key(row_id)
         missing = row_id.startswith(MISSING_ROW)
         number = row_id[len(MISSING_ROW):] if missing else row_id
         if not number.isdigit():
@@ -279,21 +294,71 @@ class MetadataEditor:
         """The columns of the open table: the header row's, then any other described."""
         return describe_columns(self.md, self.header) if self.tabular else []
 
-    def set_column_field(self, name: str, field: ColumnField, text: str) -> None:
-        """Give one field of a column the text typed in its box; blank text removes it.
+    def outline(self) -> List[Tuple[ColumnDescription, List[OutlineRow]]]:
+        """The columns of the open table, each with the lines listed beneath it.
 
-        Text equal to what the box showed changes nothing.  Raises ImprintError,
-        also for a field that holds several values: those are edited as entries.
+        A usual field with no value gets one line saying so; a key with
+        several values gets a line for each.
+        """
+        return [(column, self._outline_rows(number, column))
+                for number, column in enumerate(self.columns())]
+
+    def _outline_rows(self, number: int, column: ColumnDescription) -> List[OutlineRow]:
+        scope = (COLUMN_SCOPE, column.name)
+        rows = []
+        for prop in column.properties():
+            stored = [OutlineRow(str(index), prop, entry.value)
+                      for index, entry in enumerate(self.md.entries)
+                      if entry.scope == scope and entry.key == prop.key]
+            unset = OutlineRow("%s%d:%s" % (UNSET_ROW, number, prop.key), prop, None)
+            rows.extend(stored or [unset])
+        return rows
+
+    def unset_key(self, row_id: str) -> str:
+        """The key, with its column, that an unset line of the outline stands for; "" if none."""
+        number, _, key = row_id[len(UNSET_ROW):].partition(":")
+        columns = self.columns()
+        if not number.isdigit() or int(number) >= len(columns):
+            return ""
+        return format_key((COLUMN_SCOPE, columns[int(number)].name), key)
+
+    def column_key_start(self, name: str) -> str:
+        """The start of a key about a column, to which the key's own name is added."""
+        return format_key((COLUMN_SCOPE, name), "")
+
+    def set_column_value(self, name: str, key: str, text: str) -> None:
+        """Give one key of a column the text typed in its box; blank text removes it.
+
+        Text equal to what the box showed, in full or short, changes nothing.
+        Raises ImprintError, also for a key that holds several values: those
+        are changed one at a time, as entries.
         """
         text = text.strip()
-        values = self.md.get(field.key, (COLUMN_SCOPE, name))
-        if text == ", ".join(field.shown(value) for value in values):
+        values = tuple(self.md.get(key, (COLUMN_SCOPE, name)))
+        prop = ColumnProperty(key, values, field_for_key(key))
+        if text in (prop.text(False), prop.text(True)):
             return
         if len(values) > 1:
-            raise ImprintError("%s of %s holds several values; change them in %s"
-                               % (field.label, name, VIEWS[0][1]))
-        set_column_fields(self.md, name, {field.name: text})
+            raise ImprintError("%s of %s holds several values; change them in %s or %s"
+                               % (key, name, VIEWS[1][1], VIEWS[0][1]))
+        set_column_fields(self.md, name, {key: text})
         self.dirty = True
+
+    def add_in_columns(self, raw_key: str, value: str) -> None:
+        """Add a value from a column view, where 'DEG_C' is a way to write 'unit:DEG_C'.
+
+        Raises ImprintError.
+        """
+        scope, key = parse_key(raw_key)
+        self.add(raw_key, _column_stored(scope, key, value))
+
+    def edit_in_columns(self, index: int, value: str) -> None:
+        """Replace an entry's value from a column view, as add_in_columns writes it.
+
+        Raises ImprintError.
+        """
+        entry = self.md.entries[index]
+        self.edit(index, _column_stored(entry.scope, entry.key, value))
 
     def column_notes(self) -> List[str]:
         """What looks like a slip in the columns as they stand.  Never stored in the file."""
@@ -305,6 +370,12 @@ class MetadataEditor:
             return WINDOW_TITLE
         return "%s%s - %s" % ("*" if self.dirty else "", os.path.basename(self.path),
                               WINDOW_TITLE)
+
+
+def _column_stored(scope: Optional[Tuple[str, str]], key: str, value: str) -> str:
+    """A value typed in a column view as it is stored: a usual field's prefix is added."""
+    field = field_for_key(key) if scope and scope[0] == COLUMN_SCOPE else None
+    return field.stored(value.strip()) if field else value
 
 
 def main(path: Optional[str] = None, debug: bool = False,
