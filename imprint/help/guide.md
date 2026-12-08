@@ -219,8 +219,8 @@ at something the values do not contain:
 imprint add --split / report.docx author="Doe, Jane/Roe, Sam"
 ```
 
-Spaces around each value are dropped. In the window, the Add dialog has a
-"Split at" box that does the same; leave it empty for one value.
+Spaces around each value are dropped. The window has no such shortcut: add
+the values there one at a time.
 
 `dc:title`, `dc:description` and `dc:rights` hold one value each, because the
 programs that read them expect one. They are never split.

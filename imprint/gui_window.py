@@ -23,9 +23,7 @@ class EntryDialog(tk.Toplevel):
 
     With choices, the key can be typed freely, completed with Tab, or picked
     from a list of known keys that narrows as it is typed.  `ask` shows the
-    dialog and returns (key, value), or None if it was cancelled.  With
-    choices the dialog is adding an entry, and also offers to split the value
-    into several; `separator` then holds the text to split at, or "".
+    dialog and returns (key, value), or None if it was cancelled.
     """
 
     def __init__(self, parent, timer: StepTimer, title, key="", value="",
@@ -35,7 +33,6 @@ class EntryDialog(tk.Toplevel):
         self.transient(parent)
         self.timer = timer
         self.result = None
-        self.separator = ""
         self.choices = choices
         self.completer = KeyCompleter(choices or [])
         self.listed: Dict[str, KeyChoice] = {}
@@ -102,23 +99,10 @@ class EntryDialog(tk.Toplevel):
         self.text.grid(row=3, column=1, sticky="nsew", padx=8, pady=4)
         self.text.insert("1.0", value)
         self.rowconfigure(3, weight=1)
-        self.split_var = tk.StringVar()
-        if self.choices is not None:
-            self._build_split_row()
         buttons = ttk.Frame(self)
-        buttons.grid(row=5, column=0, columnspan=2, sticky="e", padx=8, pady=8)
+        buttons.grid(row=4, column=0, columnspan=2, sticky="e", padx=8, pady=8)
         ttk.Button(buttons, text="Cancel", command=self.destroy).pack(side="right", padx=(4, 0))
         ttk.Button(buttons, text="OK", command=self._ok).pack(side="right")
-
-    def _build_split_row(self) -> None:
-        ttk.Label(self, text="Split at").grid(row=4, column=0, sticky="w", padx=8, pady=4)
-        row = ttk.Frame(self)
-        row.grid(row=4, column=1, sticky="ew", padx=8, pady=4)
-        self.split_entry = ttk.Entry(row, textvariable=self.split_var, width=4)
-        self.split_entry.pack(side="left")
-        ttk.Label(row, foreground="#555",
-                  text="Empty: one value.  With , here, sales,finance is added as two values."
-                  ).pack(side="left", padx=(8, 0))
 
     def _centre_over(self, parent) -> None:
         self.update_idletasks()
@@ -210,7 +194,6 @@ class EntryDialog(tk.Toplevel):
 
     def _ok(self):
         self.result = (self.key_var.get().strip(), self.text.get("1.0", "end-1c"))
-        self.separator = self.split_var.get()
         self.destroy()
 
 
@@ -603,13 +586,12 @@ class App(tk.Tk):
         if not self.editor.path:
             return
         self._commit_view()
-        dialog = EntryDialog(self, self.timer, "Add metadata", self._key_start(),
-                             choices=self.editor.key_choices())
-        result = dialog.ask()
+        result = EntryDialog(self, self.timer, "Add metadata", self._key_start(),
+                             choices=self.editor.key_choices()).ask()
         if not result or not result[0]:
             return
         self._apply(self.editor.add_in_columns if self._in_columns() else self.editor.add,
-                    result[0], result[1], dialog.separator)
+                    *result)
 
     def _key_start(self) -> str:
         """What the Add dialog's key begins with: the column selected in a column view."""

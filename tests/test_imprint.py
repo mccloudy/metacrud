@@ -94,12 +94,6 @@ def sha(path):
     return hashlib.sha256(rb(path)).hexdigest()
 
 
-def gui_window_module():
-    """The window's widget module; only called once a window is known to open."""
-    from imprint import gui_window
-    return gui_window
-
-
 class Base(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="imprint-test-")
@@ -2758,43 +2752,6 @@ class WindowLogicTests(Base):
         self.assertEqual(editor.md.get("dc:description"), ["Line one\nLine two"])
         self.assertEqual(editor.md.get("qudt:hasUnit", ("column", "wind")), ["unit:M-PER-SEC"])
         self.assertIn(("dc:description", "Line one / Line two"), editor.rows())
-
-    def test_add_splits_a_value_when_given_a_separator(self):
-        _, editor = self.open()
-        editor.add("keywords", "sales, finance", ",")
-        editor.add("keywords", "tax,audit")
-        editor.add("summary", "One, two", ",")
-        self.assertEqual(editor.md.get("dc:subject"), ["sales", "finance", "tax,audit"])
-        self.assertEqual(editor.md.get("dc:description"), ["One, two"])
-        editor.add_in_columns("column[wind].qudt:hasQuantityKind", "Speed/Velocity", "/")
-        self.assertEqual(editor.md.get("qudt:hasQuantityKind", ("column", "wind")),
-                         ["quantitykind:Speed", "quantitykind:Velocity"])
-
-    def test_splitting_into_nothing_adds_nothing(self):
-        _, editor = self.open()
-        before = editor.rows()
-        editor.add("keywords", " , ", ",")
-        self.assertEqual(editor.rows(), before)
-        self.assertFalse(editor.dirty)
-
-    def test_window_add_dialog_splits_at_the_text_in_its_split_box(self):
-        path, _ = self.open()
-        app = self.open_window(path)
-        dialog = gui_window_module().EntryDialog(app, app.timer, "Add metadata",
-                                                 choices=app.editor.key_choices())
-        dialog.key_var.set("keywords")
-        dialog.text.insert("1.0", "sales,finance")
-        dialog.split_var.set(",")
-        dialog._ok()
-        self.assertEqual(dialog.result, ("keywords", "sales,finance"))
-        self.assertEqual(dialog.separator, ",")
-        app._apply(app.editor.add, dialog.result[0], dialog.result[1], dialog.separator)
-        self.assertEqual(app.editor.md.get("dc:subject"), ["sales", "finance"])
-        editing = gui_window_module().EntryDialog(app, app.timer, "Edit metadata", "dc:title",
-                                                  "A title")
-        self.assertFalse(hasattr(editing, "split_entry"))
-        editing._ok()
-        self.assertEqual(editing.separator, "")
 
     def test_a_refused_key_changes_nothing(self):
         _, editor = self.open()
