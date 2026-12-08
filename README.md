@@ -55,7 +55,10 @@ imprint completion SHELL              a Tab-completion script: bash, zsh or powe
 
 **Help with keys.** You can type any key, but you do not have to remember
 them. In the window, the Add dialog lists the known keys as you type, shows
-what each means, and completes a half-typed key when you press Tab. In the
+what each means, and completes a half-typed key when you press Tab. For a key
+that takes its value from a list (units, quantity kinds, data types, document
+types) the dialog also lists the values, searchable by name, word or symbol;
+one click picks. In the
 main window, resting the mouse on a row, or selecting it, shows what its key
 means. On the
 command line, Tab completes commands, options, keys, and the values of the
@@ -109,7 +112,10 @@ is the list of keys and values that every file has. "Column outline" shows
 each column of the table as a heading with its keys listed beneath it, changed
 with Add, Edit and Delete as in "All entries". "Column form" lists the columns
 and shows the selected one as a form with a box for each key; a box is applied
-when you leave it or press Enter, and an empty box removes the key. Both
+when you leave it or press Enter, and an empty box removes the key. The boxes
+for the unit, the quantity kind and the data type open a list of values to
+pick from, narrowed by what is half typed; any other value can still be
+typed. Both
 always list the four fields and then any other key the column has, and Add
 puts any key on the selected column. Keys and values are shown as stored
 (`qudt:hasUnit`, `unit:DEG_C`); "Short names" shows `Unit` and `DEG_C`

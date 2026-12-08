@@ -5,7 +5,9 @@ A few keys take their value from a fixed list:
     qudt:hasUnit            the QUDT units ("unit:DEG_C"); for a column that
                             has a quantity kind, the units of that kind first
     qudt:hasQuantityKind    the QUDT quantity kinds ("quantitykind:Temperature")
-    csvw:datatype           the data types of CSV on the Web ("decimal")
+    csvw:datatype           the data types of CSV on the Web ("decimal"), which
+                            are written without a prefix; each is described by
+                            the type it stands for ("xsd:decimal")
     dc:type, dcterms:type   the DCMI document types ("dcmitype:Dataset")
 
 This is the only place that says which key takes which values.  Shell
@@ -44,6 +46,17 @@ CSVW_DATATYPES: Tuple[str, ...] = (
     "token", "unsignedByte", "unsignedInt", "unsignedLong", "unsignedShort", "xml",
     "yearMonthDuration",
 )
+# What a data type's name stands for where it is not the XML Schema type of the
+# same name (the same section of the recommendation).
+_DATATYPE_MEANS: Dict[str, str] = {
+    "any": "xsd:anyAtomicType",
+    "binary": "xsd:base64Binary",
+    "datetime": "xsd:dateTime",
+    "number": "xsd:double",
+    "html": "rdf:HTML",
+    "json": "csvw:JSON",
+    "xml": "rdf:XMLLiteral",
+}
 
 @dataclass(frozen=True)
 class ValueChoice:
@@ -85,7 +98,8 @@ def value_choices(key: str, scope: Scope = None,
             return _of_kinds_first(choices, md.get(KIND_KEY, scope))
         return choices
     if key == DATATYPE_KEY:
-        return [ValueChoice(name) for name in CSVW_DATATYPES]
+        return [ValueChoice(name, _DATATYPE_MEANS.get(name, "xsd:" + name))
+                for name in CSVW_DATATYPES]
     return []
 
 

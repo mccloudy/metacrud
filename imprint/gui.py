@@ -20,6 +20,7 @@ from .keys import KeyChoice, complete_key, describe_key, known_keys, matching_ke
 from .model import ImprintError, Metadata, parse_key, format_key, split_scope
 from .registry import write, handler_for
 from .template import Template, TemplateField, load_template
+from .values import ValueChoice, matching_values, value_choices
 
 WINDOW_TITLE = "File metadata"
 # Row ids of template fields the file lacks; stored entries use their index.
@@ -82,6 +83,55 @@ def picked_key(text: str, choice: KeyChoice) -> str:
     if head and not split_scope(choice.key)[0]:
         return head + choice.key
     return choice.key
+
+
+# How much of a description the dialog shows under the key box: about three lines.
+DESCRIPTION_LIMIT = 190
+
+
+def shortened(text: str, limit: int = DESCRIPTION_LIMIT) -> str:
+    """A description cut to a few lines: its first sentences, then " …".
+
+    Text within the limit is returned whole.  Longer text keeps the whole
+    sentences that fit, or whole words where even the first sentence is too long.
+    """
+    if len(text) <= limit:
+        return text
+    sentence_end = text.rfind(". ", 0, limit)
+    if sentence_end >= limit // 3:
+        return text[:sentence_end + 1] + " …"
+    return text[:text.rfind(" ", 0, limit)].rstrip(" ,;:") + " …"
+
+
+# How many values a list in the window shows at once; typing narrows it.
+VALUE_LIST_LIMIT = 200
+# What separates a value from its description on one line of a drop-down list.
+_LINE_GAP = "   "
+
+
+def listed_values(text: str, choices: List[ValueChoice]) -> List[ValueChoice]:
+    """The values to list for the text in a value box.
+
+    Half-typed text narrows the list to what it finds, the closest first.
+    Text that is already one of the values, like an empty box, lists them
+    all, so another can be picked in its place.
+    """
+    typed = text.strip()
+    if any(typed in (choice.value, choice.name()) for choice in choices):
+        return list(choices)
+    return matching_values(typed, choices)
+
+
+def value_line(choice: ValueChoice, short: bool = False) -> str:
+    """A value and what it is on one line of a drop-down list: 'DEG_C   Degree Celsius  (°C)'."""
+    shown = choice.name() if short else choice.value
+    description = choice.description()
+    return shown + _LINE_GAP + description if description else shown
+
+
+def line_value(line: str) -> str:
+    """The value at the start of a line that value_line wrote."""
+    return line.split(_LINE_GAP)[0]
 
 
 def key_description(raw: str, choices: Optional[List[KeyChoice]] = None) -> str:
@@ -240,6 +290,17 @@ class MetadataEditor:
     def key_choices(self) -> List[KeyChoice]:
         """The keys to offer when one is added: the template's, the known ones, the file's."""
         return known_keys(self.template, self.md)
+
+    def value_choices(self, raw_key: str) -> List[ValueChoice]:
+        """The values to offer for a key as the user typed it; none when it takes any text.
+
+        For the unit of a column that has a quantity kind, that kind's units come first.
+        """
+        try:
+            scope, key = parse_key(raw_key)
+        except ImprintError:
+            return []
+        return value_choices(key, scope, self.md)
 
     def has_suggestions(self) -> bool:
         """Whether the template suggests a value for any field the file lacks."""

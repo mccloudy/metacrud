@@ -8,13 +8,18 @@ from tkinter import ttk, messagebox, filedialog
 from typing import Callable, Dict, List, Optional, Tuple
 
 from .gui import (HELP_BUTTONS, HELP_TITLE, MISSING_ROW, MetadataEditor, StepTimer, WINDOW_TITLE,
-                  UNSET_ROW, VIEW_ENTRIES, VIEW_FORM, VIEW_OUTLINE, VIEWS, KeyCompleter,
-                  filter_choices, grouped_choices, key_description, picked_key)
+                  UNSET_ROW, VALUE_LIST_LIMIT, VIEW_ENTRIES, VIEW_FORM, VIEW_OUTLINE, VIEWS,
+                  KeyCompleter, filter_choices, grouped_choices, key_description, listed_values,
+                  picked_key, shortened)
 from .gui_columns import ColumnForm, ColumnOutline
 from .guide import help_text
 from .keys import KeyChoice
 from .model import ImprintError
 from .template import Template, TemplateField
+from .values import ValueChoice
+
+# Given a key as typed, the values to offer for it.
+ValuesOf = Callable[[str], List[ValueChoice]]
 
 
 
@@ -24,21 +29,40 @@ class EntryDialog(tk.Toplevel):
     With choices, the key can be typed freely, completed with Tab, or picked
     from a list of known keys that narrows as it is typed.  `ask` shows the
     dialog and returns (key, value), or None if it was cancelled.
+
+    With `values_of`, a key that takes its value from a list shows that list
+    under the value box.  It narrows as the value is typed and one click puts
+    a value in the box; any other text can still be typed.  The value box is
+    one line high for such a key and several for any other.
+
+    A long description of the key is cut to a few lines; resting the mouse on
+    it shows the whole of it.
     """
 
+    # The height of the value box in lines: for free text, and for a value from a list.
+    TEXT_LINES = 6
+    LISTED_VALUE_LINES = 1
+
     def __init__(self, parent, timer: StepTimer, title, key="", value="",
-                 choices: Optional[List[KeyChoice]] = None):
+                 choices: Optional[List[KeyChoice]] = None,
+                 values_of: Optional[ValuesOf] = None):
         super().__init__(parent)
         self.title(title)
         self.transient(parent)
         self.timer = timer
         self.result = None
         self.choices = choices
+        self.values_of = values_of
         self.completer = KeyCompleter(choices or [])
         self.listed: Dict[str, KeyChoice] = {}
+        # The values offered for the key in the box, and the rows that show them.
+        self.offered: List[ValueChoice] = []
+        self.listed_values: Dict[str, ValueChoice] = {}
         self.columnconfigure(1, weight=1)
         self.key_var = tk.StringVar(value=key)
         self.description = tk.StringVar()
+        # The description in full; the dialog shows it shortened.
+        self.full_description = ""
         self._build_key_row()
         if choices is not None:
             self._build_key_list()
@@ -87,22 +111,42 @@ class EntryDialog(tk.Toplevel):
         scroll.grid(row=0, column=1, sticky="ns")
         self.key_list.bind("<<TreeviewSelect>>", lambda e: self._describe_selected())
         self.key_list.bind("<Return>", lambda e: self._pick())
-        self.key_list.bind("<Double-1>", lambda e: self._pick())
+        self.key_list.bind("<ButtonRelease-1>", lambda e: self._pick())
 
     def _build_value_rows(self, value: str) -> None:
         # A fixed height, so the dialog does not change size as the text changes.
-        tk.Label(self, textvariable=self.description, foreground="#555", height=3,
-                 anchor="nw", justify="left", wraplength=470).grid(
-            row=2, column=1, sticky="ew", padx=8, pady=(4, 0))
+        label = tk.Label(self, textvariable=self.description, foreground="#555", height=3,
+                         anchor="nw", justify="left", wraplength=470)
+        label.grid(row=2, column=1, sticky="ew", padx=8, pady=(4, 0))
+        self.description_note = HoverNote(label, self._cut_description)
         ttk.Label(self, text="Value").grid(row=3, column=0, sticky="nw", padx=8, pady=4)
-        self.text = tk.Text(self, width=60, height=6, wrap="word")
+        self.text = tk.Text(self, width=60, height=self.TEXT_LINES, wrap="word")
         self.text.grid(row=3, column=1, sticky="nsew", padx=8, pady=4)
         self.text.insert("1.0", value)
-        self.rowconfigure(3, weight=1)
+        self.text.bind("<KeyRelease>", lambda e: self._list_values())
+        self.value_frame = self._build_value_list()
         buttons = ttk.Frame(self)
-        buttons.grid(row=4, column=0, columnspan=2, sticky="e", padx=8, pady=8)
+        buttons.grid(row=5, column=0, columnspan=2, sticky="e", padx=8, pady=8)
         ttk.Button(buttons, text="Cancel", command=self.destroy).pack(side="right", padx=(4, 0))
         ttk.Button(buttons, text="OK", command=self._ok).pack(side="right")
+
+    def _build_value_list(self) -> ttk.Frame:
+        """The list of values, put on show only for a key that takes its value from one."""
+        frame = ttk.Frame(self)
+        frame.columnconfigure(0, weight=1)
+        self.value_list = ttk.Treeview(frame, columns=("what",), show="tree", height=6,
+                                       selectmode="browse")
+        self.value_list.column("#0", width=220, stretch=False)
+        self.value_list.column("what", width=260)
+        scroll = ttk.Scrollbar(frame, orient="vertical", command=self.value_list.yview)
+        self.value_list.configure(yscrollcommand=scroll.set)
+        self.value_list.grid(row=0, column=0, sticky="nsew")
+        scroll.grid(row=0, column=1, sticky="ns")
+        self.value_list.bind("<Return>", lambda e: self._pick_value())
+        self.value_list.bind("<ButtonRelease-1>", lambda e: self._pick_value())
+        # A line of the list may be too narrow for what the value is.
+        self.value_note = RowTooltip(self.value_list, self._value_description)
+        return frame
 
     def _centre_over(self, parent) -> None:
         self.update_idletasks()
@@ -122,7 +166,8 @@ class EntryDialog(tk.Toplevel):
 
     def _key_changed(self) -> None:
         """Show what is known about the typed key, and the choices that match it."""
-        self.description.set(key_description(self.key_var.get(), self.choices))
+        self._describe(key_description(self.key_var.get(), self.choices))
+        self._offer_values()
         if self.choices is None:
             return
         self.key_list.delete(*self.key_list.get_children())
@@ -154,7 +199,7 @@ class EntryDialog(tk.Toplevel):
     def _describe_selected(self) -> None:
         choice = self._selected_choice()
         if choice is not None:
-            self.description.set(choice.description())
+            self._describe(choice.description())
 
     def _complete(self) -> str:
         """Tab in the key box: complete the key, or step to the next match.
@@ -189,6 +234,63 @@ class EntryDialog(tk.Toplevel):
         choice = self._selected_choice()
         if choice is not None:
             self.key_var.set(picked_key(self.key_var.get(), choice))
+            self.text.focus_set()
+        return "break"
+
+    def _describe(self, text: str) -> None:
+        """Show a description under the key box, cut short if it is long."""
+        self.full_description = text
+        self.description.set(shortened(text))
+
+    def _cut_description(self) -> str:
+        """The whole description when the dialog shows only part of it, otherwise nothing."""
+        cut = self.description.get() != self.full_description
+        return self.full_description if cut else ""
+
+    def _value_description(self, row: str) -> str:
+        """A listed value and what it is, in full."""
+        choice = self.listed_values.get(row)
+        if choice is None or not choice.description():
+            return ""
+        return "%s  %s" % (choice.value, choice.description())
+
+    def _offer_values(self) -> None:
+        """Show the value list if the key in the box takes its value from one.
+
+        Such a value is a single name, so the value box shrinks to one line and
+        the list takes the room; for any other key the box is several lines.
+        """
+        self.offered = self.values_of(self.key_var.get()) if self.values_of else []
+        if self.offered:
+            self.value_frame.grid(row=4, column=1, sticky="nsew", padx=8, pady=(0, 4))
+            self.text.configure(height=self.LISTED_VALUE_LINES)
+        else:
+            self.value_frame.grid_remove()
+            self.text.configure(height=self.TEXT_LINES)
+        self.rowconfigure(3, weight=0 if self.offered else 1)
+        self.rowconfigure(4, weight=1 if self.offered else 0)
+        self._list_values()
+
+    def _list_values(self) -> None:
+        """List the offered values that the text in the value box finds."""
+        self.value_list.delete(*self.value_list.get_children())
+        self.listed_values = {}
+        found = listed_values(self.text.get("1.0", "end-1c"), self.offered)
+        for choice in found[:VALUE_LIST_LIMIT]:
+            row = self.value_list.insert("", "end", text=choice.value,
+                                         values=(choice.description(),))
+            self.listed_values[row] = choice
+        if len(found) > VALUE_LIST_LIMIT:
+            self.value_list.insert("", "end", text="(%d more: type to narrow the list)"
+                                   % (len(found) - VALUE_LIST_LIMIT))
+
+    def _pick_value(self) -> str:
+        """Put the value selected in the list into the value box."""
+        selection = self.value_list.selection()
+        choice = self.listed_values.get(selection[0]) if selection else None
+        if choice is not None:
+            self.text.delete("1.0", "end")
+            self.text.insert("1.0", choice.value)
             self.text.focus_set()
         return "break"
 
@@ -242,25 +344,82 @@ class HelpWindow(tk.Toplevel):
         self.text.xview_moveto(0)
 
 
-class RowTooltip:
-    """A small window by the pointer that describes the table row the mouse rests on.
+class Tooltip:
+    """A small window by the pointer that shows a few lines about what the mouse rests on.
 
-    It appears once the pointer has stayed on one row for a moment, and goes
-    when the pointer moves to another row or `hide` is called.  Rows with no
-    description show nothing.
+    It appears once the pointer has stayed put for a moment.  The subclasses
+    say what counts as staying put and what the text is.
     """
 
     DELAY_MS = 600
     # How far below and to the right of the pointer the window is placed.
     OFFSET = (14, 18)
 
-    def __init__(self, tree: ttk.Treeview, describe: Callable[[str], str]) -> None:
-        self.tree = tree
-        self.describe = describe
-        self.row = ""
+    def __init__(self, widget) -> None:
+        self.widget = widget
         self.pending: Optional[str] = None
         self.window: Optional[tk.Toplevel] = None
         self.text = tk.StringVar()
+
+    def show_soon(self) -> None:
+        """Call `show` once the pointer has rested for a moment."""
+        self.pending = self.widget.after(self.DELAY_MS, self.show)
+
+    def show(self) -> None:
+        """Show the text by the pointer; a subclass decides what it is."""
+        raise NotImplementedError
+
+    def show_text(self, text: str) -> None:
+        """Put the window by the pointer with this text; empty text shows nothing."""
+        self.pending = None
+        if not text:
+            return
+        if self.window is None:
+            self.window = self._build()
+        self.text.set(text)
+        x, y = self.widget.winfo_pointerxy()
+        self.window.geometry("+%d+%d" % (x + self.OFFSET[0], y + self.OFFSET[1]))
+        self.window.deiconify()
+        self.window.lift()
+
+    def hide(self) -> None:
+        """Take the window away and stop waiting to show it."""
+        if self.pending is not None:
+            self.widget.after_cancel(self.pending)
+            self.pending = None
+        if self.window is not None:
+            self.window.withdraw()
+
+    def visible(self) -> bool:
+        """Whether the window is on screen."""
+        return self.window is not None and self.window.state() == "normal"
+
+    def _build(self) -> tk.Toplevel:
+        window = tk.Toplevel(self.widget)
+        window.withdraw()
+        # No title bar or border from the window manager: it is only a label.
+        window.overrideredirect(True)
+        tk.Label(window, textvariable=self.text, justify="left", wraplength=420,
+                 background="#ffffe0", foreground="#000", relief="solid", borderwidth=1,
+                 padx=6, pady=4).pack()
+        return window
+
+
+class RowTooltip(Tooltip):
+    """Describes the row of a list or table that the mouse rests on.
+
+    It goes when the pointer moves to another row or `hide` is called.  Rows
+    with no description show nothing.
+    """
+
+    def __init__(self, tree: ttk.Treeview, describe: Callable[[str], str]) -> None:
+        super().__init__(tree)
+        self.tree = tree
+        self.describe = describe
+        self.row = ""
+        tree.bind("<Motion>", self.pointer_moved)
+        for event in ("<Leave>", "<ButtonPress>", "<KeyPress>"):
+            tree.bind(event, lambda e: self.hide(), add="+")
 
     def pointer_moved(self, event) -> None:
         """Follow the pointer: start waiting when it enters a row."""
@@ -270,44 +429,31 @@ class RowTooltip:
         self.hide()
         self.row = row
         if row:
-            self.pending = self.tree.after(self.DELAY_MS, self.show)
+            self.show_soon()
 
     def show(self) -> None:
         """Show the description of the row the pointer is on, if it has one."""
-        self.pending = None
-        text = self.describe(self.row) if self.row else ""
-        if not text:
-            return
-        if self.window is None:
-            self.window = self._build()
-        self.text.set(text)
-        x, y = self.tree.winfo_pointerxy()
-        self.window.geometry("+%d+%d" % (x + self.OFFSET[0], y + self.OFFSET[1]))
-        self.window.deiconify()
-        self.window.lift()
+        self.show_text(self.describe(self.row) if self.row else "")
 
     def hide(self) -> None:
         """Take the description away and stop waiting to show one."""
-        if self.pending is not None:
-            self.tree.after_cancel(self.pending)
-            self.pending = None
+        super().hide()
         self.row = ""
-        if self.window is not None:
-            self.window.withdraw()
 
-    def visible(self) -> bool:
-        """Whether the description is on screen."""
-        return self.window is not None and self.window.state() == "normal"
 
-    def _build(self) -> tk.Toplevel:
-        window = tk.Toplevel(self.tree)
-        window.withdraw()
-        # No title bar or border from the window manager: it is only a label.
-        window.overrideredirect(True)
-        tk.Label(window, textvariable=self.text, justify="left", wraplength=420,
-                 background="#ffffe0", foreground="#000", relief="solid", borderwidth=1,
-                 padx=6, pady=4).pack()
-        return window
+class HoverNote(Tooltip):
+    """Shows a widget's fuller text while the mouse rests on it; nothing when there is none."""
+
+    def __init__(self, widget, describe: Callable[[], str]) -> None:
+        super().__init__(widget)
+        self.describe = describe
+        widget.bind("<Enter>", lambda e: self.show_soon())
+        for event in ("<Leave>", "<ButtonPress>"):
+            widget.bind(event, lambda e: self.hide(), add="+")
+
+    def show(self) -> None:
+        """Show the fuller text, if there is any."""
+        self.show_text(self.describe())
 
 
 class App(tk.Tk):
@@ -377,11 +523,7 @@ class App(tk.Tk):
         tree.bind("<Double-1>", lambda e: self.edit())
         tree.bind("<Delete>", lambda e: self.delete())
         tree.bind("<<TreeviewSelect>>", lambda e: self._describe_selected())
-        tooltip = RowTooltip(tree, self.editor.row_description)
-        tree.bind("<Motion>", tooltip.pointer_moved)
-        for event in ("<Leave>", "<ButtonPress>", "<KeyPress>"):
-            tree.bind(event, lambda e: tooltip.hide(), add="+")
-        return tooltip
+        return RowTooltip(tree, self.editor.row_description)
 
     def _short_changed(self) -> None:
         """Show the column views the other way, keeping what was typed."""
@@ -587,7 +729,8 @@ class App(tk.Tk):
             return
         self._commit_view()
         result = EntryDialog(self, self.timer, "Add metadata", self._key_start(),
-                             choices=self.editor.key_choices()).ask()
+                             choices=self.editor.key_choices(),
+                             values_of=self.editor.value_choices).ask()
         if not result or not result[0]:
             return
         self._apply(self.editor.add_in_columns if self._in_columns() else self.editor.add,
@@ -612,20 +755,22 @@ class App(tk.Tk):
         if index is None:
             return
         key, value = self.editor.rows()[index][0], self.editor.md.entries[index].value
-        result = EntryDialog(self, self.timer, "Edit metadata", key, value).ask()
+        result = EntryDialog(self, self.timer, "Edit metadata", key, value,
+                             values_of=self.editor.value_choices).ask()
         if result:
             self._apply(self.editor.edit_in_columns if self._in_columns() else self.editor.edit,
                         index, result[1])
 
     def _set_unset(self, key: str):
         """Ask for the value of a usual field that a column has none for."""
-        result = EntryDialog(self, self.timer, "Set metadata", key).ask()
+        result = EntryDialog(self, self.timer, "Set metadata", key,
+                             values_of=self.editor.value_choices).ask()
         if result and result[1].strip():
             self._apply(self.editor.add_in_columns, key, result[1])
 
     def _fill(self, field: TemplateField):
         result = EntryDialog(self, self.timer, "Set metadata", field.label(),
-                             field.suggestion).ask()
+                             field.suggestion, values_of=self.editor.value_choices).ask()
         if result:
             self._apply(self.editor.fill, field, result[1])
 

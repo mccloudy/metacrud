@@ -21,7 +21,7 @@ The application code. Standard library only.
 | `vocabularies/` | The bundled indexes, one JSON file per prefix; generated, not edited by hand. Also `UCUM-LICENSE.md`, the licence of the units' UCUM codes |
 | `cli.py` | The `imprint` command |
 | `gui.py` | The window's entry point (`imprint gui`) and its editing logic, which needs no Tkinter |
-| `gui_columns.py` | The window's two views of a table's columns: the outline and the form |
+| `gui_columns.py` | The window's two views of a table's columns: the outline and the form, whose unit, kind and type boxes are drop-down lists |
 | `gui_window.py` | The window's Tkinter widgets, including the help window and the tooltip that describes a row |
 | `handlers/` | One module per format family; see its README |
 
@@ -143,8 +143,8 @@ imprint.value_choices("qudt:hasUnit", ("column", "air_temp"), md)   # gets its u
 ```
 
 A value that is on no list is still accepted. `values.py` is the only place
-that says which key takes which values; shell completion and `imprint terms`
-ask there.
+that says which key takes which values; shell completion, `imprint terms` and
+the window's value lists ask there.
 
 `known_keys` also takes a template and a file's metadata, whose keys are then
 offered too. None of this restricts what can be stored: a key that is not
