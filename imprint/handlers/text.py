@@ -84,6 +84,14 @@ def _iter_lines(rest: bytes, enc: str, limit: int) -> List[_Line]:
     return out
 
 
+def _decode_start(raw: bytes, enc: str) -> str:
+    """Decode the start of a file's text; a character cut off at the end is left out."""
+    try:
+        return codecs.getincrementaldecoder(enc)().decode(raw)
+    except UnicodeDecodeError:
+        return raw.decode("latin-1")
+
+
 class _Located:
     """Where the block is (or would go) in a file."""
     def __init__(self):
@@ -266,6 +274,12 @@ class CsvHandler(CommentBlockHandler):
     description = "Delimited data (CSV, TSV)"
     extensions = (".csv", ".tsv", ".tab")
     storage = "comment block above the header row"
+
+    def table_head(self, data: bytes, limit: int) -> str:
+        """The start of the table itself: the text below the block, `limit` bytes at most."""
+        loc = self._locate(data)
+        start = loc.block[1] if loc.block else loc.insert_at
+        return _decode_start(loc.rest[start:start + limit], loc.enc)
 
 
 # name, description, comment marker, extensions, file names, preamble rules

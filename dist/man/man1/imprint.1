@@ -2,7 +2,7 @@
 .SH NAME
 imprint \- embed key\-value metadata inside files
 .SH "SYNOPSIS"
-\fBimprint list\fR [\-\-json] [\-\-template [NAME]] FILE
+\fBimprint list\fR [\-\-flat] [\-\-json] [\-\-template [NAME]] FILE
 .br
 \fBimprint get\fR FILE KEY
 .br
@@ -13,6 +13,10 @@ imprint \- embed key\-value metadata inside files
 \fBimprint delete\fR [\-\-backup] FILE KEY ...
 .br
 \fBimprint clear\fR [\-\-backup] FILE
+.br
+\fBimprint column\fR [\-\-backup] FILE NAME [FIELD=VALUE ...]
+.br
+\fBimprint columns\fR [\-\-json] FILE
 .br
 \fBimprint prefix\fR [\-\-backup] [\-\-remove NAME] FILE [NAME=IRI ...]
 .br
@@ -55,10 +59,13 @@ Show a short description of imprint, or of the command it follows, and stop.
 \fB\-\-version\fR
 Print the version of imprint.
 .SH "COMMANDS"
-.SS "imprint list [\-\-json] [\-\-template [NAME]] FILE"
+.SS "imprint list [\-\-flat] [\-\-json] [\-\-template [NAME]] FILE"
 Show all metadata in a file.
 Also typed as \fBimprint ls\fR.
 .PP
+.TP
+\fB\-\-flat\fR
+Show each entry on one line, with its part written in front of the key.
 .TP
 \fB\-\-json\fR
 Output JSON.
@@ -98,6 +105,18 @@ Remove all metadata.
 .TP
 \fB\-\-backup\fR
 Keep the original as FILE.bak.
+.SS "imprint column [\-\-backup] FILE NAME [FIELD=VALUE ...]"
+Describe one column of a CSV or TSV table.
+.PP
+.TP
+\fB\-\-backup\fR
+Keep the original as FILE.bak.
+.SS "imprint columns [\-\-json] FILE"
+List the columns of a CSV or TSV table and their descriptions.
+.PP
+.TP
+\fB\-\-json\fR
+Output JSON.
 .SS "imprint prefix [\-\-backup] [\-\-remove NAME] FILE [NAME=IRI ...]"
 List or declare namespace prefixes.
 .PP
@@ -187,13 +206,15 @@ imprint add report.docx keywords=sales keywords=finance
 .fi
 .RE
 .PP
-Say what unit a column of a table is in, after finding the unit's name:
+Say what unit a column of a table is in, after finding the unit's name, then
+show the table's columns:
 .PP
 .PP
 .RS 4
 .nf
 imprint terms unit | grep \-F "[m/s]"
-imprint set weather.csv "column[wind_speed].qudt:hasUnit=unit:M\-PER\-SEC"
+imprint column weather.csv wind_speed unit=M\-PER\-SEC
+imprint columns weather.csv
 .fi
 .RE
 .PP

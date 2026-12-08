@@ -219,6 +219,9 @@ sheet[Summary].dc:description = Totals by month
 column's heading exactly as it appears in the file. Put quotes round the whole
 `key=value` on the command line, so the brackets reach imprint untouched.
 
+For the columns of a CSV or TSV table there is a shorter way, `imprint
+column`, which writes these keys for you. The next section uses it.
+
 ## 7. A data table with units, start to finish
 
 `weather.csv` has four columns: `timestamp`, `air_temp`, `wind_speed` and
@@ -247,22 +250,64 @@ to store is still the name.
 
 ```console
 $ imprint set weather.csv title="Station 12 weather observations" author="Jane Doe"
-$ imprint set weather.csv "column[air_temp].qudt:hasUnit=unit:DEG_C" "column[air_temp].dc:description=Air temperature at 2 m"
-$ imprint set weather.csv "column[wind_speed].qudt:hasUnit=unit:M-PER-SEC" "column[pressure].qudt:hasUnit=unit:HectoPA"
-$ imprint set weather.csv "column[air_temp].csvw:datatype=decimal"
+$ imprint column weather.csv air_temp unit=DEG_C desc="Air temperature at 2 m" type=decimal
+$ imprint column weather.csv wind_speed unit=M-PER-SEC
 ```
 
-**Check it.**
+`imprint column` takes the file, the column's heading, and up to four fields:
+
+| Field | Holds | Stored under |
+|---|---|---|
+| `unit` | a QUDT unit, such as `DEG_C` | `qudt:hasUnit` |
+| `kind` | a QUDT quantity kind, such as `Temperature` | `qudt:hasQuantityKind` |
+| `type` | the kind of value, such as `decimal` | `csvw:datatype` |
+| `desc` | a description in words | `dc:description` |
+
+A field given with nothing after the `=` is removed. Anything else about a
+column is written with `imprint set` and the full key, as in section 6.
+
+A slip is stored as typed, and imprint says so. The note is printed for you;
+it is not written into the file. Here the unit's name has the wrong capital
+letter, so the command is given again with the right one:
+
+```console
+$ imprint column weather.csv pressure unit=HectoPa
+imprint: note: unit:HectoPa is not a unit term; did you mean unit:HectoPA?
+$ imprint column weather.csv pressure unit=HectoPA
+```
+
+The same happens for a column the header row does not have.
+
+**Check it.** `imprint columns` shows every column of the table and what is
+known about it:
+
+```console
+$ imprint columns weather.csv
+Column      Unit            Kind  Type     Description
+timestamp
+air_temp    unit:DEG_C            decimal  Air temperature at 2 m
+wind_speed  unit:M-PER-SEC
+pressure    unit:HectoPA
+```
+
+`imprint list` shows everything in the file. What describes a part of the
+file is gathered under that part:
 
 ```console
 $ imprint list weather.csv
-dc:title                         Station 12 weather observations
-dc:creator                       Jane Doe
-column[air_temp].qudt:hasUnit    unit:DEG_C
-column[air_temp].dc:description  Air temperature at 2 m
-column[wind_speed].qudt:hasUnit  unit:M-PER-SEC
-column[pressure].qudt:hasUnit    unit:HectoPA
-column[air_temp].csvw:datatype   decimal
+dc:title    Station 12 weather observations
+dc:creator  Jane Doe
+
+column[air_temp]
+  qudt:hasUnit    unit:DEG_C
+  dc:description  Air temperature at 2 m
+  csvw:datatype   decimal
+
+column[wind_speed]
+  qudt:hasUnit    unit:M-PER-SEC
+
+column[pressure]
+  qudt:hasUnit    unit:HectoPA
 ```
 
 **Hand it to other software.** `export` writes the same facts in Turtle, a
@@ -288,6 +333,9 @@ $ imprint export weather.csv
         qudt:hasUnit unit:HectoPA ]
     ) ] .
 ```
+
+`imprint list weather.csv --flat` prints one entry on each line with the full
+key, `column[air_temp].qudt:hasUnit`, which is easier for a script to read.
 
 A note on what `column[air_temp].qudt:hasUnit` means. In QUDT's own model a
 unit belongs to a single measured quantity: this reading, with this number, in
@@ -363,13 +411,19 @@ Give the template's path to see what a file lacks:
 
 ```console
 $ imprint list weather.csv --template team.template
-dc:title                         Station 12 weather observations
-dc:creator                       Jane Doe
-column[air_temp].qudt:hasUnit    unit:DEG_C
-column[air_temp].dc:description  Air temperature at 2 m
-column[wind_speed].qudt:hasUnit  unit:M-PER-SEC
-column[pressure].qudt:hasUnit    unit:HectoPA
-column[air_temp].csvw:datatype   decimal
+dc:title    Station 12 weather observations
+dc:creator  Jane Doe
+
+column[air_temp]
+  qudt:hasUnit    unit:DEG_C
+  dc:description  Air temperature at 2 m
+  csvw:datatype   decimal
+
+column[wind_speed]
+  qudt:hasUnit    unit:M-PER-SEC
+
+column[pressure]
+  qudt:hasUnit    unit:HectoPA
 
 Not set (template team.template):
   dc:description
@@ -389,17 +443,23 @@ dc:rights = CC BY 4.0
 dcterms:license = https://creativecommons.org/licenses/by/4.0/
 acme:reviewed = no
 $ imprint list weather.csv --template team.template
-dc:title                         Station 12 weather observations
-dc:creator                       Jane Doe
-column[air_temp].qudt:hasUnit    unit:DEG_C
-column[air_temp].dc:description  Air temperature at 2 m
-column[wind_speed].qudt:hasUnit  unit:M-PER-SEC
-column[pressure].qudt:hasUnit    unit:HectoPA
-column[air_temp].csvw:datatype   decimal
-dc:publisher                     Example Weather Service
-dc:rights                        CC BY 4.0
-dcterms:license                  https://creativecommons.org/licenses/by/4.0/
-acme:reviewed                    no
+dc:title         Station 12 weather observations
+dc:creator       Jane Doe
+dc:publisher     Example Weather Service
+dc:rights        CC BY 4.0
+dcterms:license  https://creativecommons.org/licenses/by/4.0/
+acme:reviewed    no
+
+column[air_temp]
+  qudt:hasUnit    unit:DEG_C
+  dc:description  Air temperature at 2 m
+  csvw:datatype   decimal
+
+column[wind_speed]
+  qudt:hasUnit    unit:M-PER-SEC
+
+column[pressure]
+  qudt:hasUnit    unit:HectoPA
 
 Not set (template team.template):
   dc:description
@@ -523,11 +583,14 @@ described.
 
 ```text
 imprint list   FILE [--template [NAME]]   show all, and what a template lacks
+imprint list   FILE --flat                one entry on each line, full keys
 imprint get    FILE KEY                   print one key's values
 imprint set    FILE KEY=VALUE ...         write, replacing
 imprint add    FILE KEY=VALUE ...         write, keeping what is there
 imprint delete FILE KEY ...               remove keys
 imprint clear  FILE                       remove everything
+imprint column FILE NAME [FIELD=VALUE ...]   describe a column of a table
+imprint columns FILE                      the columns of a table
 imprint prefix FILE [NAME=ADDRESS ...]    list or declare prefixes
 imprint apply  FILE [--template NAME]     write a template's suggested values
 imprint copy   SOURCE TARGET              copy from one file to another

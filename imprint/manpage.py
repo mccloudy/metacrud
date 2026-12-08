@@ -69,11 +69,13 @@ Add two keywords, keeping the ones already there:
 imprint add report.docx keywords=sales keywords=finance
 ```
 
-Say what unit a column of a table is in, after finding the unit's name:
+Say what unit a column of a table is in, after finding the unit's name, then
+show the table's columns:
 
 ```text
 imprint terms unit | grep -F "[m/s]"
-imprint set weather.csv "column[wind_speed].qudt:hasUnit=unit:M-PER-SEC"
+imprint column weather.csv wind_speed unit=M-PER-SEC
+imprint columns weather.csv
 ```
 
 See which fields of a template a file still lacks:

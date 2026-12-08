@@ -12,6 +12,7 @@ The application code. Standard library only.
 | `vocabulary.py` | The bundled vocabularies: what the terms of Dublin Core, CSV on the Web and QUDT are |
 | `guide.py` | The built-in help: reads the guide, the worked examples and the starter template, and turns their Markdown into plain text for the terminal |
 | `help/` | Those texts: `guide.md`, `examples.md`, `starter.template` |
+| `columns.py` | Columns of a CSV or TSV table: reading the header row, and describing a column by four short field names |
 | `keys.py` | Known keys: the ones to offer, what each means, completing a half-typed key, and the likely intended key for a near miss |
 | `manpage.py` | The Linux manual pages `imprint(1)`, `imprint-guide(7)` and `imprint-examples(7)`, generated from the command-line parser and the help documents |
 | `completion.py` | Shell completion: what Tab offers for a half-typed command (`imprint complete`), and the scripts for bash, zsh and PowerShell |
@@ -51,6 +52,26 @@ for entry in imprint.read("report.pdf").entries:
 
 `imprint.parse_key("title")` turns what a user types into `(scope, key)`,
 resolving aliases and bare names.
+
+The columns of a CSV or TSV table can be described by short field names
+(`unit`, `kind`, `type`, `desc`; the table is `imprint.COLUMN_FIELDS`):
+
+```python
+header = imprint.column_names("weather.csv")       # the headings of the header row
+md = imprint.read("weather.csv")
+notes = imprint.set_column_fields(md, "air_temp", {"unit": "DEG_C", "type": "decimal"},
+                                  header)
+imprint.write("weather.csv", md)
+for note in notes:                                 # an unknown unit or column: stored, and
+    print(note)                                    # reported here, never in the file
+
+for column in imprint.describe_columns(md, header):
+    print(column.name, column.in_header, column.text("unit"), column.other_keys)
+```
+
+`Metadata.by_scope()` gives the entries grouped by the part of the file they
+describe, and `imprint.format_scope(("column", "air_temp"))` writes a part as
+it appears in a key.
 
 Templates say which fields a file should have:
 

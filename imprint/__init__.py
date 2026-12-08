@@ -7,8 +7,9 @@ Public API:
     from imprint import help_text, help_topics
     from imprint import known_keys, describe_key, complete_key, suggest_key, KeyChoice
     from imprint import completion_script
+    from imprint import column_names, describe_columns, set_column_fields, COLUMN_FIELDS
 """
-from .model import Metadata, Entry, ImprintError, parse_key, format_key
+from .model import Metadata, Entry, ImprintError, parse_key, format_key, format_scope
 from .registry import handler_for, read, write, supported_formats
 from .template import Template, TemplateField, load_template
 from .vocabulary import (PartLicence, Term, Vocabulary, find_term, load_vocabulary, ucum_licence_text,
@@ -16,15 +17,20 @@ from .vocabulary import (PartLicence, Term, Vocabulary, find_term, load_vocabula
 from .guide import help_text, help_topics
 from .keys import KeyChoice, complete_key, describe_key, known_keys, suggest_key
 from .completion import completion_script
+from .columns import (COLUMN_FIELDS, ColumnDescription, ColumnField, column_names, column_note,
+                      describe_columns, is_table, set_column_fields)
 
 __version__ = "1.2.0"
 __all__ = [
-    "Metadata", "Entry", "ImprintError", "parse_key", "format_key",
+    "Metadata", "Entry", "ImprintError", "parse_key", "format_key", "format_scope",
     "handler_for", "read", "write", "supported_formats",
     "Template", "TemplateField", "load_template",
     "PartLicence", "Term", "Vocabulary", "find_term", "load_vocabulary", "vocabulary_names",
     "ucum_licence_text",
     "help_text", "help_topics",
     "KeyChoice", "complete_key", "describe_key", "known_keys", "suggest_key",
-    "completion_script", "__version__",
+    "completion_script",
+    "COLUMN_FIELDS", "ColumnDescription", "ColumnField", "column_names", "column_note",
+    "describe_columns", "is_table", "set_column_fields",
+    "__version__",
 ]

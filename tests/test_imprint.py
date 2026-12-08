@@ -28,7 +28,7 @@ FIXTURES = os.path.join(ROOT, "tests", "fixtures")
 EXAMPLES = os.path.join(ROOT, "docs", "examples")
 
 import imprint                                    # noqa: E402
-from imprint import Metadata, ImprintError, parse_key   # noqa: E402
+from imprint import Metadata, ImprintError, format_key, parse_key   # noqa: E402
 from imprint.cli import main as cli               # noqa: E402
 from imprint import export, xmp                   # noqa: E402
 from imprint import gui, load_template, Template, TemplateField   # noqa: E402
@@ -134,6 +134,25 @@ class ModelTests(unittest.TestCase):
         for bad in ("has space", "1abc", "a:b:c", ""):
             with self.assertRaises(ImprintError):
                 parse_key(bad)
+
+    def test_scope_formatting_and_grouping(self):
+        self.assertEqual(imprint.format_scope(("column", "air_temp")), "column[air_temp]")
+        self.assertEqual(imprint.format_scope(("column", "a ] b")), r"column[a \] b]")
+        self.assertEqual(format_key(("column", "a ] b"), "dc:title"), r"column[a \] b].dc:title")
+        md = Metadata()
+        self.assertEqual(md.by_scope(), [])
+        md.set("qudt:hasUnit", ["unit:DEG_C"], ("column", "air_temp"))
+        md.set("dc:description", ["Totals"], ("sheet", "Summary"))
+        md.set("dc:title", ["Weather"])
+        md.set("dc:description", ["Air"], ("column", "air_temp"))
+        groups = md.by_scope()
+        self.assertEqual([scope for scope, _ in groups],
+                         [None, ("column", "air_temp"), ("sheet", "Summary")])
+        self.assertEqual([entry.key for entry in groups[1][1]],
+                         ["qudt:hasUnit", "dc:description"])
+        self.assertEqual(sum(len(entries) for _, entries in groups), len(md.entries))
+        md.delete("dc:title")
+        self.assertEqual(md.by_scope()[0][0], ("column", "air_temp"))
 
     def test_lines_round_trip(self):
         md = Metadata()
@@ -751,6 +770,11 @@ class CliTests(Base):
             (["delete", "f", "a", "b"], {"keys": ["a", "b"], "backup": False}),
             (["rm", "f", "a"], {"keys": ["a"]}),
             (["clear", "f", "--backup"], {"backup": True}),
+            (["list", "f", "--flat"], {"flat": True, "json": False}),
+            (["column", "f", "air_temp"], {"name": "air_temp", "fields": [], "backup": False}),
+            (["column", "f", "air_temp", "unit=DEG_C", "desc=Air", "--backup"],
+             {"name": "air_temp", "fields": ["unit=DEG_C", "desc=Air"], "backup": True}),
+            (["columns", "f", "--json"], {"command": "columns", "file": "f", "json": True}),
             (["prefix", "f", "--remove", "ex"], {"pairs": [], "remove": ["ex"]}),
             (["copy", "a", "b"], {"source": "a", "target": "b", "backup": False}),
             (["export", "f"], {"format": "turtle"}),
@@ -773,9 +797,348 @@ class CliTests(Base):
 
     def test_read_only_commands_have_no_backup_option(self):
         parser = build_parser()
-        for argv in (["list", "f"], ["get", "f", "key"], ["export", "f"]):
+        for argv in (["list", "f"], ["get", "f", "key"], ["export", "f"], ["columns", "f"]):
             with self.subTest(command=argv[0]):
                 self.assertNotIn("backup", vars(parser.parse_args(argv)))
+
+
+class ColumnTests(Base):
+    """Columns of a table: the header row, the four fields, the notes and the commands."""
+
+    HEADER = ["timestamp", "air_temp", "wind_speed", "pressure"]
+
+    def table(self, data, name="table.csv"):
+        path = os.path.join(self.dir, name)
+        wb(path, data)
+        return path
+
+    def test_column_names_of_the_fixtures(self):
+        self.assertEqual(imprint.column_names(self.copy("sample.csv")), self.HEADER)
+        # A file written under the old name, with a block and CRLF line endings.
+        self.assertEqual(imprint.column_names(self.copy("legacy_sample.csv")), self.HEADER)
+        described = self.fill(self.copy("sample.csv", "filled.csv"))
+        self.assertTrue(described.entries)
+        self.assertEqual(imprint.column_names(os.path.join(self.dir, "filled.csv")), self.HEADER)
+
+    def test_column_names_edge_cases(self):
+        for label, name, data, expected in [
+            ("utf-8 mark", "a.csv", b"\xef\xbb\xbfa,b\r\n1,2\r\n", ["a", "b"]),
+            ("utf-16", "a.csv", "﻿té,b\n1,2\n".encode("utf-16-le"), ["té", "b"]),
+            ("accents", "a.csv", "température,b\n".encode("utf-8"), ["température", "b"]),
+            ("tabs", "a.tsv", b"a b\tc,d\n1\t2\n", ["a b", "c,d"]),
+            ("tab extension", "a.tab", b"a\tb\n", ["a", "b"]),
+            ("comma in quotes", "a.csv", b'a,"b,c",d\n', ["a", "b,c", "d"]),
+            ("line break in quotes", "a.csv", b'a,"b\nc"\n1,2\n', ["a", "b\nc"]),
+            ("bracket and equals", "a.csv", b"a]b,c=d,e[f]\n", ["a]b", "c=d", "e[f]"]),
+            ("repeated and blank", "a.csv", b"a,,b,a\n", ["a", "b"]),
+            ("spaces kept", "a.csv", b"a, b\n", ["a", " b"]),
+            ("blank first line", "a.csv", b"\n,\na,b\n", ["a", "b"]),
+            ("no line end", "a.csv", b"a,b", ["a", "b"]),
+            ("empty file", "a.csv", b"", []),
+            ("block and nothing else", "a.csv", b"# ---imprint 1.0---\n# dc:title = T\n"
+                                              b"# ---end---\n", []),
+            ("block above", "a.csv", b"# ---imprint 1.0---\r\n# dc:title = a,b\r\n"
+                                     b"# ---end---\r\nx,y\r\n", ["x", "y"]),
+        ]:
+            with self.subTest(case=label):
+                path = self.table(data, name)
+                before = sha(path)
+                self.assertEqual(imprint.column_names(path), expected)
+                self.assertTrue(imprint.is_table(path))
+                self.assertEqual(sha(path), before)
+
+    def test_only_tables_have_columns(self):
+        for name in ("sample.txt", "sample.png", "sample.py", "sample.docx"):
+            with self.subTest(file=name):
+                path = self.copy(name)
+                self.assertFalse(imprint.is_table(path))
+                with self.assertRaises(ImprintError) as caught:
+                    imprint.column_names(path)
+                self.assertIn("not a CSV or TSV table", str(caught.exception))
+                self.assertIn("imprint set", str(caught.exception))
+        missing = os.path.join(self.dir, "missing.csv")
+        self.assertFalse(imprint.is_table(missing))
+        with self.assertRaises(ImprintError):
+            imprint.column_names(missing)
+
+    def test_fields_are_stored_under_their_keys(self):
+        self.assertEqual([(field.name, field.key) for field in imprint.COLUMN_FIELDS],
+                         [("unit", "qudt:hasUnit"), ("kind", "qudt:hasQuantityKind"),
+                          ("type", "csvw:datatype"), ("desc", "dc:description")])
+        md = Metadata()
+        md.declare_prefix("acme", "http://acme.example/ns/")
+        md.set("acme:sensor", ["S-7"], ("column", "air_temp"))
+        md.set("dc:description", ["Whole file"])
+        notes = imprint.set_column_fields(md, "air_temp", {
+            "desc": "Air: at 2 m", "unit": "DEG_C", "kind": "quantitykind:Temperature",
+            "type": "decimal"})
+        self.assertEqual(notes, [])
+        scope = ("column", "air_temp")
+        self.assertEqual(md.get("dc:description", scope), ["Air: at 2 m"])
+        self.assertEqual(md.get("qudt:hasUnit", scope), ["unit:DEG_C"])
+        self.assertEqual(md.get("qudt:hasQuantityKind", scope), ["quantitykind:Temperature"])
+        self.assertEqual(md.get("csvw:datatype", scope), ["decimal"])
+        self.assertEqual(md.prefixes["unit"], "http://qudt.org/vocab/unit/")
+        # A unit from somewhere else is kept as typed.
+        imprint.set_column_fields(md, "air_temp", {"unit": "acme:furlong"})
+        self.assertEqual(md.get("qudt:hasUnit", scope), ["acme:furlong"])
+        # An empty value removes the field and nothing else.
+        imprint.set_column_fields(md, "air_temp", {"unit": "", "type": "", "kind": ""})
+        self.assertEqual([(entry.scope, entry.key) for entry in md.entries],
+                         [(scope, "acme:sensor"), (None, "dc:description"),
+                          (scope, "dc:description")])
+        imprint.set_column_fields(md, "air_temp", {"unit": ""})
+
+    def test_an_unknown_field_changes_nothing(self):
+        md = Metadata()
+        before = md.lines()
+        with self.assertRaises(ImprintError) as caught:
+            imprint.set_column_fields(md, "air_temp", {"unit": "DEG_C", "units": "DEG_C"})
+        self.assertIn("'units'", str(caught.exception))
+        self.assertIn("unit, kind, type, desc", str(caught.exception))
+        self.assertEqual(md.lines(), before)
+
+    def test_notes_for_unknown_columns_units_and_kinds(self):
+        md = Metadata()
+        for name, fields, header, expected in [
+            ("air_temp", {"unit": "DEG_C", "kind": "Temperature"}, self.HEADER, []),
+            ("air_temp", {"unit": "DEGC"}, self.HEADER,
+             ["unit:DEGC is not a unit term; did you mean unit:DEG_C?"]),
+            ("air_temp", {"unit": "unit:hectopa"}, self.HEADER,
+             ["unit:hectopa is not a unit term; did you mean unit:HectoPA?"]),
+            ("air_temp", {"unit": "zzzzzzzz"}, self.HEADER,
+             ["unit:zzzzzzzz is not a unit term (to list them: imprint terms unit)"]),
+            ("air_temp", {"kind": "Temprature"}, self.HEADER,
+             ["quantitykind:Temprature is not a quantitykind term; "
+              "did you mean quantitykind:Temperature?"]),
+            ("air_temp", {"unit": "acme:furlong", "desc": "unit:NOPE", "type": "x"},
+             self.HEADER, []),
+            ("air_tmp", {"unit": "DEGC"}, self.HEADER,
+             ["air_tmp is not a column in the header row; did you mean air_temp?",
+              "unit:DEGC is not a unit term; did you mean unit:DEG_C?"]),
+            ("humidity", {"desc": "x"}, self.HEADER,
+             ["humidity is not a column in the header row "
+              "(to list them: imprint columns FILE)"]),
+            ("humidity", {"desc": "x"}, None, []),
+            ("humidity", {"desc": ""}, [], [
+                "humidity is not a column in the header row "
+                "(to list them: imprint columns FILE)"]),
+        ]:
+            with self.subTest(name=name, fields=fields):
+                md.declare_prefix("acme", "http://acme.example/ns/")
+                self.assertEqual(imprint.set_column_fields(md, name, fields, header), expected)
+        self.assertEqual(imprint.column_note("air_temp", self.HEADER), None)
+        self.assertEqual(keys.value_note("unit:DEG_C"), None)
+        self.assertEqual(keys.value_note("plain text"), None)
+        self.assertEqual(keys.value_note("http://example.org/x"), None)
+        # Stored as typed all the same.
+        self.assertEqual(md.get("qudt:hasUnit", ("column", "air_tmp")), ["unit:DEGC"])
+
+    def test_describe_columns_follows_the_header_then_the_rest(self):
+        md = Metadata()
+        md.declare_prefix("acme", "http://acme.example/ns/")
+        md.set("dc:description", ["Gone"], ("column", "old_name"))
+        md.set("qudt:hasUnit", ["unit:HectoPA"], ("column", "pressure"))
+        md.set("acme:sensor", ["S-7"], ("column", "pressure"))
+        md.set("dcterms:license", ["MIT"], ("column", "pressure"))
+        md.set("dc:subject", ["a", "b"], ("column", "air_temp"))
+        md.set("dc:description", ["Totals"], ("sheet", "pressure"))
+        md.set("dc:title", ["Weather"])
+        columns = imprint.describe_columns(md, self.HEADER)
+        self.assertEqual([(column.name, column.in_header) for column in columns],
+                         [(name, True) for name in self.HEADER] + [("old_name", False)])
+        by_name = {column.name: column for column in columns}
+        self.assertEqual(dict(by_name["timestamp"].values), {})
+        self.assertEqual(by_name["timestamp"].text("unit"), "")
+        self.assertEqual(dict(by_name["pressure"].values), {"unit": ("unit:HectoPA",)})
+        self.assertEqual(by_name["pressure"].text("unit"), "unit:HectoPA")
+        self.assertEqual(by_name["pressure"].other_keys, ("acme:sensor", "dcterms:license"))
+        self.assertEqual(by_name["air_temp"].other_keys, ("dc:subject",))
+        self.assertEqual(by_name["old_name"].text("desc"), "Gone")
+        self.assertEqual(imprint.describe_columns(Metadata(), []), [])
+
+    def test_column_command(self):
+        path = self.copy("sample.csv")
+        original = rb(path)
+        code, out, err = self.run_cli("column", path, "air_temp", "unit=DEG_C",
+                                      "kind=Temperature", "desc=Air temperature at 2 m",
+                                      "type=decimal", "--backup")
+        self.assertEqual((code, out, err), (0, "", ""))
+        self.assertEqual(rb(path + ".bak"), original)
+        md = imprint.read(path)
+        self.assertEqual([format_key(entry.scope, entry.key) + " = " + entry.value
+                          for entry in md.entries],
+                         ["column[air_temp].qudt:hasUnit = unit:DEG_C",
+                          "column[air_temp].qudt:hasQuantityKind = quantitykind:Temperature",
+                          "column[air_temp].dc:description = Air temperature at 2 m",
+                          "column[air_temp].csvw:datatype = decimal"])
+        code, out, err = self.run_cli("column", path, "air_temp")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out, "column[air_temp]\n"
+                              "  qudt:hasUnit          unit:DEG_C\n"
+                              "  qudt:hasQuantityKind  quantitykind:Temperature\n"
+                              "  dc:description        Air temperature at 2 m\n"
+                              "  csvw:datatype         decimal\n")
+        code, out, err = self.run_cli("column", path, "wind_speed")
+        self.assertEqual((code, out, err), (0, "column[wind_speed]\n  (no metadata)\n", ""))
+        code, out, err = self.run_cli("column", path, "air_temp", "unit=", "kind=", "type=")
+        self.assertEqual((code, out, err), (0, "", ""))
+        self.assertEqual(len(imprint.read(path).entries), 1)
+        code, out, err = self.run_cli("column", path, "air_temp", "desc=")
+        self.assertEqual(code, 0)
+        self.assertEqual(imprint.read(path).entries, [])
+
+    def test_column_command_refuses_what_it_cannot_do(self):
+        path = self.copy("sample.csv")
+        text = self.copy("sample.txt")
+        for argv, message in [
+            (["column", path, "air_temp", "units=DEG_C"], "unknown column field 'units'"),
+            (["column", path, "air_temp", "unit=DEG_C", "unit=K"], "unit is given twice"),
+            (["column", path, "air_temp", "unit"], "expected KEY=VALUE"),
+            (["column", path, "", "unit=K"], "the column name is empty"),
+            (["column", text, "air_temp", "unit=K"], "is not a CSV or TSV table"),
+            (["columns", text], "is not a CSV or TSV table"),
+        ]:
+            with self.subTest(argv=argv[2:]):
+                before = [sha(path), sha(text)]
+                code, out, err = self.run_cli(*argv)
+                self.assertEqual((code, out), (2, ""))
+                self.assertTrue(err.startswith("imprint: "), err)
+                self.assertIn(message, err)
+                self.assertEqual([sha(path), sha(text)], before)
+
+    def test_notes_reach_the_user_and_not_the_file(self):
+        path = self.copy("sample.csv")
+        code, out, err = self.run_cli("column", path, "air_tmp", "unit=DEGC",
+                                      "desc=Air temperature")
+        self.assertEqual((code, out), (0, ""))
+        self.assertEqual(err, "imprint: note: air_tmp is not a column in the header row; "
+                              "did you mean air_temp?\n"
+                              "imprint: note: unit:DEGC is not a unit term; "
+                              "did you mean unit:DEG_C?\n")
+        with open(path, encoding="utf-8", newline="") as handle:
+            text = handle.read()
+        self.assertEqual(text.split("timestamp,")[0].splitlines(), [
+            "# ---imprint 1.0---",
+            "# @prefix qudt = http://qudt.org/schema/qudt/",
+            "# @prefix unit = http://qudt.org/vocab/unit/",
+            "# @prefix dc = http://purl.org/dc/elements/1.1/",
+            "# column[air_tmp].qudt:hasUnit = unit:DEGC",
+            "# column[air_tmp].dc:description = Air temperature",
+            "# ---end---",
+        ])
+        for word in ("note", "did you mean", "not a"):
+            self.assertNotIn(word, text)
+        code, out, err = self.run_cli("column", path, "air_tmp")
+        self.assertEqual(code, 0)
+        self.assertIn("column[air_tmp]\n", out)
+        self.assertIn("did you mean air_temp?", err)
+        code, out, err = self.run_cli("columns", path)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out.splitlines()[-1],
+                         "air_tmp (not in the header)  unit:DEGC              "
+                         "Air temperature")
+
+    def test_columns_command(self):
+        path = self.copy("sample.csv")
+        code, out, err = self.run_cli("columns", path)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out, "Column      Unit  Kind  Type  Description\n"
+                              "timestamp\nair_temp\nwind_speed\npressure\n")
+        self.run_cli("column", path, "air_temp", "unit=DEG_C", "desc=Air\ntemperature")
+        self.run_cli("column", path, "pressure", "type=decimal", "kind=ForcePerArea")
+        self.run_cli("set", path, "title=Weather", "column[pressure].dcterms:source=Station 12")
+        before = sha(path)
+        code, out, err = self.run_cli("columns", path)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out, "\n".join([
+            "Column      Unit        Kind                       Type     Description",
+            "timestamp",
+            "air_temp    unit:DEG_C                                      Air\\ntemperature",
+            "wind_speed",
+            "pressure                quantitykind:ForcePerArea  decimal",
+            "",
+            "Also described with other keys (see imprint list): pressure",
+            "",
+        ]))
+        code, out, err = self.run_cli("columns", path, "--json")
+        self.assertEqual((code, err), (0, ""))
+        document = json.loads(out)
+        self.assertEqual([column["name"] for column in document["columns"]], self.HEADER)
+        self.assertEqual(document["columns"][1], {
+            "name": "air_temp", "in_header": True,
+            "fields": {"unit": ["unit:DEG_C"], "desc": ["Air\ntemperature"]},
+            "other_keys": []})
+        self.assertEqual(document["columns"][3]["other_keys"], ["dcterms:source"])
+        self.assertEqual(sha(path), before)
+        empty = self.table(b"")
+        self.assertEqual(self.run_cli("columns", empty), (0, "(no columns)\n", ""))
+
+    def test_a_column_name_with_brackets_survives(self):
+        path = self.table(b"a]b=c,d\n1,2\n")
+        code, _, err = self.run_cli("column", path, "a]b=c", "unit=K")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(imprint.read(path).get("qudt:hasUnit", ("column", "a]b=c")),
+                         ["unit:K"])
+        code, out, _ = self.run_cli("list", path)
+        self.assertEqual(out, "column[a\\]b=c]\n  qudt:hasUnit  unit:K\n")
+        code, out, _ = self.run_cli("columns", path)
+        self.assertEqual(out.splitlines()[1], "a]b=c   unit:K")
+
+    def test_list_groups_by_part_and_flat_does_not(self):
+        path = self.copy("sample.csv")
+        self.assertEqual(self.run_cli("list", path)[1], "(no metadata)\n")
+        self.assertEqual(self.run_cli("list", path, "--flat")[1], "(no metadata)\n")
+        self.run_cli("set", path, "column[air_temp].qudt:hasUnit=unit:DEG_C",
+                     "title=Station 12", "sheet[Summary].dc:description=Totals",
+                     "column[air_temp].dc:description=Air temperature",
+                     "author=Jane Doe", "column[pressure].csvw:datatype=decimal")
+        code, out, err = self.run_cli("list", path)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out, "\n".join([
+            "dc:title    Station 12",
+            "dc:creator  Jane Doe",
+            "",
+            "column[air_temp]",
+            "  qudt:hasUnit    unit:DEG_C",
+            "  dc:description  Air temperature",
+            "",
+            "sheet[Summary]",
+            "  dc:description  Totals",
+            "",
+            "column[pressure]",
+            "  csvw:datatype   decimal",
+            "",
+        ]))
+        code, out, err = self.run_cli("list", path, "--flat")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out, "\n".join([
+            "column[air_temp].qudt:hasUnit    unit:DEG_C",
+            "dc:title                         Station 12",
+            "sheet[Summary].dc:description    Totals",
+            "column[air_temp].dc:description  Air temperature",
+            "dc:creator                       Jane Doe",
+            "column[pressure].csvw:datatype   decimal",
+            "",
+        ]))
+        self.assertEqual(self.run_cli("list", path, "--json")[1],
+                         self.run_cli("list", path, "--json", "--flat")[1])
+        self.assertEqual(self.run_cli("ls", path)[1], self.run_cli("list", path)[1])
+        self.run_cli("delete", path, "title", "author")
+        self.assertTrue(self.run_cli("list", path)[1].startswith("column[air_temp]\n"))
+
+    def test_list_with_a_template_keeps_its_section(self):
+        path = self.copy("sample.csv")
+        self.run_cli("set", path, "title=Station 12", "column[air_temp].qudt:hasUnit=unit:DEG_C")
+        grouped = self.run_cli("list", path, "--template")[1]
+        flat = self.run_cli("list", path, "--template", "--flat")[1]
+        self.assertTrue(grouped.startswith(
+            "dc:title  Station 12\n\ncolumn[air_temp]\n  qudt:hasUnit  unit:DEG_C\n\n"
+            "Not set (template dublin-core):\n"))
+        self.assertTrue(flat.startswith(
+            "dc:title                       Station 12\n"
+            "column[air_temp].qudt:hasUnit  unit:DEG_C\n\nNot set (template dublin-core):\n"))
+        self.assertEqual(grouped.split("Not set")[1], flat.split("Not set")[1])
 
 
 class TemplateTests(Base):
@@ -1539,8 +1902,9 @@ class GuideTests(Base):
                 self.assertEqual(rb(os.path.join(folder, name)),
                                  rb(os.path.join(EXAMPLES, "after", name)))
 
-    # The guide shows these on purpose: a half-typed key and a misspelt one.
-    SHOWN_AS_NOT_TERMS = {"dc:cre", "dc:creater"}
+    # The guide shows these on purpose: a half-typed key, a misspelt one and a
+    # unit with the wrong capital letter.
+    SHOWN_AS_NOT_TERMS = {"dc:cre", "dc:creater", "unit:HectoPa"}
 
     def test_terms_named_in_the_help_exist(self):
         bundled = "|".join(imprint.vocabulary_names())
@@ -1707,7 +2071,9 @@ class ManualPageTests(Base):
                         self.assertTrue(action.help, "%s %s has no description"
                                         % (name, action.option_strings))
         for usage in ("\\fBimprint set\\fR [\\-\\-backup] [\\-\\-prefix NAME=IRI] FILE KEY=VALUE ...",
-                      "\\fBimprint list\\fR [\\-\\-json] [\\-\\-template [NAME]] FILE",
+                      "\\fBimprint list\\fR [\\-\\-flat] [\\-\\-json] [\\-\\-template [NAME]] FILE",
+                      "\\fBimprint column\\fR [\\-\\-backup] FILE NAME [FIELD=VALUE ...]",
+                      "\\fBimprint columns\\fR [\\-\\-json] FILE",
                       "\\fBimprint prefix\\fR [\\-\\-backup] [\\-\\-remove NAME] FILE [NAME=IRI ...]",
                       "\\fBimprint export\\fR [\\-\\-format turtle|json|lines] FILE",
                       "\\fBimprint terms\\fR [\\-\\-json] [\\-\\-ucum\\-licence] [PREFIX]",
@@ -2080,7 +2446,17 @@ class KeyTests(Base):
              ["column[air_temp].qudt:hasUnit", "column[pressure].dc:description"]),
             (["rm", path, "dc:"], ["dc:title"]),
             (["get", "no-such-file.csv", ""], []),
-            (["list", path, "--"], ["--help", "--json", "--template"]),
+            (["list", path, "--"], ["--flat", "--help", "--json", "--template"]),
+            (["column", ""], []),
+            (["column", path, ""], ["timestamp", "air_temp", "wind_speed", "pressure"]),
+            (["column", path, "air"], ["air_temp"]),
+            (["column", "no-such-file.csv", ""], []),
+            (["column", path, "air_temp", ""], ["unit=", "kind=", "type=", "desc="]),
+            (["column", path, "--backup", "air_temp", "unit=DEG_C", ""],
+             ["kind=", "type=", "desc="]),
+            (["column", path, "air_temp", "unit=DEG_C", "t"], ["type="]),
+            (["column", path, "air_temp", "unit=D"], []),
+            (["columns", path, "--"], ["--help", "--json"]),
             (["set", path, "--"], ["--backup", "--help", "--prefix"]),
             (["list", path, "--template", ""], ["dublin-core"]),
             (["apply", path, "--template", "d"], ["dublin-core"]),

@@ -34,12 +34,15 @@ powershell -ExecutionPolicy Bypass -File integration\windows\install.ps1 -AddToP
 ```
 imprint set    FILE KEY=VALUE ...     create or replace
 imprint add    FILE KEY=VALUE ...     append another value to a key
-imprint list   FILE [--json]          show everything
+imprint list   FILE [--json]          show everything, each part of the file under a heading
+imprint list   FILE --flat            one entry on each line, with full keys
 imprint list   FILE --template [NAME] also show the standard fields the file lacks
 imprint apply  FILE --template NAME   write a template's suggested values
 imprint get    FILE KEY               print one key's values
 imprint delete FILE KEY ...           remove keys
 imprint clear  FILE                   remove all metadata
+imprint column FILE NAME [FIELD=VALUE ...]  describe a column of a CSV or TSV table
+imprint columns FILE [--json]         the columns of a table and their descriptions
 imprint prefix FILE [NAME=IRI ...]    list or declare prefixes
 imprint copy   SOURCE TARGET          copy metadata between files, any formats
 imprint export FILE --format turtle   Turtle, json or lines
@@ -62,7 +65,7 @@ The Linux installer sets it up for bash and zsh. A key that looks like a slip
 is stored as typed with a note (`dc:creater is not a dc term; did you mean
 dc:creator?`), and an unknown prefix is refused with the nearest known one.
 
-`set`, `add`, `delete`, `clear`, `prefix`, `apply` and `copy` accept `--backup`
+`set`, `add`, `delete`, `clear`, `column`, `prefix`, `apply` and `copy` accept `--backup`
 to keep the original as `FILE.bak`.
 
 ## Examples
@@ -72,9 +75,10 @@ imprint set report.docx title="Q3 Sales" author="Jane Doe" owner=Finance project
 imprint add report.docx keywords=sales keywords=finance
 imprint list report.docx
 
-imprint set data.csv title="Station 12 weather observations" \
-    "column[air_temp].qudt:hasUnit=unit:DEG_C" \
-    "column[pressure].qudt:hasUnit=unit:HectoPA"
+imprint set data.csv title="Station 12 weather observations"
+imprint column data.csv air_temp unit=DEG_C kind=Temperature desc="Air temperature at 2 m"
+imprint column data.csv pressure unit=HectoPA type=decimal
+imprint columns data.csv
 
 imprint set main.py title="Ingest job" owner="Data team" dcterms:license=MIT
 imprint set notes.md author="Jane Doe" keywords=design
@@ -82,6 +86,19 @@ imprint set notes.md author="Jane Doe" keywords=design
 imprint prefix photo.jpg acme=http://acme.example/ns/
 imprint set photo.jpg acme:assetId=A-1042
 ```
+
+**Columns of a table.** `imprint column` describes one column of a CSV or TSV
+file by four fields: `unit` and `kind` (a QUDT unit and quantity kind), `type`
+(the kind of value) and `desc` (a description). It writes ordinary keys about
+that column, such as `column[air_temp].qudt:hasUnit = unit:DEG_C`, which
+`imprint set` can also write directly, in any format. A field with nothing
+after the `=` is removed. A column that is not in the header row, or a unit or
+quantity kind that is not in the bundled QUDT lists, is stored as typed and
+reported with a note; the note is never written into the file.
+`imprint columns` lists every column of the header row with what is known
+about it, and marks a described column the header row no longer has.
+Workbooks are not covered: this works on `.csv`, `.tsv` and `.tab` files, read
+as comma-separated or, for the last two, tab-separated.
 
 Keys are `prefix:name`. Bare names work too: `title`, `author`, `summary`,
 `keywords`, `owner`, `rights` map to Dublin Core and XMP terms, and anything
