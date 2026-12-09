@@ -1,0 +1,29 @@
+# weather.template - example template for imprint.
+#
+# A template lists the fields a file of some kind is expected to have.  It
+# never changes a file by itself: it shows which fields are still missing,
+# and can suggest values for them.
+#
+#   imprint list  FILE --template weather     show what is missing
+#   imprint apply FILE --template weather     write the suggested values
+#
+# "weather" is found by name because this file is in a template folder.
+# For a starter template with every rule explained:  imprint help template
+
+# The heading these fields are shown under.  Default: this file's name.
+@title Weather data
+
+# Fields to fill in.
+dc:title
+dc:creator
+
+# Fields from the example vocabulary.  The prefix wx needs no "@prefix"
+# line here, because the vocabulary in vocabularies/weather declares it.
+wx:station
+wx:sensorType
+
+# A field with a suggested value.
+dc:subject = wx:Rain
+
+# A field about one column of a table.
+column[air_temp].qudt:hasUnit = unit:DEG_C

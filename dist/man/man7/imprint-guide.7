@@ -265,6 +265,130 @@ A\-1042
 The first command is refused because imprint will not invent a meaning for
 \fBacme\fR. After the declaration the same command works.
 .PP
+.SS "A vocabulary of your own"
+.PP
+A team can go a step further and give imprint its own vocabulary: the
+team's keys, and the values some of them take. They are then offered in
+the window, completed with Tab and checked for slips like the standard
+ones, and the prefix needs no declaring.
+.PP
+A vocabulary is a folder inside a vocabulary folder. The folder's name is
+the prefix:
+.PP
+.PP
+.RS 4
+.nf
+vocabularies/
+    wx/
+        weather.ttl
+        vocabulary.conf
+.fi
+.RE
+.PP
+imprint looks in a folder called \fBvocabularies\fR beside each \fBimprint.conf\fR
+(section 8 says where those are), and in the folders an \fBimprint.conf\fR
+lists:
+.PP
+.PP
+.RS 4
+.nf
+[vocabularies]
+library =
+    //server/share/team\-vocabularies
+.fi
+.RE
+.PP
+The folder holds one vocabulary file, of one of four kinds:
+.PP
+.TP
+\fB.ttl\fR
+Turtle, as most published vocabularies are written
+.TP
+\fB.jsonld\fR
+JSON\-LD, with its \fB@context\fR written in the file
+.TP
+\fB.vocabulary\fR
+a list you write by hand, shown below
+.TP
+\fB.json\fR
+an index in the form of imprint's bundled ones
+.PP
+.PP
+A hand\-written list is the quickest start. It says which terms are keys,
+which are values, and which key takes which values:
+.PP
+.PP
+.RS 4
+.nf
+@namespace http://example.org/weather/
+@title Weather team
+\&
+key station = The station that made the measurements
+key sensorType = The kind of instrument
+value Anemometer = Measures wind speed
+value Barometer
+values of wx:sensorType = Anemometer, Barometer
+.fi
+.RE
+.PP
+A Turtle or JSON\-LD file does not say which terms are keys, so imprint
+works it out: every property is a key, and where a property has an
+\fBrdfs:range\fR, the things of that class are the values of that key. When
+that offers too much, or misses something, say what you want in a file
+called \fBvocabulary.conf\fR beside the vocabulary:
+.PP
+.PP
+.RS 4
+.nf
+[vocabulary]
+prefix = wx
+\&
+[keys]
+terms =
+    station
+    sensorType
+\&
+[values of wx:sensorType]
+type = wx:SensorType
+except = Prototype
+\&
+[values of dc:subject]
+under = wx:Phenomenon
+.fi
+.RE
+.PP
+\fBterms\fR names terms one to a line, \fBtype\fR takes everything of a class,
+\fBunder\fR everything below a term in the hierarchy, and \fBexcept\fR takes names
+away again. Once the file has a \fB[keys]\fR or a \fB[values of ...]\fR section,
+nothing is worked out any more: only what it names is offered. A key of
+another vocabulary, such as \fBdc:subject\fR here, can take its values from
+yours. \fBprefix\fR is for a folder whose name is not the prefix.
+.PP
+To see what a vocabulary offers, and so to check a \fBvocabulary.conf\fR:
+.PP
+.PP
+.RS 4
+.nf
+imprint terms wx
+.fi
+.RE
+.PP
+A vocabulary with the prefix of a bundled one, such as \fBunit\fR, is used in
+its place. Nothing is ever fetched from the internet, and a key or value
+that is in no vocabulary is still stored as typed.
+.PP
+A complete example, with every setting explained in comments, comes with
+imprint:
+.PP
+.PP
+.RS 4
+.nf
+imprint help config             an example imprint.conf
+imprint help vocabulary         an example vocabulary.conf
+imprint config \-\-example DIR    write those, a vocabulary and a template
+.fi
+.RE
+.PP
 .SH "5. SEVERAL VALUES FOR ONE KEY"
 .PP
 A file can have several authors or several keywords. \fBadd\fR puts another value
@@ -830,6 +954,9 @@ several, write one on each line, as for \fBlibrary\fR. A library template called
 \fBdublin\-core\fR is used in place of the built\-in one. Nothing is ever fetched
 from the internet: a library is a folder, on this machine or a shared drive.
 .PP
+A folder called \fBtemplates\fR beside an \fBimprint.conf\fR is a library without
+being listed. It is searched after the listed ones.
+.PP
 imprint reads up to three such files, as many programs do:
 .PP
 .TP
@@ -863,9 +990,10 @@ imprint config        the files that were looked for, and the settings
 .fi
 .RE
 .PP
-Two settings in the environment are for scripts: \fBIMPRINT_CONFIG\fR names one
-file to read in place of the three, and \fBIMPRINT_TEMPLATES\fR adds library
-folders that are searched first.
+Three settings in the environment are for scripts: \fBIMPRINT_CONFIG\fR names
+one file to read in place of the three, and \fBIMPRINT_TEMPLATES\fR and
+\fBIMPRINT_VOCABULARIES\fR add folders that are searched first. With
+\fBIMPRINT_CONFIG\fR set, only listed folders are searched.
 .PP
 .SS "Other settings"
 .PP
@@ -1071,9 +1199,11 @@ imprint terms  [PREFIX [SEARCH]]          look up vocabulary terms
 imprint terms  unit \-\-kind NAME           the units of one quantity kind
 imprint templates                         the templates usable by name
 imprint config                            the configuration in force
+imprint config \-\-example DIR              write an example configuration
 imprint formats                           the kinds of file supported
 imprint gui    [FILE]                     the window
-imprint help   [TOPIC]                    this guide, examples, a template
+imprint help   [TOPIC]                    this guide, examples, a template,
+                                          an example configuration
 imprint completion bash|zsh|powershell    a Tab\-completion script for a shell
 .fi
 .RE

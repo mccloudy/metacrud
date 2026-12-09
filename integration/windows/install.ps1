@@ -40,6 +40,12 @@ $target = Join-Path $dir 'imprint.pyz'
 # Command-line wrapper
 Set-Content -Path (Join-Path $dir 'imprint.cmd') -Encoding ASCII -Value "@echo off`r`n`"$python`" `"$target`" %*"
 
+# The example set: a commented imprint.conf, a template and a vocabulary to
+# read and copy from.  It is not in use where it lies.  A copy already there
+# is left alone, in case it has been edited.
+$examples = Join-Path $env:APPDATA 'imprint\examples'
+if (-not (Test-Path $examples)) { & $python $target config --example $examples }
+
 # Right-click entry for all files (per-user registry; '*' needs the .NET API, not a provider path)
 $root = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Software\Classes\*\shell\imprint')
 $root.SetValue('', 'Show metadata')

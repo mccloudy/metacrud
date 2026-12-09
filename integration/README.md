@@ -21,6 +21,7 @@ sh integration/linux/uninstall.sh
 | Manual pages | `~/.local/share/man/man1/imprint.1`, `~/.local/share/man/man7/imprint-guide.7`, `~/.local/share/man/man7/imprint-examples.7` |
 | bash completion | `~/.local/share/bash-completion/completions/imprint` |
 | zsh completion | `~/.local/share/zsh/site-functions/_imprint` |
+| Example configuration, template and vocabulary | `~/.config/imprint/examples/` (not in use where it lies; left alone if already there, and by the uninstaller) |
 | GNOME Files | `~/.local/share/nautilus/scripts/Show metadata` (right-click, Scripts) |
 | Nemo | `~/.local/share/nemo/actions/imprint.nemo_action` |
 | KDE Dolphin | `~/.local/share/kio/servicemenus/imprint.desktop` |
@@ -56,6 +57,7 @@ powershell -ExecutionPolicy Bypass -File integration\windows\uninstall.ps1
 | Application and `imprint.cmd` | `%LOCALAPPDATA%\imprint\` |
 | Right-click entry | `HKCU\Software\Classes\*\shell\imprint` |
 | `PATH` entry (with `-AddToPath`) | User `Path` variable |
+| Example configuration, template and vocabulary | `%APPDATA%\imprint\examples\` (not in use where it lies; left alone if already there, and by the uninstaller) |
 
 Requires Python 3 from python.org (the installer looks for `python.exe`, then
 the `py` launcher, and ignores the Microsoft Store stub). On Windows 11 the

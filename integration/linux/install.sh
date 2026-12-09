@@ -39,6 +39,12 @@ if command -v mandb >/dev/null; then
     mandb -q "$DATA/man" || echo "Note: mandb could not index $DATA/man; 'man imprint' still works." >&2
 fi
 
+# The example set: a commented imprint.conf, a template and a vocabulary to
+# read and copy from.  It is not in use where it lies.  A copy already there
+# is left alone, in case it has been edited.
+CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/imprint"
+[ -e "$CONFIG/examples" ] || "$BIN/imprint" config --example "$CONFIG/examples"
+
 # Tab completion.  bash loads this folder by itself where the bash-completion
 # package is installed; zsh needs the folder on its fpath (see the note below).
 mkdir -p "$DATA/bash-completion/completions" "$DATA/zsh/site-functions"

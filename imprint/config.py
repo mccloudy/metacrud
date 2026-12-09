@@ -18,6 +18,10 @@ A file is in INI form:
         dublin-core
         report
 
+    [vocabularies]
+    library =
+        ~/vocabularies
+
     [window]
     short names = yes
 
@@ -27,6 +31,10 @@ A file is in INI form:
     [column fields]
     source = dcterms:source
     type =
+
+A folder named `templates` and one named `vocabularies` beside each of the
+three files are searched as well, after the listed ones, without being
+listed; they are not looked for when IMPRINT_CONFIG is set.
 
 Nothing here is ever written by the tool, and nothing is read from a network
 address: a library is a folder.
@@ -46,6 +54,11 @@ CONFIG_NAME = "imprint.conf"
 CONFIG_VARIABLE = "IMPRINT_CONFIG"
 # Template library folders searched before the configured ones.
 LIBRARY_VARIABLE = "IMPRINT_TEMPLATES"
+# Vocabulary folders searched before the configured ones.
+VOCABULARY_VARIABLE = "IMPRINT_VOCABULARIES"
+# The folders beside a configuration file that are searched without being listed.
+STANDARD_TEMPLATES = "templates"
+STANDARD_VOCABULARIES = "vocabularies"
 
 LEVEL_USER = "user"
 LEVEL_PROJECT = "project"
@@ -55,6 +68,7 @@ LEVEL_NAMED = CONFIG_VARIABLE
 # Every setting there is, by section.  A name outside this table is a slip.
 _SETTINGS: Dict[str, Tuple[str, ...]] = {
     "templates": ("library", "default"),
+    "vocabularies": ("library",),
     "window": ("short names",),
     "values": ("split",),
 }
@@ -80,7 +94,8 @@ class Config:
     """The settings in force, after every configuration file has had its say.
 
     `libraries` are the template library folders in the order they are
-    searched.  `default_templates` are the templates used on every file, in
+    searched, and `vocabulary_folders` the folders of local vocabularies.
+    `default_templates` are the templates used on every file, in
     order, empty when no file names any; `default_template_file` is the file
     that names them.  `split` is None when values are not to be split.  `column_fields` holds what the files
     say about the usual fields of a column, as (short name, key) pairs in the
@@ -90,6 +105,7 @@ class Config:
     """
 
     libraries: Tuple[str, ...] = ()
+    vocabulary_folders: Tuple[str, ...] = ()
     default_templates: Tuple[str, ...] = ()
     default_template_file: Optional[str] = None
     short_names: bool = False
@@ -109,10 +125,13 @@ def load_config(path: Optional[str] = None,
     """
     environ = os.environ if environ is None else environ
     files = config_files(path, environ)
-    merged = _Merged(_library_variable(environ))
+    merged = _Merged(_folder_variable(environ, LIBRARY_VARIABLE),
+                     _folder_variable(environ, VOCABULARY_VARIABLE))
     for file in files:
         if file.found:
             merged.take(file.path, _read(file.path))
+    for file in files:
+        merged.take_standard_folders(file)
     return merged.config(tuple(files))
 
 
@@ -137,8 +156,9 @@ def config_files(path: Optional[str] = None,
 class _Merged:
     """Gathers settings file by file, the winning file first."""
 
-    def __init__(self, libraries: List[str]) -> None:
+    def __init__(self, libraries: List[str], vocabulary_folders: List[str]) -> None:
         self.libraries = list(libraries)
+        self.vocabulary_folders = list(vocabulary_folders)
         self.single: Dict[Tuple[str, str], str] = {}
         self.origin: Dict[Tuple[str, str], str] = {}
         self.column_fields: Dict[str, str] = {}
@@ -154,9 +174,23 @@ class _Merged:
                 _check_known(path, section, name)
                 if (section, name) == ("templates", "library"):
                     self.libraries.extend(_folders(value, folder))
+                elif (section, name) == ("vocabularies", "library"):
+                    self.vocabulary_folders.extend(_folders(value, folder))
                 elif (section, name) not in self.single:
                     self.single[(section, name)] = value.strip()
                     self.origin[(section, name)] = path
+
+    def take_standard_folders(self, file: ConfigFile) -> None:
+        """Add the folders beside one configuration file that need no listing.
+
+        The user's and the system's are in a fixed place whether or not the
+        file itself exists; a project has them only beside its file.
+        """
+        if file.level == LEVEL_NAMED or (file.level == LEVEL_PROJECT and not file.found):
+            return
+        folder = os.path.dirname(os.path.abspath(file.path))
+        self.libraries.append(os.path.join(folder, STANDARD_TEMPLATES))
+        self.vocabulary_folders.append(os.path.join(folder, STANDARD_VOCABULARIES))
 
     def _take_column_fields(self, fields: Dict[str, str]) -> None:
         """Add one file's column fields, each only where no earlier file has the name."""
@@ -166,7 +200,8 @@ class _Merged:
     def config(self, files: Tuple[ConfigFile, ...]) -> Config:
         return Config(
             libraries=tuple(dict.fromkeys(self.libraries)),
-            default_templates=tuple(_lines(self.single.get(("templates", "default"), ""))),
+            vocabulary_folders=tuple(dict.fromkeys(self.vocabulary_folders)),
+            default_templates=tuple(setting_lines(self.single.get(("templates", "default"), ""))),
             default_template_file=self.origin.get(("templates", "default")),
             short_names=self._switch(("window", "short names")),
             split=_unquoted(self.single.get(("values", "split"), "")) or None,
@@ -243,10 +278,10 @@ def _column_key(path: str, name: str, text: str) -> str:
 
 def _folders(value: str, relative_to: str) -> List[str]:
     """The folders of a library setting, one to a line; a relative one is beside the file."""
-    return [_folder(line, relative_to) for line in _lines(value)]
+    return [_folder(line, relative_to) for line in setting_lines(value)]
 
 
-def _lines(value: str) -> List[str]:
+def setting_lines(value: str) -> List[str]:
     """The lines of a setting that takes one thing to a line, without the blank ones."""
     return [line.strip() for line in value.splitlines() if line.strip()]
 
@@ -256,8 +291,9 @@ def _folder(text: str, relative_to: str) -> str:
     return os.path.normpath(os.path.join(relative_to, expanded))
 
 
-def _library_variable(environ: Mapping[str, str]) -> List[str]:
-    folders = environ.get(LIBRARY_VARIABLE, "").split(os.pathsep)
+def _folder_variable(environ: Mapping[str, str], variable: str) -> List[str]:
+    """The folders an environment variable lists, as the PATH variable lists its own."""
+    folders = environ.get(variable, "").split(os.pathsep)
     return [_folder(folder, os.getcwd()) for folder in folders if folder.strip()]
 
 

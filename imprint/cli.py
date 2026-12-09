@@ -18,11 +18,13 @@
     imprint export FILE [--format turtle|json|lines]
     imprint templates [FILE] [--json]                 the templates that can be used by name
     imprint config [FILE] [--json]                    the configuration files and settings in force
+    imprint config --example DIR                      write the example set into DIR
     imprint formats
-    imprint terms  [PREFIX] [--json]                  the bundled vocabularies, or one's terms
+    imprint terms  [PREFIX] [--json]                  the vocabularies, or one's terms
     imprint terms  --ucum-licence                     the full licence of the units' UCUM codes
     imprint gui    [FILE] [--template NAME] [--no-default] [--debug]
-    imprint help   [TOPIC] [--markdown]               the guide, examples, a starter template
+    imprint help   [TOPIC] [--markdown]               the guide, examples, a starter template,
+                                                      an example configuration
     imprint completion bash|zsh|powershell            print a Tab-completion script for a shell
 
 The completion scripts call `imprint complete`, which answers with the
@@ -41,9 +43,9 @@ from .registry import read, write, handler_for, supported_formats
 from .config import Config, load_config
 from .template import (DEFAULT_TEMPLATE, Template, TemplateField, available_templates,
                        load_templates)
-from .vocabulary import (Term, Vocabulary, load_vocabulary, ucum_licence_text,
-                         vocabulary_names)
-from .guide import help_text, help_topics
+from .vocabulary import (Term, Vocabulary, load_vocabulary, local_prefixes,
+                         ucum_licence_text, vocabulary_names)
+from .guide import help_text, help_topics, write_examples
 from .keys import closest_name, near_miss_note, value_note
 from .values import matching_terms, units_of_kind
 from .columns import (COLUMN_FIELDS, COLUMN_SCOPE, ColumnDescription, ColumnField, column_fields,
@@ -138,6 +140,13 @@ def _print_listing(md: Metadata, stream, flat: bool = False) -> None:
               file=stream)
 
 
+def _read_to_change(path: str, config: Config) -> Metadata:
+    """A file's metadata, in which the prefixes of the local vocabularies need no declaring."""
+    md = read(path)
+    md.offered = local_prefixes(config)
+    return md
+
+
 def _templates(args) -> Template:
     """The templates a command is to use, combined: the default ones, then those named."""
     names = [name for name in args.template or [] if name]
@@ -218,10 +227,11 @@ def cmd_get(args) -> int:
 
 
 def cmd_set(args) -> int:
-    md = read(args.file)
+    config = load_config(args.file)
+    md = _read_to_change(args.file, config)
     for name, iri in _pairs(args.prefix or []):
         md.declare_prefix(name, iri)
-    separator = _separator(args)
+    separator = _separator(args, config)
     grouped = {}
     for raw_key, value in _pairs(args.pairs):
         scope, key = parse_key(raw_key)
@@ -234,19 +244,20 @@ def cmd_set(args) -> int:
         else:
             md.set(key, values, scope)
     write(args.file, md, backup=args.backup)
-    _print_near_misses([key for key, _ in _pairs(args.pairs)], sys.stderr)
+    _print_near_misses([key for key, _ in _pairs(args.pairs)], config, sys.stderr)
     values = [value for values in grouped.values() for value in values]
-    _print_notes([note for note in map(value_note, dict.fromkeys(values)) if note], sys.stderr)
+    notes = [value_note(value, config) for value in dict.fromkeys(values)]
+    _print_notes([note for note in notes if note], sys.stderr)
     return 0
 
 
-def _separator(args) -> Optional[str]:
+def _separator(args, config: Config) -> Optional[str]:
     """Where values are split: as the command says, else as the configuration says."""
     if args.no_split:
         return None
     if args.split is not None:
         return args.split
-    return load_config(args.file).split
+    return config.split
 
 
 def _print_notes(notes: List[str], stream) -> None:
@@ -255,9 +266,9 @@ def _print_notes(notes: List[str], stream) -> None:
         print("imprint: note: %s" % note, file=stream)
 
 
-def _print_near_misses(raw_keys: List[str], stream) -> None:
+def _print_near_misses(raw_keys: List[str], config: Config, stream) -> None:
     """Point out keys that look like a slip.  They have been stored as typed."""
-    notes = [near_miss_note(raw) for raw in dict.fromkeys(raw_keys)]
+    notes = [near_miss_note(raw, config) for raw in dict.fromkeys(raw_keys)]
     _print_notes([note for note in notes if note], stream)
 
 
@@ -285,14 +296,15 @@ def cmd_column(args) -> int:
     if not args.name:
         raise ImprintError("the column name is empty")
     header = column_names(args.file)
-    md = read(args.file)
+    config = load_config(args.file)
+    md = _read_to_change(args.file, config)
     if not args.fields:
         _show_column(md, args.name, sys.stdout)
         note = column_note(args.name, header)
         _print_notes([note] if note else [], sys.stderr)
         return 0
-    usual = column_fields(load_config(args.file))
-    notes = set_column_fields(md, args.name, _column_fields(args.fields), header, usual)
+    notes = set_column_fields(md, args.name, _column_fields(args.fields), header,
+                              column_fields(config), config)
     write(args.file, md, backup=args.backup)
     _print_notes(notes, sys.stderr)
     return 0
@@ -450,6 +462,7 @@ def _config_document(config: Config) -> dict:
         "files": [{"level": file.level, "path": file.path, "found": file.found}
                   for file in config.files],
         "template_libraries": list(config.libraries),
+        "vocabulary_folders": list(config.vocabulary_folders),
         "default_templates": list(config.default_templates or (DEFAULT_TEMPLATE,)),
         "short_names": config.short_names,
         "split": config.split,
@@ -466,6 +479,7 @@ def _print_config(config: Config, stream) -> None:
     print("", file=stream)
     print("Settings in force:", file=stream)
     _print_setting("template libraries", list(config.libraries), stream)
+    _print_setting("vocabulary folders", list(config.vocabulary_folders), stream)
     _print_setting("default templates", list(config.default_templates or (DEFAULT_TEMPLATE,)),
                    stream)
     print("  %-19s %s" % ("short names", "yes" if config.short_names else "no"), file=stream)
@@ -484,6 +498,9 @@ def _print_setting(label: str, values: List[str], stream) -> None:
 
 
 def cmd_config(args) -> int:
+    if args.example:
+        write_examples(args.example)
+        return 0
     config = load_config(args.file)
     if args.json:
         print(export.dump_json(_config_document(config)))
@@ -512,6 +529,7 @@ def _vocabulary_document(vocabulary: Vocabulary) -> dict:
                             "licence_url": part.licence_url}
                            for part in vocabulary.other_licences],
         "attribution": vocabulary.attribution,
+        "path": vocabulary.path,
         "term_count": len(vocabulary.terms),
     }
 
@@ -545,7 +563,10 @@ def _term_summary(term: Term) -> str:
 
 
 def _licence_names(vocabulary: Vocabulary) -> str:
-    """The vocabulary's licence by name, then the licence of any part under another."""
+    """The vocabulary's licence by name, then the licence of any part under another.
+    For a local vocabulary that names no licence, its file."""
+    if vocabulary.path and not vocabulary.licence:
+        return vocabulary.path
     names = [vocabulary.licence]
     names.extend("%s: %s" % (part.covers, part.licence) for part in vocabulary.other_licences)
     return "; ".join(names)
@@ -559,14 +580,35 @@ def _print_vocabularies(vocabularies: List[Vocabulary], stream) -> None:
     # Vocabularies from one publisher share a notice; show each notice once.
     notices = []
     for vocabulary in vocabularies:
-        if vocabulary.attribution not in notices:
+        if vocabulary.attribution and vocabulary.attribution not in notices:
             notices.append(vocabulary.attribution)
     for notice in notices:
         print("", file=stream)
         print(notice, file=stream)
 
 
+def _print_local_terms(vocabulary: Vocabulary, stream) -> None:
+    """A local vocabulary: its file, then its keys and the values of each key that takes some."""
+    print("%s (%s: = %s)" % (vocabulary.title, vocabulary.prefix, vocabulary.namespace),
+          file=stream)
+    print("From %s" % vocabulary.path, file=stream)
+    groups = [("Keys:", vocabulary.keys())]
+    groups.extend(("Values of %s:" % key, vocabulary.values_of(key))
+                  for key in vocabulary.value_keys())
+    placed = {term.name for _, terms in groups for term in terms}
+    groups.append(("Offered nowhere:", [term for term in vocabulary.terms
+                                        if term.name not in placed]))
+    for heading, terms in groups:
+        if terms:
+            print("", file=stream)
+            print(heading, file=stream)
+            _print_term_lines(terms, stream)
+
+
 def _print_terms(vocabulary: Vocabulary, stream) -> None:
+    if vocabulary.path:
+        _print_local_terms(vocabulary, stream)
+        return
     print("%s (%s: = %s)" % (vocabulary.title, vocabulary.prefix, vocabulary.namespace),
           file=stream)
     print("Version %s, from %s" % (vocabulary.version, vocabulary.source), file=stream)
@@ -586,23 +628,24 @@ def _print_term_lines(terms: List[Term], stream) -> None:
         print("%-*s  %s" % (width, key, _term_summary(term)), file=stream)
 
 
-def _units_of(kind: str, prefix: str) -> List[Term]:
+def _units_of(kind: str, prefix: str, config: Config) -> List[Term]:
     """The units of a quantity kind, for `terms unit --kind`.  Raises ImprintError."""
     if prefix != "unit":
         raise ImprintError("--kind picks units by quantity kind: imprint terms unit --kind %s"
                            % kind)
     name = kind.partition(":")[2] or kind
-    kinds = load_vocabulary("quantitykind")
+    kinds = load_vocabulary("quantitykind", config)
     if kinds.term(name) is None:
         close = closest_name(name, [term.name for term in kinds.terms])
         hint = "did you mean %s?" % close if close else "to list them: imprint terms quantitykind"
         raise ImprintError("%s is not a quantity kind; %s" % (name, hint))
-    return units_of_kind(name)
+    return units_of_kind(name, config)
 
 
-def _found_terms(args, vocabulary: Vocabulary) -> List[Term]:
+def _found_terms(args, vocabulary: Vocabulary, config: Config) -> List[Term]:
     """The terms a search and --kind leave of a vocabulary."""
-    terms = _units_of(args.kind, vocabulary.prefix) if args.kind else list(vocabulary.terms)
+    terms = _units_of(args.kind, vocabulary.prefix, config) if args.kind \
+        else list(vocabulary.terms)
     return matching_terms(args.search, terms) if args.search else terms
 
 
@@ -610,19 +653,20 @@ def cmd_terms(args) -> int:
     if args.ucum_licence:
         sys.stdout.write(ucum_licence_text())
         return 0
+    config = load_config()
     if args.prefix is None:
         if args.kind:
             raise ImprintError("--kind picks units by quantity kind: imprint terms unit --kind %s"
                                % args.kind)
-        vocabularies = [load_vocabulary(name) for name in vocabulary_names()]
+        vocabularies = [load_vocabulary(name, config) for name in vocabulary_names(config)]
         if args.json:
             print(export.dump_json(
                 {"vocabularies": [_vocabulary_document(v) for v in vocabularies]}))
         else:
             _print_vocabularies(vocabularies, sys.stdout)
         return 0
-    vocabulary = load_vocabulary(args.prefix)
-    terms = _found_terms(args, vocabulary)
+    vocabulary = load_vocabulary(args.prefix, config)
+    terms = _found_terms(args, vocabulary, config)
     if args.json:
         doc = _vocabulary_document(vocabulary)
         doc["terms"] = [_term_document(term) for term in terms]
@@ -639,7 +683,7 @@ def cmd_terms(args) -> int:
 def cmd_help(args) -> int:
     if args.topic is None:
         for name, description in help_topics():
-            print("imprint help %-9s %s" % (name, description))
+            print("imprint help %-10s %s" % (name, description))
         return 0
     sys.stdout.write(help_text(args.topic, markdown=args.markdown))
     return 0
@@ -658,10 +702,14 @@ def cmd_complete(argv: List[str]) -> int:
     the output goes to someone in the middle of typing a command.
     """
     parser = build_parser()
-    if argv[:1] == ["--bash-line"] and len(argv) == 3:
-        replies = complete_bash_line(argv[1], argv[2], parser)
-    else:
-        replies = complete_words(argv[1:] if argv[:1] == ["--"] else argv, parser)
+    try:
+        if argv[:1] == ["--bash-line"] and len(argv) == 3:
+            replies = complete_bash_line(argv[1], argv[2], parser)
+        else:
+            replies = complete_words(argv[1:] if argv[:1] == ["--"] else argv, parser)
+    except ImprintError:
+        # A configuration or vocabulary that cannot be read: the command itself will say so.
+        replies = []
     for reply in replies:
         print(reply)
     return 0
@@ -792,14 +840,16 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("file", metavar="FILE", nargs="?",
                     help="show what applies to this file (default: to the current folder)")
     sp.add_argument("--json", action="store_true", help="output JSON")
+    sp.add_argument("--example", metavar="DIR",
+                    help="write the example configuration, template and vocabulary into DIR")
     sp.set_defaults(func=cmd_config)
 
     sp = sub.add_parser("formats", help="list supported file formats")
     sp.set_defaults(func=cmd_formats)
 
-    sp = sub.add_parser("terms", help="list the bundled vocabularies, or the terms of one")
+    sp = sub.add_parser("terms", help="list the vocabularies, or the terms of one")
     sp.add_argument("prefix", metavar="PREFIX", nargs="?",
-                    help="a bundled vocabulary: %s" % ", ".join(vocabulary_names()))
+                    help="a vocabulary's prefix, such as dc, unit or a local one")
     sp.add_argument("search", metavar="SEARCH", nargs="?",
                     help="show only the terms whose name, label, symbol or code has this "
                          "text in it, the closest first")

@@ -4,7 +4,8 @@ Public API:
     from imprint import read, write, handler_for, Metadata
     from imprint import load_template, Template, TemplateField
     from imprint import load_vocabulary, vocabulary_names, find_term, Vocabulary, Term
-    from imprint import help_text, help_topics
+    from imprint import local_vocabularies, VocabularySource
+    from imprint import help_text, help_topics, example_files, write_examples
     from imprint import known_keys, describe_key, complete_key, suggest_key, KeyChoice
     from imprint import completion_script
     from imprint import column_names, describe_columns, set_column_fields, COLUMN_FIELDS
@@ -15,9 +16,10 @@ from .registry import handler_for, read, write, supported_formats
 from .template import (Template, TemplateField, TemplateSource, available_templates,
                        combine_templates, load_template, load_templates, template_names)
 from .config import Config, ConfigFile, load_config
-from .vocabulary import (PartLicence, Term, Vocabulary, find_term, load_vocabulary, ucum_licence_text,
+from .vocabulary import (PartLicence, Term, Vocabulary, VocabularySource, find_term,
+                         load_vocabulary, local_vocabularies, ucum_licence_text,
                          vocabulary_names)
-from .guide import help_text, help_topics
+from .guide import example_files, help_text, help_topics, write_examples
 from .keys import KeyChoice, complete_key, describe_key, known_keys, suggest_key
 from .completion import completion_script
 from .values import ValueChoice, matching_values, value_choices
@@ -34,8 +36,8 @@ __all__ = [
     "combine_templates", "TemplateSource", "available_templates",
     "template_names", "Config", "ConfigFile", "load_config",
     "PartLicence", "Term", "Vocabulary", "find_term", "load_vocabulary", "vocabulary_names",
-    "ucum_licence_text",
-    "help_text", "help_topics",
+    "ucum_licence_text", "VocabularySource", "local_vocabularies",
+    "help_text", "help_topics", "example_files", "write_examples",
     "KeyChoice", "complete_key", "describe_key", "known_keys", "suggest_key",
     "completion_script",
     "ValueChoice", "matching_values", "value_choices",

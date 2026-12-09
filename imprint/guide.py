@@ -1,4 +1,5 @@
-"""The built-in help: the guide, the worked examples and a starter template.
+"""The built-in help: the guide, the worked examples, a starter template and
+the example set.
 
 The texts are files inside the package, so they can be shown with no network
 connection and from the single-file build:
@@ -6,6 +7,12 @@ connection and from the single-file build:
     syntax      the guide: keys, prefixes, vocabularies, scopes, templates
     examples    worked examples, as commands with their output
     template    a starter template to save and edit
+    config      the example imprint.conf, every setting explained
+    vocabulary  the example vocabulary.conf, every setting explained
+
+The last two belong to the example set (imprint/example/): a configuration
+file, a template and a vocabulary with its settings, each commented so that
+it can be read on its own.  `write_examples` copies the set into a folder.
 
 The guide and the examples are written in Markdown.  For the terminal they are
 turned into plain text: headings underlined, code indented, tables laid out in
@@ -14,6 +21,7 @@ any terminal on Windows or Linux, through a pager, or saved to a file.
 """
 from __future__ import annotations
 
+import os
 import pkgutil
 import re
 import textwrap
@@ -21,11 +29,25 @@ from typing import List, Tuple
 
 from .model import ImprintError
 
-# Topic name, one-line description, file name inside imprint/help/.
+_EXAMPLE_FOLDER = "example/"
+# The files of the example set, as paths inside imprint/example/.
+EXAMPLE_FILES: Tuple[str, ...] = (
+    "imprint.conf",
+    "templates/weather.template",
+    "vocabularies/weather/vocabulary.conf",
+    "vocabularies/weather/weather.ttl",
+)
+
+# Topic name, one-line description, file inside the package.
 HELP_TOPICS: Tuple[Tuple[str, str, str], ...] = (
-    ("syntax", "the guide: keys, prefixes, vocabularies, scopes and templates", "guide.md"),
-    ("examples", "worked examples, as commands with their output", "examples.md"),
-    ("template", "a starter template to save and edit", "starter.template"),
+    ("syntax", "the guide: keys, prefixes, vocabularies, scopes and templates",
+     "help/guide.md"),
+    ("examples", "worked examples, as commands with their output", "help/examples.md"),
+    ("template", "a starter template to save and edit", "help/starter.template"),
+    ("config", "an example imprint.conf, every setting explained",
+     _EXAMPLE_FOLDER + "imprint.conf"),
+    ("vocabulary", "an example vocabulary.conf, every setting explained",
+     _EXAMPLE_FOLDER + "vocabularies/weather/vocabulary.conf"),
 )
 
 
@@ -38,8 +60,8 @@ def help_text(topic: str, markdown: bool = False) -> str:
     """Return the text of a help topic such as "syntax".
 
     The guide and the examples come as plain text for a terminal, or as the
-    Markdown they are written in when markdown is true.  The starter template
-    is the same either way.  Raises ImprintError if there is no such topic.
+    Markdown they are written in when markdown is true.  The other topics
+    are the same either way.  Raises ImprintError if there is no such topic.
     """
     for name, _, filename in HELP_TOPICS:
         if name == topic:
@@ -51,9 +73,38 @@ def help_text(topic: str, markdown: bool = False) -> str:
                        % (topic, ", ".join(name for name, _, _ in HELP_TOPICS)))
 
 
+def example_files() -> List[Tuple[str, str]]:
+    """The example set: each file's path inside the set, with "/", and its text."""
+    return [(name, _read(_EXAMPLE_FOLDER + name)) for name in EXAMPLE_FILES]
+
+
+def write_examples(folder: str) -> List[str]:
+    """Write the example set into a folder, making the folder if need be.
+
+    Returns the paths written.  Nothing is ever replaced: raises ImprintError,
+    having written nothing, if one of the files is already there.
+    """
+    files = [(os.path.join(folder, *name.split("/")), text) for name, text in example_files()]
+    for path, _ in files:
+        if os.path.lexists(path):
+            raise ImprintError("%s: file exists" % path)
+    for path, text in files:
+        _write_new(path, text)
+    return [path for path, _ in files]
+
+
+def _write_new(path: str, text: str) -> None:
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "x", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+    except OSError as exc:
+        raise ImprintError("%s: %s" % (path, exc.strerror or exc))
+
+
 def _read(filename: str) -> str:
     try:
-        data = pkgutil.get_data(__package__, "help/" + filename)
+        data = pkgutil.get_data(__package__, filename)
     except OSError as exc:
         raise ImprintError("the help file %s cannot be read (%s); reinstall imprint"
                            % (filename, exc))

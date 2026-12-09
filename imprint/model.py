@@ -18,7 +18,7 @@ from __future__ import annotations
 import difflib
 import re
 from dataclasses import dataclass
-from typing import Iterable, List, Optional, Tuple, Dict
+from typing import Iterable, List, Mapping, Optional, Tuple, Dict
 
 Scope = Optional[Tuple[str, str]]
 
@@ -228,6 +228,10 @@ class Metadata:
     def __init__(self) -> None:
         self.entries: List[Entry] = []
         self.prefixes: Dict[str, str] = {}
+        # Further prefixes that may be used without being declared first, such
+        # as those of local vocabularies.  They are not part of the file's
+        # metadata: one is declared, like a well-known prefix, when it is used.
+        self.offered: Mapping[str, str] = {}
         # Keys present in the file that imprint cannot edit (structured XMP values).
         self.opaque: List[str] = []
 
@@ -248,8 +252,9 @@ class Metadata:
         prefix = key.split(":", 1)[0]
         if prefix in self.prefixes:
             return
-        if prefix in KNOWN_PREFIXES:
-            self.prefixes[prefix] = KNOWN_PREFIXES[prefix]
+        address = self._offered_address(prefix)
+        if address:
+            self.prefixes[prefix] = address
             return
         raise ImprintError(
             "unknown prefix %r: %sdeclare it first, e.g. "
@@ -257,10 +262,16 @@ class Metadata:
             % (prefix, self._prefix_hint(key), prefix)
         )
 
+    def _offered_address(self, prefix: str) -> str:
+        """The address of a prefix that needs no declaring, '' for any other."""
+        if prefix in self.offered:
+            return self.offered[prefix]
+        return KNOWN_PREFIXES.get(prefix, "")
+
     def _prefix_hint(self, key: str) -> str:
         """'did you mean ...? Otherwise ' when the key's prefix is close to a usable one."""
         prefix, _, name = key.partition(":")
-        usable = sorted(set(self.prefixes) | set(KNOWN_PREFIXES))
+        usable = sorted(set(self.prefixes) | set(KNOWN_PREFIXES) | set(self.offered))
         close = difflib.get_close_matches(prefix, usable, n=1, cutoff=0.75)
         if not close:
             return ""
@@ -269,8 +280,8 @@ class Metadata:
     def _ensure_value_prefix(self, value: str) -> None:
         """Auto-declare a well-known prefix used in a value such as 'unit:DEG_C'."""
         m = re.match(r"^(%s):[^\s/][^\s]*$" % _NCNAME, value)
-        if m and m.group(1) not in self.prefixes and m.group(1) in KNOWN_PREFIXES:
-            self.prefixes[m.group(1)] = KNOWN_PREFIXES[m.group(1)]
+        if m and m.group(1) not in self.prefixes and self._offered_address(m.group(1)):
+            self.prefixes[m.group(1)] = self._offered_address(m.group(1))
 
     # -- CRUD ---------------------------------------------------------------
     def get(self, key: str, scope: Scope = None) -> List[str]:

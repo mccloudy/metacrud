@@ -10,7 +10,9 @@ A few keys take their value from a fixed list:
                             the type it stands for ("xsd:decimal")
     dc:type, dcterms:type   the DCMI document types ("dcmitype:Dataset")
 
-This is the only place that says which key takes which values.  Shell
+and a local vocabulary can give any key a list of its own.  Which key takes
+which terms is said by the vocabularies (vocabulary.py); this module turns
+that into what is offered.  Shell
 completion, `imprint terms` and the window all ask here.  Nothing here
 restricts what can be stored: a value that is not on a list is still accepted.
 """
@@ -19,20 +21,13 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Dict, List, Optional, Sequence, Tuple
 
+from .config import Config, load_config
 from .model import Metadata, Scope
-from .vocabulary import Term, load_vocabulary
+from .vocabulary import Term, load_vocabulary, value_terms
 
 UNIT_KEY = "qudt:hasUnit"
 KIND_KEY = "qudt:hasQuantityKind"
 DATATYPE_KEY = "csvw:datatype"
-
-# Keys whose values are the terms of a bundled vocabulary: key, then prefix.
-_TERM_VALUES: Dict[str, str] = {
-    UNIT_KEY: "unit",
-    KIND_KEY: "quantitykind",
-    "dc:type": "dcmitype",
-    "dcterms:type": "dcmitype",
-}
 
 # The built-in data types of CSV on the Web (Metadata Vocabulary for Tables,
 # section 5.11.1), the everyday ones first.
@@ -85,17 +80,19 @@ class ValueChoice:
         return self.value.partition(":")[2] or self.value
 
 
-def value_choices(key: str, scope: Scope = None,
-                  md: Optional[Metadata] = None) -> List[ValueChoice]:
+def value_choices(key: str, scope: Scope = None, md: Optional[Metadata] = None,
+                  config: Optional[Config] = None) -> List[ValueChoice]:
     """The values to offer for a key, or an empty list when it takes any text.
 
     Given the file's metadata and the part the key is about, the units of the
-    quantity kind already stored for that part come first.
+    quantity kind already stored for that part come first.  `config` is the
+    configuration to use; without it the current folder's is read.
     """
-    if key in _TERM_VALUES:
-        choices = [term_choice(term) for term in load_vocabulary(_TERM_VALUES[key]).terms]
-        if key == UNIT_KEY and md is not None:
-            return _of_kinds_first(choices, md.get(KIND_KEY, scope))
+    config = config or load_config()
+    choices = [term_choice(term) for term in value_terms(key, config)]
+    if key == UNIT_KEY and md is not None:
+        return _of_kinds_first(choices, md.get(KIND_KEY, scope), config)
+    if choices:
         return choices
     if key == DATATYPE_KEY:
         return [ValueChoice(name, _DATATYPE_MEANS.get(name, "xsd:" + name))
@@ -103,10 +100,14 @@ def value_choices(key: str, scope: Scope = None,
     return []
 
 
-def term_prefix(key: str) -> str:
-    """The prefix of the bundled terms a key takes as values: 'unit' for
-    qudt:hasUnit.  Empty for a key that takes any text."""
-    return _TERM_VALUES.get(key, "")
+def term_prefix(key: str, config: Optional[Config] = None) -> str:
+    """The prefix of the terms a key takes as values: 'unit' for qudt:hasUnit.
+
+    Empty for a key that takes any text, and for one whose values come from
+    more than one vocabulary.
+    """
+    prefixes = {term.prefix for term in value_terms(key, config or load_config())}
+    return prefixes.pop() if len(prefixes) == 1 else ""
 
 
 def term_choice(term: Term) -> ValueChoice:
@@ -114,10 +115,11 @@ def term_choice(term: Term) -> ValueChoice:
     return ValueChoice(term.key(), term.label, term.symbol, term.definition, term.ucum_codes)
 
 
-def units_of_kind(kind: str) -> List[Term]:
+def units_of_kind(kind: str, config: Optional[Config] = None) -> List[Term]:
     """The units that measure a quantity kind, given as 'Temperature' or with its prefix."""
     name = kind.partition(":")[2] or kind
-    return [term for term in load_vocabulary("unit").terms if name in term.quantity_kinds]
+    units = load_vocabulary("unit", config or load_config()).terms
+    return [term for term in units if name in term.quantity_kinds]
 
 
 def matching_values(text: str, choices: Sequence[ValueChoice]) -> List[ValueChoice]:
@@ -145,9 +147,10 @@ def matching_terms(text: str, terms: Sequence[Term]) -> List[Term]:
     return [by_value[choice.value] for choice in found]
 
 
-def _of_kinds_first(choices: List[ValueChoice], kinds: List[str]) -> List[ValueChoice]:
+def _of_kinds_first(choices: List[ValueChoice], kinds: List[str],
+                    config: Config) -> List[ValueChoice]:
     """The units of the given quantity kinds first, as suggested, then the rest."""
-    wanted = {unit.key() for kind in kinds for unit in units_of_kind(kind)}
+    wanted = {unit.key() for kind in kinds for unit in units_of_kind(kind, config)}
     first = [replace(choice, suggested=True) for choice in choices if choice.value in wanted]
     return first + [choice for choice in choices if choice.value not in wanted]
 
