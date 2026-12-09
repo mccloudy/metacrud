@@ -215,7 +215,7 @@ def _keys_to_set(current: str, before: List[str]) -> List[str]:
         name, _, typed = rest.partition("=")
         key = scope_text + name
         return [key + "=" + value for value in _values_of_key(key, typed, before[0])]
-    choices = known_keys(md=_stored(before[0]))
+    choices = known_keys(md=_stored(before[0]), config=load_config(before[0]))
     return [key + "=" for key in matching_keys(current, choices)]
 
 
@@ -225,7 +225,7 @@ def _values_of_key(raw_key: str, typed: str, path: str) -> List[str]:
         scope, key = parse_key(raw_key)
     except ImprintError:
         return []
-    choices = value_choices(key, scope, _stored(path))
+    choices = value_choices(key, scope, _stored(path), load_config(path))
     return _starting(typed, [choice.value for choice in choices])
 
 
@@ -289,7 +289,7 @@ def _column_values(current: str, path: str, column: str) -> List[str]:
     scope = (COLUMN_SCOPE, column)
     for field in _usual_fields(path):
         if field.name == name:
-            choices = value_choices(field.key, scope, _stored(path))
+            choices = value_choices(field.key, scope, _stored(path), load_config(path))
             short = [field.shown(choice.value) for choice in choices]
             return [name + "=" + value for value in _starting(typed, short)]
     values = _values_of_key(format_key(scope, name), typed, path)
@@ -297,7 +297,7 @@ def _column_values(current: str, path: str, column: str) -> List[str]:
 
 
 def _vocabularies(current: str, before: List[str]) -> List[str]:
-    return [] if before else _starting(current, vocabulary_names())
+    return [] if before else _starting(current, vocabulary_names(load_config()))
 
 
 def _topics(current: str, before: List[str]) -> List[str]:

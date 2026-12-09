@@ -21,9 +21,10 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from .config import Config, load_config
+from .vocabulary import local_prefixes
 from .model import (ImprintError, KNOWN_PREFIXES, Metadata, Scope, format_key, parse_key,
                     parse_line)
 
@@ -76,12 +77,17 @@ class Template:
         self.parts: Tuple["Template", ...] = tuple(parts) or (self,)
 
     @classmethod
-    def from_lines(cls, name: str, lines: Iterable[str]) -> "Template":
-        """Parse a template from its text form.  Raises ImprintError naming the line."""
+    def from_lines(cls, name: str, lines: Iterable[str],
+                   offered: Optional[Mapping[str, str]] = None) -> "Template":
+        """Parse a template from its text form.  Raises ImprintError naming the line.
+
+        `offered` are prefixes the template may use without declaring them,
+        each with its address, such as those of local vocabularies.
+        """
         parser = _TemplateParser(name)
         for number, line in enumerate(lines, 1):
             parser.read_line(number, line.rstrip("\r\n"))
-        parser.check_prefixes()
+        parser.check_prefixes(offered or {})
         return cls(name, parser.fields, parser.declared.prefixes, parser.title)
 
     def sections(self) -> List[Tuple[str, List[TemplateField]]]:
@@ -160,11 +166,17 @@ class _TemplateParser:
         except ImprintError as exc:
             raise self._error(number, str(exc))
 
-    def check_prefixes(self) -> None:
-        """Every prefix must be well known or declared somewhere in the template."""
+    def check_prefixes(self, offered: Mapping[str, str]) -> None:
+        """Every prefix must be well known, offered, or declared somewhere in the template.
+
+        An offered prefix that is used counts as declared with its address.
+        """
         for number, field in zip(self.line_numbers, self.fields):
             prefix = field.key.split(":", 1)[0]
             if prefix in KNOWN_PREFIXES or prefix in self.declared.prefixes:
+                continue
+            if prefix in offered:
+                self.declared.declare_prefix(prefix, offered[prefix])
                 continue
             raise self._error(
                 number, "unknown prefix %r: declare it in the template, e.g. "
@@ -322,12 +334,14 @@ def _named_template(name: str, config: Config, named_in: Optional[str]) -> Templ
     """One template by name or path.  `named_in` is the configuration file the
     name comes from, when it was not asked for directly."""
     in_library = _library_file(name, config)
+    offered = local_prefixes(config)
     if in_library:
-        return Template.from_lines(name, _template_lines(in_library, name, config, named_in))
+        return Template.from_lines(name, _template_lines(in_library, name, config, named_in),
+                                   offered)
     if name in _BUILT_IN:
         return Template.from_lines(name, _BUILT_IN[name])
     return Template.from_lines(os.path.basename(name),
-                               _template_lines(name, name, config, named_in))
+                               _template_lines(name, name, config, named_in), offered)
 
 
 def _template_lines(path: str, name: str, config: Config,

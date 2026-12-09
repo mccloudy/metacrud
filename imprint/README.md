@@ -10,9 +10,13 @@ The application code. Standard library only.
 | `export.py` | Converts metadata to Turtle and JSON |
 | `template.py` | Templates: the fields a file is expected to have, and their suggested values |
 | `config.py` | Configuration: the `imprint.conf` files (user, project, system), the template library folders and the behaviour settings they hold |
-| `vocabulary.py` | The bundled vocabularies: what the terms of Dublin Core, the DCMI document types, CSV on the Web and QUDT are |
-| `guide.py` | The built-in help: reads the guide, the worked examples and the starter template, and turns their Markdown into plain text for the terminal |
+| `vocabulary.py` | The vocabularies, bundled and local: what their terms are, which are keys, and which key takes which as values |
+| `localvocab.py` | Local vocabularies: a folder per vocabulary holding a Turtle, JSON-LD, JSON index or hand-written file, and the optional `vocabulary.conf` that says which terms are offered |
+| `turtle.py`, `jsonld.py` | Readers for the two RDF formats a local vocabulary can be in |
+| `rdfterms.py` | What an RDF file says about its terms: properties, labels, definitions, classes and hierarchy |
+| `guide.py` | The built-in help: reads the guide, the worked examples, the starter template and the example set, and turns Markdown into plain text for the terminal |
 | `help/` | Those texts: `guide.md`, `examples.md`, `starter.template` |
+| `example/` | The example set: a commented `imprint.conf`, a template, and a vocabulary with its `vocabulary.conf` |
 | `columns.py` | Columns of a CSV or TSV table: reading the header row, and describing a column by short field names (four built in; the configuration can add and remove them) or any full key |
 | `values.py` | Known values: the units, quantity kinds, data types and document types a key takes, and searching them |
 | `keys.py` | Known keys: the ones to offer, what each means, completing a half-typed key, and the likely intended key for a near miss |
@@ -99,7 +103,8 @@ template = imprint.load_template("team.template")  # or a template file
 template = imprint.load_template("team")           # or one in a configured library
 
 config = imprint.load_config("report.pdf")         # the imprint.conf files that apply to a file
-config.libraries, config.default_templates         # also short_names, split, column_fields, files
+config.libraries, config.default_templates         # also vocabulary_folders, short_names, split,
+                                                   # column_fields, files
 imprint.available_templates(config)                # each name and the folder it comes from
 template = imprint.load_template(None, config)     # the configured default templates
 
@@ -118,10 +123,10 @@ template.apply_suggestions(md)                     # set every suggested value m
 imprint.write("report.pdf", md)
 ```
 
-The bundled vocabularies say what a term means:
+The vocabularies say what a term means:
 
 ```python
-term = imprint.find_term("dc:title")               # None if the term is not bundled
+term = imprint.find_term("dc:title")               # None if no vocabulary has the term
 print(term.label, term.definition, term.value)     # value: "text", "date", "resource" or ""
 
 unit = imprint.find_term("unit:DEG_C")
@@ -130,12 +135,31 @@ print(unit.label, unit.symbol, unit.quantity_kinds)
 for prefix in imprint.vocabulary_names():          # csvw, dc, dcmitype, dcterms, quantitykind, unit
     vocabulary = imprint.load_vocabulary(prefix)
     print(vocabulary.title, vocabulary.version, vocabulary.licence, len(vocabulary.terms))
+
+config = imprint.load_config("weather.csv")        # local vocabularies come from its folders
+for source in imprint.local_vocabularies(config):  # prefix, folder, hidden_by
+    vocabulary = imprint.load_vocabulary(source.prefix, config)
+    print(vocabulary.path, [term.key() for term in vocabulary.keys()])
+    for key in vocabulary.value_keys():            # the keys that take its terms as values
+        print(key, [term.key() for term in vocabulary.values_of(key)])
+```
+
+`find_term`, `load_vocabulary`, `vocabulary_names`, `known_keys`,
+`describe_key`, `suggest_key` and `value_choices` take the configuration as
+`config`; without it they read the one of the current folder.
+
+The example configuration, template and vocabulary:
+
+```python
+for name, text in imprint.example_files():         # "imprint.conf", "templates/weather.template", ...
+    print(name, len(text))
+imprint.write_examples("examples")                 # never replaces a file
 ```
 
 The built-in help is available as text:
 
 ```python
-for topic, description in imprint.help_topics():   # syntax, examples, template
+for topic, description in imprint.help_topics():   # syntax, examples, template, config, vocabulary
     print(topic, description)
 guide = imprint.help_text("syntax")                # the guide, as plain text
 source = imprint.help_text("syntax", markdown=True)  # the Markdown it is written in

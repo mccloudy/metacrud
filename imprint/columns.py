@@ -62,10 +62,10 @@ class ColumnField:
             return stored[len(start):]
         return stored
 
-    def notes(self, stored: str) -> List[str]:
-        """The notes for a stored value: one if it names a term that is not bundled."""
+    def notes(self, stored: str, config: Optional[Config] = None) -> List[str]:
+        """The notes for a stored value: one if it names a term that does not exist."""
         # Only a field that holds a vocabulary term can name one that does not exist.
-        note = value_note(stored) if self.value_prefix else None
+        note = value_note(stored, config) if self.value_prefix else None
         return [note] if note else []
 
 
@@ -151,7 +151,7 @@ def column_fields(config: Optional[Config] = None) -> Tuple[ColumnField, ...]:
     mentioned = [name for name, _ in config.column_fields]
     built_in = [replace(field, name=names.get(field.key, field.name))
                 for field in COLUMN_FIELDS if field.key in names or field.name not in mentioned]
-    added = [_added_field(name, key) for key, name in names.items()
+    added = [_added_field(name, key, config) for key, name in names.items()
              if field_for_key(key) is None]
     last = [field for field in built_in if field.key == COLUMN_FIELDS[-1].key]
     return tuple([field for field in built_in if field not in last] + added + last)
@@ -166,11 +166,11 @@ def _names_by_key(configured: Sequence[Tuple[str, str]]) -> Dict[str, str]:
     return names
 
 
-def _added_field(name: str, key: str) -> ColumnField:
+def _added_field(name: str, key: str, config: Config) -> ColumnField:
     """A field the configuration adds: labelled as its vocabulary labels the key."""
-    known = describe_key(key)
+    known = describe_key(key, config)
     label = known.label if known is not None and known.label else name
-    return ColumnField(name, key, label, term_prefix(key))
+    return ColumnField(name, key, label, term_prefix(key, config))
 
 
 def is_table(path: str) -> bool:
@@ -216,17 +216,20 @@ def describe_columns(md: Metadata, header: Sequence[str],
 
 def set_column_fields(md: Metadata, name: str, fields: Mapping[str, str],
                       header: Optional[Sequence[str]] = None,
-                      usual: Sequence[ColumnField] = COLUMN_FIELDS) -> List[str]:
+                      usual: Sequence[ColumnField] = COLUMN_FIELDS,
+                      config: Optional[Config] = None) -> List[str]:
     """Set keys of one column; an empty value removes the key.
 
     `fields` maps names to values.  A name is a short name of a usual field
     (unit, kind, type, desc, unless `usual` says otherwise) or any full key,
     such as dcterms:source.  'DEG_C' and 'unit:DEG_C' are the same unit.
-    Returns notes for the user: a unit or quantity kind that is not bundled
+    Returns notes for the user: a unit or quantity kind that does not exist
     and, when `header` is given, a column the header row does not have.
     Everything is stored as typed all the same.  Raises ImprintError for a
-    name that is neither, before changing anything.
+    name that is neither, before changing anything.  `config` is the
+    configuration whose vocabularies the values are checked against.
     """
+    config = config or load_config()
     chosen = [(_field(field_name, usual), value) for field_name, value in fields.items()]
     scope = (COLUMN_SCOPE, name)
     notes = []
@@ -239,17 +242,19 @@ def set_column_fields(md: Metadata, name: str, fields: Mapping[str, str],
             continue
         stored = field.stored(value)
         md.set(field.key, [stored], scope)
-        notes.extend(field.notes(stored))
+        notes.extend(field.notes(stored, config))
     return notes
 
 
 def column_notes(md: Metadata, header: Sequence[str],
-                 usual: Sequence[ColumnField] = COLUMN_FIELDS) -> List[str]:
+                 usual: Sequence[ColumnField] = COLUMN_FIELDS,
+                 config: Optional[Config] = None) -> List[str]:
     """The notes for the columns of a file as they stand, each said once.
 
     A described column the header row does not have, and a unit or quantity
-    kind that is not bundled.  An empty list means nothing looks like a slip.
+    kind that does not exist.  An empty list means nothing looks like a slip.
     """
+    config = config or load_config()
     notes: List[str] = []
     for column in describe_columns(md, header, usual):
         absent = column_note(column.name, header)
@@ -257,7 +262,7 @@ def column_notes(md: Metadata, header: Sequence[str],
             notes.append(absent)
         for field in column.fields:
             for stored in column.values.get(field.name, ()):
-                notes.extend(field.notes(stored))
+                notes.extend(field.notes(stored, config))
     return list(dict.fromkeys(notes))
 
 

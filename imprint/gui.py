@@ -23,6 +23,7 @@ from .config import Config, load_config
 from .template import (Template, TemplateField, combine_templates, load_template,
                        load_templates, template_names)
 from .values import ValueChoice, matching_values, value_choices
+from .vocabulary import local_prefixes
 
 WINDOW_TITLE = "File metadata"
 # Row ids of template fields the file lacks; stored entries use their index.
@@ -59,6 +60,8 @@ HELP_BUTTONS: Tuple[Tuple[str, str], ...] = (
     ("syntax", "Guide"),
     ("examples", "Examples"),
     ("template", "Starter template"),
+    ("config", "Example configuration"),
+    ("vocabulary", "Example vocabulary settings"),
 )
 
 
@@ -150,7 +153,8 @@ def line_value(line: str) -> str:
     return line.split(_LINE_GAP)[0]
 
 
-def key_description(raw: str, choices: Optional[List[KeyChoice]] = None) -> str:
+def key_description(raw: str, choices: Optional[List[KeyChoice]] = None,
+                    config: Optional[Config] = None) -> str:
     """What to show under the key box about the key in it.
 
     The key's label, definition and how many values it holds; or, while it is
@@ -159,7 +163,7 @@ def key_description(raw: str, choices: Optional[List[KeyChoice]] = None) -> str:
     """
     if not raw.strip():
         return ""
-    known = describe_key(raw)
+    known = describe_key(raw, config)
     if known is not None:
         return known.description()
     matches = matching_keys(raw.strip(), choices or [])
@@ -168,7 +172,7 @@ def key_description(raw: str, choices: Optional[List[KeyChoice]] = None) -> str:
     if matches:
         return ("%d known keys start with this. Press Tab to complete it as far as they "
                 "agree, and again to step through them." % len(matches))
-    return near_miss_note(raw) or ""
+    return near_miss_note(raw, config) or ""
 
 
 class KeyCompleter:
@@ -208,6 +212,13 @@ class KeyCompleter:
     def listing_text(self, text: str) -> str:
         """The text the list of choices should match: what was typed before stepping began."""
         return self.typed if self.stepping(text) else text
+
+    def pick(self, text: str, key: str) -> None:
+        """Note a key put in the box from the list, so the list stays as it was shown."""
+        typed = self.listing_text(text)
+        if not (self.stepping(text) and key in self.matches):
+            self.matches = (key,)
+        self.typed, self.index = typed, self.matches.index(key)
 
 
 def _missing_tk_message() -> str:
@@ -256,6 +267,7 @@ class MetadataEditor:
         self.usual = tuple(usual)
         self.path: Optional[str] = None
         self.md = Metadata()
+        self.md.offered = local_prefixes(self.config)
         self.storage = ""
         self.dirty = False
         # Whether the open file is a table, and the headings of its header row.
@@ -271,6 +283,7 @@ class MetadataEditor:
             data = fh.read()
         handler = handler_for(path, data)
         md = handler.read(data)
+        md.offered = local_prefixes(self.config)
         tabular = is_table(path)
         header = column_names(path) if tabular else []
         self.path, self.md, self.storage, self.dirty = path, md, handler.storage, False
@@ -352,7 +365,7 @@ class MetadataEditor:
         groups: Dict[str, List[str]] = {}
         for index, entry in enumerate(self.md.entries):
             if str(index) not in placed:
-                groups.setdefault(key_group(entry.key), []).append(str(index))
+                groups.setdefault(key_group(entry.key, self.config), []).append(str(index))
         return list(groups.items())
 
     def _section_rows(self, fields: List[TemplateField],
@@ -366,7 +379,7 @@ class MetadataEditor:
 
     def key_choices(self) -> List[KeyChoice]:
         """The keys to offer when one is added: the template's, the known ones, the file's."""
-        return known_keys(self.template, self.md)
+        return known_keys(self.template, self.md, self.config)
 
     def value_choices(self, raw_key: str) -> List[ValueChoice]:
         """The values to offer for a key as the user typed it; none when it takes any text.
@@ -377,7 +390,7 @@ class MetadataEditor:
             scope, key = parse_key(raw_key)
         except ImprintError:
             return []
-        return value_choices(key, scope, self.md)
+        return value_choices(key, scope, self.md, self.config)
 
     def has_suggestions(self) -> bool:
         """Whether the template suggests a value for any field the file lacks."""
@@ -409,7 +422,7 @@ class MetadataEditor:
         A row id is the index of a stored entry, MISSING_ROW and a number for
         a template field the file lacks, or a row id of the column outline.
         """
-        known = describe_key(self._row_key(row_id))
+        known = describe_key(self._row_key(row_id), self.config)
         return known.description() if known is not None else ""
 
     def _row_key(self, row_id: str) -> str:
@@ -479,7 +492,7 @@ class MetadataEditor:
         if len(values) > 1:
             raise ImprintError("%s of %s holds several values; change them in %s or %s"
                                % (key, name, VIEWS[1][1], VIEWS[0][1]))
-        set_column_fields(self.md, name, {key: text}, usual=self.usual)
+        set_column_fields(self.md, name, {key: text}, usual=self.usual, config=self.config)
         self.dirty = True
 
     def add_in_columns(self, raw_key: str, value: str) -> None:
@@ -505,7 +518,8 @@ class MetadataEditor:
 
     def column_notes(self) -> List[str]:
         """What looks like a slip in the columns as they stand.  Never stored in the file."""
-        return column_notes(self.md, self.header, self.usual) if self.tabular else []
+        return column_notes(self.md, self.header, self.usual, self.config) \
+            if self.tabular else []
 
     def title(self) -> str:
         """The window title: the file name, starred while there are unsaved changes."""

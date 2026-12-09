@@ -50,10 +50,12 @@ imprint copy   SOURCE TARGET          copy metadata between files, any formats
 imprint export FILE --format turtle   Turtle, json or lines
 imprint templates [FILE]              the templates that can be used by name, and their folders
 imprint config [FILE]                 the configuration files and the settings in force
+imprint config --example DIR          write an example configuration, template and vocabulary
 imprint formats                       supported formats
-imprint terms  [PREFIX [SEARCH]]      the bundled vocabularies, the terms of one, or a search
+imprint terms  [PREFIX [SEARCH]]      the vocabularies, the terms of one, or a search
 imprint gui    [FILE]                 open the window
-imprint help   [TOPIC] [--markdown]   the guide, worked examples, a starter template
+imprint help   [TOPIC] [--markdown]   the guide, worked examples, a starter template,
+                                      an example configuration
 imprint completion SHELL              a Tab-completion script: bash, zsh or powershell
 ```
 
@@ -276,13 +278,83 @@ give the same short name, the user's wins.
 Library folders of all three levels are searched, the user's first, so
 sharing a set of templates can be as simple as putting an `imprint.conf`
 with `library = templates` and that folder at the top of a shared drive or
-repository. `IMPRINT_CONFIG` names one file to read in place of the three;
-`IMPRINT_TEMPLATES` adds library folders that are searched first.
+repository. A folder named `templates` beside any of the three files is a
+library without being listed, and is searched after the listed ones.
+`IMPRINT_CONFIG` names one file to read in place of the three (only listed
+folders are then searched); `IMPRINT_TEMPLATES` adds library folders that
+are searched first.
 
 `imprint templates` lists the names that can be used and the folder each comes
 from; `imprint config` shows which files were looked for and the settings in
 force. A setting imprint does not know is an error naming the file. imprint
 only reads these files; it never writes them.
+
+### Vocabularies of your own
+
+A team can keep its own vocabulary in a folder, and imprint then offers its
+keys and values in the window and in Tab completion, notes near misses, and
+knows its prefix without a declaration. Nothing is fetched from the internet.
+
+A vocabulary is a folder inside a vocabulary folder, named after its prefix:
+
+```
+vocabularies/
+    wx/
+        weather.ttl
+        vocabulary.conf      optional
+```
+
+Vocabulary folders are a folder named `vocabularies` beside any
+`imprint.conf`, the folders listed under `[vocabularies] library` (one to a
+line, as for templates), and those in `IMPRINT_VOCABULARIES`. The folder
+holds one vocabulary file:
+
+| File | What it is |
+|---|---|
+| `.ttl` | Turtle |
+| `.jsonld` | JSON-LD whose `@context` is written in the file |
+| `.vocabulary` | a hand-written list: `key NAME = description`, `value NAME = description`, `values of KEY = NAME, NAME` |
+| `.json` | an index in the form of the bundled ones (`imprint/vocabularies/`) |
+
+A template says what a file is expected to have; a vocabulary says where a
+key comes from and which values it takes. For Turtle and JSON-LD imprint
+works the second out: a property is a key, and the things whose type is a
+property's `rdfs:range` are that key's values. A `vocabulary.conf` beside the
+file replaces that with exactly what it names:
+
+```
+[vocabulary]
+prefix = wx
+
+[keys]
+terms =
+    station
+    sensorType
+
+[values of wx:sensorType]
+type = wx:SensorType
+except = Prototype
+
+[values of dc:subject]
+under = wx:Phenomenon
+```
+
+`terms` lists names, `type` takes every term of a class, `under` every term
+below one in the hierarchy (`skos:broader`, `rdfs:subClassOf`), `except`
+takes names away. `imprint terms wx` shows the keys and the values of each
+key that result. A local vocabulary with the prefix of a bundled one is used
+in its place.
+
+The Turtle reader handles what vocabularies are normally written in (not
+TriG or quoted statements), and a JSON-LD context given as an address is
+refused; either is reported with the file's name, and for Turtle the line.
+
+An example of all of it, with every setting explained in comments, ships
+with the tool: `imprint help config` and `imprint help vocabulary` print the
+two settings files, and `imprint config --example DIR` writes them into a
+folder with a small vocabulary and a template. The installers put the set in
+`~/.config/imprint/examples` (Windows: `%APPDATA%\imprint\examples`), where
+it is not in use until copied or pointed at.
 
 ## Looking up terms
 
@@ -291,7 +363,7 @@ kinds are bundled, so
 they can be looked up without a network connection:
 
 ```
-imprint terms              # the bundled vocabularies, with version and licence
+imprint terms              # the vocabularies, with version and licence
 imprint terms dc           # the 15 Dublin Core elements and what each means
 imprint terms dcterms      # the wider DCMI Metadata Terms
 imprint terms csvw         # the CSV on the Web properties, used to describe columns
@@ -325,7 +397,8 @@ UCUM codes are not under QUDT's licence but under the UCUM License, Version
 1.1; its full text is in `imprint/vocabularies/UCUM-LICENSE.md` and is printed
 by `imprint terms --ucum-licence`. For CSV on the Web it keeps each property's name, label and
 definition, with the wording unchanged. Other vocabularies are not bundled;
-their keys still work, but `imprint terms` cannot describe them.
+their keys still work, but `imprint terms` cannot describe them unless they
+are added as local vocabularies (above).
 
 The bundled vocabularies change only with a new release of this tool. Nothing
 is downloaded when it runs.

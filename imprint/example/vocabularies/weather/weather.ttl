@@ -1,0 +1,81 @@
+# weather.ttl - example vocabulary for imprint, in Turtle.
+#
+# An invented vocabulary for a weather team, to show how a vocabulary of
+# your own is laid out.  Replace it with your organisation's file.
+# vocabulary.conf beside it says which of these terms imprint offers.
+
+@prefix wx:   <http://example.org/weather/> .
+@prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+<http://example.org/weather/> a owl:Ontology ;
+    rdfs:label "Weather example vocabulary" .
+
+# Properties.  A property is what imprint calls a key.
+
+wx:station a rdf:Property ;
+    rdfs:label "station" ;
+    rdfs:comment "The station that made the measurements." .
+
+wx:sensorType a rdf:Property ;
+    rdfs:label "sensor type" ;
+    rdfs:comment "The kind of instrument that made the measurements." ;
+    rdfs:range wx:SensorType .
+
+wx:elevation a rdf:Property ;
+    rdfs:label "elevation" ;
+    rdfs:comment "The height of the station above sea level, in metres." .
+
+wx:calibrationCode a rdf:Property ;
+    rdfs:label "calibration code" ;
+    rdfs:comment "The laboratory's code for the last calibration." .
+
+# A class and its members.  wx:sensorType has this class as its range, so
+# the members are the values of that key.
+
+wx:SensorType a rdfs:Class ;
+    rdfs:label "Sensor type" .
+
+wx:Anemometer a wx:SensorType ;
+    rdfs:label "Anemometer" ;
+    rdfs:comment "Measures wind speed." .
+
+wx:Barometer a wx:SensorType ;
+    rdfs:label "Barometer" ;
+    rdfs:comment "Measures air pressure." .
+
+wx:Thermometer a wx:SensorType ;
+    rdfs:label "Thermometer" ;
+    rdfs:comment "Measures temperature." .
+
+wx:Prototype a wx:SensorType ;
+    rdfs:label "Prototype" ;
+    rdfs:comment "An instrument still on trial." .
+
+# A hierarchy of subjects.  Nothing in this file says which key they are
+# values of; vocabulary.conf gives them to dc:subject.
+
+wx:Phenomenon a skos:Concept ;
+    skos:prefLabel "Weather phenomenon" .
+
+wx:Precipitation a skos:Concept ;
+    skos:prefLabel "Precipitation" ;
+    skos:broader wx:Phenomenon .
+
+wx:Rain a skos:Concept ;
+    skos:prefLabel "Rain" ;
+    skos:broader wx:Precipitation .
+
+wx:Hail a skos:Concept ;
+    skos:prefLabel "Hail" ;
+    skos:broader wx:Precipitation .
+
+wx:Fog a skos:Concept ;
+    skos:prefLabel "Fog" ;
+    skos:broader wx:Phenomenon .
+
+wx:Wind a skos:Concept ;
+    skos:prefLabel "Wind" ;
+    skos:broader wx:Phenomenon .

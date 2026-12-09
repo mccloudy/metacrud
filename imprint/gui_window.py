@@ -99,7 +99,8 @@ class EntryDialog(Dialog):
     one line high for such a key and several for any other.
 
     A long description of the key is cut to a few lines; resting the mouse on
-    it shows the whole of it.
+    it shows the whole of it.  `config` is the configuration whose
+    vocabularies describe the key.
     """
 
     # The height of the value box in lines: for free text, and for a value from a list.
@@ -108,11 +109,13 @@ class EntryDialog(Dialog):
 
     def __init__(self, parent, timer: StepTimer, title, key="", value="",
                  choices: Optional[List[KeyChoice]] = None,
-                 values_of: Optional[ValuesOf] = None):
+                 values_of: Optional[ValuesOf] = None,
+                 config: Optional[Config] = None):
         super().__init__(parent, timer, title)
         self.result = None
         self.choices = choices
         self.values_of = values_of
+        self.config = config
         self.completer = KeyCompleter(choices or [])
         self.listed: Dict[str, KeyChoice] = {}
         # The values offered for the key in the box, and the rows that show them.
@@ -170,6 +173,7 @@ class EntryDialog(Dialog):
         scroll.grid(row=0, column=1, sticky="ns")
         self.key_list.bind("<<TreeviewSelect>>", lambda e: self._describe_selected())
         self.key_list.bind("<Return>", lambda e: self._pick())
+        self.key_list.bind("<ButtonRelease-1>", lambda e: self._clicked(e.y))
         self.key_list.bind("<Double-1>", lambda e: self._double_clicked())
 
     def _build_value_rows(self, value: str) -> None:
@@ -209,9 +213,13 @@ class EntryDialog(Dialog):
 
     def _key_changed(self) -> None:
         """Show what is known about the typed key, and the choices that match it."""
-        self._describe(key_description(self.key_var.get(), self.choices))
+        self._describe(key_description(self.key_var.get(), self.choices, self.config))
         self._offer_values()
         if self.choices is None:
+            return
+        if self.listed and self.completer.stepping(self.key_var.get()):
+            # A match or a picked key: the list is the same, with its groups as opened.
+            self._show_in_list(self.key_var.get())
             return
         self.key_list.delete(*self.key_list.get_children())
         self.listed = {}
@@ -273,6 +281,12 @@ class EntryDialog(Dialog):
             self.key_list.see(first)
         return "break"
 
+    def _clicked(self, y: int) -> None:
+        """One click on a key puts it in the key box; the cursor goes nowhere else."""
+        choice = self.listed.get(self.key_list.identify_row(y))
+        if choice is not None:
+            self._take(choice)
+
     def _double_clicked(self) -> Optional[str]:
         """A double click picks a key; on a group it is left to open or close it."""
         if self._selected_choice() is None:
@@ -283,9 +297,15 @@ class EntryDialog(Dialog):
         """Put the key selected in the list into the key box, ready for its value."""
         choice = self._selected_choice()
         if choice is not None:
-            self.key_var.set(picked_key(self.key_var.get(), choice))
+            self._take(choice)
             self.text.focus_set()
         return "break"
+
+    def _take(self, choice: KeyChoice) -> None:
+        """Put a listed key into the key box, leaving the list as it is shown."""
+        key = picked_key(self.key_var.get(), choice)
+        self.completer.pick(self.key_var.get(), key)
+        self.key_var.set(key)
 
     def _describe(self, text: str) -> None:
         """Show a description under the key box, cut short if it is long."""
@@ -810,7 +830,8 @@ class App(tk.Tk):
         self._commit_view()
         result = EntryDialog(self, self.timer, "Add metadata", self._key_start(),
                              choices=self.editor.key_choices(),
-                             values_of=self.editor.value_choices).ask()
+                             values_of=self.editor.value_choices,
+                             config=self.editor.config).ask()
         if not result or not result[0]:
             return
         self._apply(self.editor.add_in_columns if self._in_columns() else self.editor.add,
@@ -836,7 +857,8 @@ class App(tk.Tk):
             return
         key, value = self.editor.rows()[index][0], self.editor.md.entries[index].value
         result = EntryDialog(self, self.timer, "Edit metadata", key, value,
-                             values_of=self.editor.value_choices).ask()
+                             values_of=self.editor.value_choices,
+                             config=self.editor.config).ask()
         if result:
             self._apply(self.editor.edit_in_columns if self._in_columns() else self.editor.edit,
                         index, result[1])
@@ -844,13 +866,15 @@ class App(tk.Tk):
     def _set_unset(self, key: str):
         """Ask for the value of a usual field that a column has none for."""
         result = EntryDialog(self, self.timer, "Set metadata", key,
-                             values_of=self.editor.value_choices).ask()
+                             values_of=self.editor.value_choices,
+                             config=self.editor.config).ask()
         if result and result[1].strip():
             self._apply(self.editor.add_in_columns, key, result[1])
 
     def _fill(self, field: TemplateField):
         result = EntryDialog(self, self.timer, "Set metadata", field.label(),
-                             field.suggestion, values_of=self.editor.value_choices).ask()
+                             field.suggestion, values_of=self.editor.value_choices,
+                             config=self.editor.config).ask()
         if result:
             self._apply(self.editor.fill, field, result[1])
 

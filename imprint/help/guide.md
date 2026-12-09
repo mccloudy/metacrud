@@ -114,10 +114,11 @@ it holds one value or several. Press Tab to finish a half-typed key, as in a
 terminal: `dc:cre` becomes `dc:creator`. When several keys still match,
 pressing Tab again steps through them one by one, and round again after the
 last. If nothing matches, the bell sounds. Tab never leaves the Key box; press
-Enter there to go on to the Value box. The Down arrow moves into the list, and
-Enter or a double click picks a key, so a field can be added without typing
-its name. A long explanation of a key is cut after its first sentences and
-ends in "…"; rest the mouse on it to read the whole of it.
+Enter there to go on to the Value box. One click on a key in the list puts it
+in the Key box and goes nowhere else, so another can be clicked instead. The
+Down arrow moves into the list; Enter or a double click takes the key and goes
+on to the Value box. A long explanation of a key is cut after its first
+sentences and ends in "…"; rest the mouse on it to read the whole of it.
 
 Some keys take their value from a list: the unit and the kind of quantity, the
 data type of a column, and the document type (`dc:type`). For those the dialog
@@ -206,6 +207,105 @@ A-1042
 
 The first command is refused because imprint will not invent a meaning for
 `acme`. After the declaration the same command works.
+
+### A vocabulary of your own
+
+A team can go a step further and give imprint its own vocabulary: the
+team's keys, and the values some of them take. They are then offered in
+the window, completed with Tab and checked for slips like the standard
+ones, and the prefix needs no declaring.
+
+A vocabulary is a folder inside a vocabulary folder. The folder's name is
+the prefix:
+
+```text
+vocabularies/
+    wx/
+        weather.ttl
+        vocabulary.conf
+```
+
+imprint looks in a folder called `vocabularies` beside each `imprint.conf`
+(section 8 says where those are), and in the folders an `imprint.conf`
+lists:
+
+```text
+[vocabularies]
+library =
+    //server/share/team-vocabularies
+```
+
+The folder holds one vocabulary file, of one of four kinds:
+
+| File | What it is |
+|---|---|
+| `.ttl` | Turtle, as most published vocabularies are written |
+| `.jsonld` | JSON-LD, with its `@context` written in the file |
+| `.vocabulary` | a list you write by hand, shown below |
+| `.json` | an index in the form of imprint's bundled ones |
+
+A hand-written list is the quickest start. It says which terms are keys,
+which are values, and which key takes which values:
+
+```text
+@namespace http://example.org/weather/
+@title Weather team
+
+key station = The station that made the measurements
+key sensorType = The kind of instrument
+value Anemometer = Measures wind speed
+value Barometer
+values of wx:sensorType = Anemometer, Barometer
+```
+
+A Turtle or JSON-LD file does not say which terms are keys, so imprint
+works it out: every property is a key, and where a property has an
+`rdfs:range`, the things of that class are the values of that key. When
+that offers too much, or misses something, say what you want in a file
+called `vocabulary.conf` beside the vocabulary:
+
+```text
+[vocabulary]
+prefix = wx
+
+[keys]
+terms =
+    station
+    sensorType
+
+[values of wx:sensorType]
+type = wx:SensorType
+except = Prototype
+
+[values of dc:subject]
+under = wx:Phenomenon
+```
+
+`terms` names terms one to a line, `type` takes everything of a class,
+`under` everything below a term in the hierarchy, and `except` takes names
+away again. Once the file has a `[keys]` or a `[values of ...]` section,
+nothing is worked out any more: only what it names is offered. A key of
+another vocabulary, such as `dc:subject` here, can take its values from
+yours. `prefix` is for a folder whose name is not the prefix.
+
+To see what a vocabulary offers, and so to check a `vocabulary.conf`:
+
+```text
+imprint terms wx
+```
+
+A vocabulary with the prefix of a bundled one, such as `unit`, is used in
+its place. Nothing is ever fetched from the internet, and a key or value
+that is in no vocabulary is still stored as typed.
+
+A complete example, with every setting explained in comments, comes with
+imprint:
+
+```text
+imprint help config             an example imprint.conf
+imprint help vocabulary         an example vocabulary.conf
+imprint config --example DIR    write those, a vocabulary and a template
+```
 
 ## 5. Several values for one key
 
@@ -685,6 +785,9 @@ several, write one on each line, as for `library`. A library template called
 `dublin-core` is used in place of the built-in one. Nothing is ever fetched
 from the internet: a library is a folder, on this machine or a shared drive.
 
+A folder called `templates` beside an `imprint.conf` is a library without
+being listed. It is searched after the listed ones.
+
 imprint reads up to three such files, as many programs do:
 
 | Whose | Linux | Windows |
@@ -704,9 +807,10 @@ imprint templates     the templates you can use by name, and their folders
 imprint config        the files that were looked for, and the settings
 ```
 
-Two settings in the environment are for scripts: `IMPRINT_CONFIG` names one
-file to read in place of the three, and `IMPRINT_TEMPLATES` adds library
-folders that are searched first.
+Three settings in the environment are for scripts: `IMPRINT_CONFIG` names
+one file to read in place of the three, and `IMPRINT_TEMPLATES` and
+`IMPRINT_VOCABULARIES` add folders that are searched first. With
+`IMPRINT_CONFIG` set, only listed folders are searched.
 
 ### Other settings
 
@@ -861,9 +965,11 @@ imprint terms  [PREFIX [SEARCH]]          look up vocabulary terms
 imprint terms  unit --kind NAME           the units of one quantity kind
 imprint templates                         the templates usable by name
 imprint config                            the configuration in force
+imprint config --example DIR              write an example configuration
 imprint formats                           the kinds of file supported
 imprint gui    [FILE]                     the window
-imprint help   [TOPIC]                    this guide, examples, a template
+imprint help   [TOPIC]                    this guide, examples, a template,
+                                          an example configuration
 imprint completion bash|zsh|powershell    a Tab-completion script for a shell
 ```
 

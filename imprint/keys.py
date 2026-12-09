@@ -11,14 +11,11 @@ import os
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
+from .config import Config, load_config
 from .model import ALIASES, ImprintError, Metadata, SINGLE_VALUED, format_key, parse_key, \
     split_scope
 from .template import Template
-from .vocabulary import Term, Vocabulary, load_vocabulary
-
-# The bundled vocabularies whose terms are keys.  The others (unit,
-# quantitykind) hold values.
-KEY_VOCABULARIES: Tuple[str, ...] = ("dc", "dcterms", "csvw")
+from .vocabulary import Term, Vocabulary, key_vocabularies, load_vocabulary, vocabulary_names
 
 GROUP_SHORT_NAMES = "Short names"
 GROUP_FILE = "In this file"
@@ -43,9 +40,6 @@ _EXPECTS: Dict[str, str] = {
     "date": "Expects a date.",
     "resource": "Expects a link to a resource.",
 }
-
-# The bundled vocabularies whose terms are values: 'unit:DEG_C'.
-VALUE_VOCABULARIES: Tuple[str, ...] = ("unit", "quantitykind", "dcmitype")
 
 # How alike a typed name and a known one must be before the known one is suggested.
 _CLOSE = 0.8
@@ -84,54 +78,71 @@ class Completion:
     matches: Tuple[str, ...]
 
 
-def known_keys(template: Optional[Template] = None,
-               md: Optional[Metadata] = None) -> List[KeyChoice]:
+def known_keys(template: Optional[Template] = None, md: Optional[Metadata] = None,
+               config: Optional[Config] = None) -> List[KeyChoice]:
     """The keys to offer, each once, in the order they are shown.
 
-    The template's fields come first, then the short names, the terms of the
-    bundled vocabularies, a few other well-known keys, and the keys the
-    metadata already uses.  Every key is grouped by the vocabulary it comes
-    from, never by the template that lists it: a template says which keys a
-    file is expected to have, not where a key belongs.
+    The template's fields come first, then the short names, the keys of the
+    local vocabularies and of the bundled ones, a few other well-known keys,
+    and the keys the metadata already uses.  Every key is grouped by the
+    vocabulary it comes from, never by the template that lists it: a
+    template says which keys a file is expected to have, not where a key
+    belongs.  `config` is the configuration to use; without it the current
+    folder's is read.
     """
+    vocabularies = _by_prefix(config)
     choices: List[KeyChoice] = []
     if template is not None:
-        choices.extend(_described(field.label(), key_group(field.label()))
+        choices.extend(_described(field.label(), _group(field.label(), vocabularies),
+                                  vocabularies)
                        for field in template.fields)
-    choices.extend(_alias_choice(alias, key) for alias, key in ALIASES.items())
-    for prefix in KEY_VOCABULARIES:
-        vocabulary = load_vocabulary(prefix)
-        choices.extend(_term_choice(vocabulary, term) for term in vocabulary.terms)
+    choices.extend(_alias_choice(alias, key, vocabularies) for alias, key in ALIASES.items())
+    for vocabulary in vocabularies.values():
+        choices.extend(_term_choice(vocabulary, term) for term in vocabulary.keys())
     choices.extend(_other_choices())
     if md is not None:
-        choices.extend(_described(format_key(entry.scope, entry.key), GROUP_FILE)
+        choices.extend(_described(format_key(entry.scope, entry.key), GROUP_FILE, vocabularies)
                        for entry in md.entries)
     return _first_of_each(choices)
 
 
-def key_group(raw: str) -> str:
+def key_group(raw: str, config: Optional[Config] = None) -> str:
     """The name of the vocabulary a key as typed comes from, as a heading.
 
     'dc:title' gives the title of the Dublin Core vocabulary; a key from no
     vocabulary known here gives GROUP_OWN.
     """
-    known = describe_key(raw)
-    return known.group if known is not None else GROUP_OWN
+    return _group(raw, _by_prefix(config))
 
 
-def describe_key(raw: str) -> Optional[KeyChoice]:
+def describe_key(raw: str, config: Optional[Config] = None) -> Optional[KeyChoice]:
     """What is known about a key as typed: 'author', 'dc:creator', 'column[a].dc:title'.
 
     Returns None for a key nothing is known about, or one that is not valid.
     """
+    return _describe(raw, _by_prefix(config))
+
+
+def _by_prefix(config: Optional[Config]) -> Dict[str, Vocabulary]:
+    """The vocabularies that have keys, by prefix, in the order their keys are offered."""
+    return {vocabulary.prefix: vocabulary
+            for vocabulary in key_vocabularies(config or load_config())}
+
+
+def _group(raw: str, vocabularies: Dict[str, Vocabulary]) -> str:
+    known = _describe(raw, vocabularies)
+    return known.group if known is not None else GROUP_OWN
+
+
+def _describe(raw: str, vocabularies: Dict[str, Vocabulary]) -> Optional[KeyChoice]:
     word = split_scope(raw.strip())[1].lower()
     if word in ALIASES:
-        return _alias_choice(word, ALIASES[word])
+        return _alias_choice(word, ALIASES[word], vocabularies)
     try:
         _, key = parse_key(raw)
     except ImprintError:
         return None
-    return _lookup(key)
+    return _lookup(key, vocabularies)
 
 
 def complete_key(text: str, choices: List[KeyChoice]) -> Completion:
@@ -164,57 +175,63 @@ def matching_keys(text: str, choices: List[KeyChoice]) -> List[str]:
     return _unique(matches)
 
 
-def suggest_key(raw: str) -> Optional[str]:
+def suggest_key(raw: str, config: Optional[Config] = None) -> Optional[str]:
     """The known key a typed key was probably meant to be, or None.
 
     'dc:creater' gives 'dc:creator', 'dc:license' gives 'dcterms:license', and
     the bare words 'contributer' and 'coverage' give 'contributor' and
     'dc:coverage'.  A key that is itself known gives None, and so does one
-    from a vocabulary that is not bundled.
+    from a vocabulary that is not known here.
     """
+    return _suggest(raw, _by_prefix(config))
+
+
+def _suggest(raw: str, vocabularies: Dict[str, Vocabulary]) -> Optional[str]:
     head, rest = split_scope(raw.strip())
     prefix, colon, name = rest.partition(":")
     if not colon:
-        suggestion = _suggest_for_bare_word(rest)
-    elif prefix in KEY_VOCABULARIES:
-        suggestion = _suggest_term(prefix, name)
+        suggestion = _suggest_for_bare_word(rest, vocabularies)
+    elif prefix in vocabularies:
+        suggestion = _suggest_term(prefix, name, vocabularies)
     else:
         suggestion = _suggest_other(rest)
     return head + suggestion if suggestion else None
 
 
-def near_miss_note(raw: str) -> Optional[str]:
+def near_miss_note(raw: str, config: Optional[Config] = None) -> Optional[str]:
     """A sentence for the user when a typed key looks like a slip, or None.
 
     The key is still usable as typed; the note only points at the likely
     intended one.
     """
+    vocabularies = _by_prefix(config)
     head, rest = split_scope(raw.strip())
     prefix, colon, name = rest.partition(":")
-    suggestion = suggest_key(raw)
+    suggestion = _suggest(raw, vocabularies)
     if not colon:
         if suggestion is None:
             return None
         return ("%s is stored as %s; did you mean %s?"
                 % (raw.strip(), head + "imprint:" + rest, suggestion))
-    if prefix in KEY_VOCABULARIES and load_vocabulary(prefix).term(name) is None:
+    if prefix in vocabularies and not vocabularies[prefix].is_key(name):
         return _not_a_term_note(raw.strip(), prefix, suggestion)
     if suggestion is None:
         return None
     return "%s: did you mean %s?" % (raw.strip(), suggestion)
 
 
-def value_note(value: str) -> Optional[str]:
-    """A sentence for the user when a value names a unit, kind or type that is not bundled.
+def value_note(value: str, config: Optional[Config] = None) -> Optional[str]:
+    """A sentence for the user when a value names a unit, kind or type that does not exist.
 
     'unit:DEGC' gives a note pointing at unit:DEG_C.  The value is still
-    usable as typed.  Any other value, and a bundled term, gives None.
+    usable as typed.  Any other value, and a term that exists, gives None.
     """
+    config = config or load_config()
     prefix, colon, name = value.partition(":")
-    if not colon or prefix not in VALUE_VOCABULARIES:
+    if not colon or prefix not in vocabulary_names(config):
         return None
-    vocabulary = load_vocabulary(prefix)
-    if vocabulary.term(name) is not None:
+    vocabulary = load_vocabulary(prefix, config)
+    if not vocabulary.value_keys() or vocabulary.term(name) is not None:
         return None
     close = closest_name(name, [term.name for term in vocabulary.terms])
     return _not_a_term_note(value, prefix, "%s:%s" % (prefix, close) if close else None)
@@ -227,12 +244,12 @@ def _not_a_term_note(written: str, prefix: str, suggestion: Optional[str]) -> st
     return "%s is not a %s term; did you mean %s?" % (written, prefix, suggestion)
 
 
-def _lookup(key: str) -> Optional[KeyChoice]:
+def _lookup(key: str, vocabularies: Dict[str, Vocabulary]) -> Optional[KeyChoice]:
     """The description of a normalised key (no scope, no short name)."""
     prefix, _, name = key.partition(":")
-    if prefix in KEY_VOCABULARIES:
-        vocabulary = load_vocabulary(prefix)
-        term = vocabulary.term(name)
+    if prefix in vocabularies:
+        vocabulary = vocabularies[prefix]
+        term = vocabulary.term(name) if vocabulary.is_key(name) else None
         return _term_choice(vocabulary, term) if term else None
     for choice in _other_choices():
         if choice.key == key:
@@ -251,9 +268,9 @@ def _other_choices() -> List[KeyChoice]:
             for key, label, group, definition in _OTHER_KEYS]
 
 
-def _alias_choice(alias: str, key: str) -> KeyChoice:
+def _alias_choice(alias: str, key: str, vocabularies: Dict[str, Vocabulary]) -> KeyChoice:
     """A short name, described by the key it stands for."""
-    known = _lookup(key)
+    known = _lookup(key, vocabularies)
     definition = "Short for %s." % key
     if known is None:
         return KeyChoice(alias, "", definition, GROUP_SHORT_NAMES, key in SINGLE_VALUED)
@@ -261,9 +278,9 @@ def _alias_choice(alias: str, key: str) -> KeyChoice:
                      GROUP_SHORT_NAMES, known.single, known.value)
 
 
-def _described(label: str, group: str) -> KeyChoice:
+def _described(label: str, group: str, vocabularies: Dict[str, Vocabulary]) -> KeyChoice:
     """A key as it is written, with whatever is known about it, placed in a group."""
-    known = describe_key(label)
+    known = _describe(label, vocabularies)
     if known is None:
         return KeyChoice(label, group=group)
     return KeyChoice(label, known.label, known.definition, group, known.single, known.value)
@@ -287,18 +304,19 @@ def closest_name(name: str, candidates: List[str]) -> Optional[str]:
     return by_lower[close[0]] if close else None
 
 
-def _suggest_term(prefix: str, name: str) -> Optional[str]:
+def _suggest_term(prefix: str, name: str,
+                  vocabularies: Dict[str, Vocabulary]) -> Optional[str]:
     """For a name its own vocabulary lacks: the same name elsewhere, or a close one."""
-    if load_vocabulary(prefix).term(name) is not None:
+    if vocabularies[prefix].is_key(name):
         return None
-    for other in KEY_VOCABULARIES:
-        if other != prefix and load_vocabulary(other).term(name) is not None:
+    for other, vocabulary in vocabularies.items():
+        if other != prefix and vocabulary.is_key(name):
             return "%s:%s" % (other, name)
-    close = closest_name(name, [term.name for term in load_vocabulary(prefix).terms])
+    close = closest_name(name, [term.name for term in vocabularies[prefix].keys()])
     return "%s:%s" % (prefix, close) if close else None
 
 
-def _suggest_for_bare_word(word: str) -> Optional[str]:
+def _suggest_for_bare_word(word: str, vocabularies: Dict[str, Vocabulary]) -> Optional[str]:
     """For a word with no prefix: a close short name, or the Dublin Core term so named."""
     if not word or word.lower() in ALIASES:
         return None
@@ -306,7 +324,7 @@ def _suggest_for_bare_word(word: str) -> Optional[str]:
     if close:
         return close
     for prefix in ("dc", "dcterms"):
-        if load_vocabulary(prefix).term(word) is not None:
+        if prefix in vocabularies and vocabularies[prefix].is_key(word):
             return "%s:%s" % (prefix, word)
     return None
 

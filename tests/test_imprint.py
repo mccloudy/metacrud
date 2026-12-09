@@ -20,6 +20,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+import warnings
 import zipfile
 from unittest import mock
 
@@ -41,6 +42,9 @@ from imprint.cli import build_parser              # noqa: E402
 from imprint.handlers import png as png_mod, jpeg as jpeg_mod  # noqa: E402
 from imprint.model import KNOWN_PREFIXES         # noqa: E402
 from imprint import completion, keys, manpage     # noqa: E402
+from imprint import rdfterms, values              # noqa: E402
+from imprint.jsonld import read_jsonld            # noqa: E402
+from imprint.turtle import read_turtle            # noqa: E402
 import build                                      # noqa: E402
 
 ALL = ["sample.txt", "sample.csv", "sample.png", "sample.jpg", "sample_exif.jpg",
@@ -1381,9 +1385,16 @@ class ConfigTests(Base):
     def data_file(self):
         return self.write("project", "data", "deep", "a.txt", text="hello\n")
 
+    def standard_folders(self, config, name, levels=("user", "system")):
+        """The folders of this name beside the configuration files of the levels."""
+        return tuple(os.path.join(os.path.dirname(file.path), name)
+                     for file in config.files if file.level in levels)
+
     def test_nothing_configured_gives_the_built_in_behaviour(self):
         config = imprint.load_config(self.data_file(), self.environ())
-        self.assertEqual(config.libraries, ())
+        self.assertEqual(config.libraries, self.standard_folders(config, "templates"))
+        self.assertEqual(config.vocabulary_folders,
+                         self.standard_folders(config, "vocabularies"))
         self.assertEqual(config.default_templates, ())
         self.assertFalse(config.short_names)
         self.assertIsNone(config.split)
@@ -1427,7 +1438,44 @@ class ConfigTests(Base):
         self.assertEqual(config.libraries, (
             os.path.join(self.dir, "home", "imprint", "mine"),
             os.path.join(self.dir, "project", "shared"),
-            os.path.join(self.dir, "project", "other one")))
+            os.path.join(self.dir, "project", "other one"))
+            + self.standard_folders(config, "templates", ("user", "project", "system")))
+
+    def test_standard_folders_are_searched_after_the_listed_ones(self):
+        self.project_file("[vocabularies]\nlibrary = shared\n")
+        self.user_file("[vocabularies]\nlibrary = mine\n")
+        first = os.path.join(self.dir, "first")
+        config = imprint.load_config(self.data_file(),
+                                     self.environ(IMPRINT_VOCABULARIES=first))
+        self.assertEqual(config.vocabulary_folders, (
+            first,
+            os.path.join(self.dir, "home", "imprint", "mine"),
+            os.path.join(self.dir, "project", "shared"),
+            os.path.join(self.dir, "home", "imprint", "vocabularies"),
+            os.path.join(self.dir, "project", "vocabularies"),
+            os.path.dirname(config.files[2].path) + os.sep + "vocabularies"))
+        self.assertEqual(config.libraries, (
+            os.path.join(self.dir, "home", "imprint", "templates"),
+            os.path.join(self.dir, "project", "templates"),
+            os.path.dirname(config.files[2].path) + os.sep + "templates"))
+
+    def test_a_template_in_a_standard_folder_is_found_by_name(self):
+        self.write("home", "imprint", "templates", "mine.template", text="dc:title\n")
+        self.write("project", "imprint.conf", text="")
+        self.write("project", "templates", "ours.template", text="dc:creator\n")
+        config = imprint.load_config(self.data_file(), self.environ())
+        self.assertEqual([field.key for field in imprint.load_template("mine", config).fields],
+                         ["dc:title"])
+        self.assertEqual([field.key for field in imprint.load_template("ours", config).fields],
+                         ["dc:creator"])
+        self.assertEqual([source.name for source in imprint.available_templates(config)],
+                         ["mine", "ours", "dublin-core"])
+
+    def test_no_standard_folder_is_searched_when_one_file_is_named(self):
+        named = self.write("named", "imprint.conf", text="")
+        self.write("named", "templates", "mine.template", text="dc:title\n")
+        config = imprint.load_config(self.data_file(), self.environ(IMPRINT_CONFIG=named))
+        self.assertEqual((config.libraries, config.vocabulary_folders), ((), ()))
 
     def test_environment_names_one_file_and_extra_libraries(self):
         self.project_file("[templates]\ndefault = report\n")
@@ -1602,6 +1650,7 @@ class ConfigTests(Base):
             "",
             "Settings in force:",
             "  template libraries  " + os.path.join(self.dir, "library"),
+            "  vocabulary folders  (none)",
             "  default templates   dublin-core",
             "  short names         no",
             "  split values at     ';'",
@@ -2707,6 +2756,707 @@ class VocabularyTests(Base):
         self.assertIn("2001-01-01", str(caught.exception))
 
 
+WEATHER_TTL = """\
+@prefix wx: <http://example.org/weather/> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+
+<http://example.org/weather/> a owl:Ontology ; rdfs:label "Weather terms" .
+wx:station a rdf:Property ; rdfs:label "Station"@de, "station"@en ;
+    rdfs:comment "The station that  made the measurements." .
+wx:sensorType a owl:ObjectProperty ; rdfs:range wx:SensorType .
+wx:secret a rdf:Property .
+wx:SensorType a rdfs:Class .
+wx:Instrument a rdfs:Class .
+wx:SensorType rdfs:subClassOf wx:Instrument .
+wx:Anemometer a wx:SensorType ; rdfs:label "Anemometer" .
+wx:Barometer a wx:SensorType .
+wx:Phenomenon a skos:Concept .
+wx:Precipitation a skos:Concept ; skos:broader wx:Phenomenon .
+wx:Rain a skos:Concept ; skos:broader wx:Precipitation .
+wx:Phenomenon skos:narrower wx:Fog .
+wx:Fog a skos:Concept .
+"""
+
+WEATHER_JSONLD = {
+    "@context": {
+        "wx": "http://example.org/weather/",
+        "rdf": "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
+        "rdfs": "http://www.w3.org/2000/01/rdf-schema#",
+        "id": "@id", "type": "@type",
+        "label": {"@id": "rdfs:label", "@container": "@language"},
+        "range": {"@id": "rdfs:range", "@type": "@id"},
+    },
+    "@graph": [
+        {"id": "wx:station", "type": "rdf:Property",
+         "label": {"en": "station", "de": "Station"},
+         "rdfs:comment": {"@value": "The station.", "@language": "en"}},
+        {"id": "wx:sensorType", "type": "rdf:Property", "range": "wx:SensorType"},
+        {"id": "wx:Anemometer", "type": ["wx:SensorType"], "rdfs:label": "Anemometer"},
+    ],
+}
+
+TURTLE_SYNTAX = """\
+@prefix ex: <http://example.org/> .
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+@base <http://example.org/base/> .
+# a comment
+ex:a a ex:Kind ; ex:p "plain", 'single'@en-GB, \"\"\"long
+"quoted" text\\twith a tab\"\"\"^^xsd:string ; .
+ex:a ex:n 5, -2.5, 1e3, true ; ex:ref <rel>, <http://a/b#c> .
+ex:with.dot ex:list ( 1 "two" ex:three ) ; ex:blank [ ex:p "x" ; ex:deep [ a ex:T ] ] .
+[] ex:p "anon" .
+_:b1 ex:p "typed"^^ex:dt .
+ex:end\\-x ex:p ex:q.
+"""
+
+
+def comparable(node):
+    """A node of one of this project's triples in a form that can be compared with rdflib's."""
+    if isinstance(node, rdfterms.Literal):
+        return ("literal", node.text, node.language, node.datatype)
+    return "blank" if node.startswith("_:") else node
+
+
+def rdflib_comparable(node):
+    import rdflib
+    if isinstance(node, rdflib.Literal):
+        return ("literal", str(node), node.language or "", str(node.datatype or ""))
+    return "blank" if isinstance(node, rdflib.BNode) else str(node)
+
+
+def rdflib_triples(text, form):
+    """What rdflib reads from a text, each statement in the comparable form, sorted."""
+    import rdflib
+    graph = rdflib.Graph()
+    with warnings.catch_warnings():
+        # rdflib's JSON-LD reader warns about a class of its own that it still uses.
+        warnings.simplefilter("ignore", DeprecationWarning)
+        graph.parse(data=text, format=form)
+    return sorted(repr((rdflib_comparable(s), str(p), rdflib_comparable(o)))
+                  for s, p, o in graph)
+
+
+class RdfReaderTests(unittest.TestCase):
+    """The Turtle and JSON-LD readers that local vocabularies are read with."""
+
+    def triples(self, document):
+        return sorted(repr((comparable(s), p, comparable(o))) for s, p, o in document.triples)
+
+    def test_turtle_statements(self):
+        document = read_turtle('@prefix ex: <http://example.org/> .\n'
+                               'ex:a a ex:Kind ; ex:label "A"@en , "plain" ; ex:n 5 .\n',
+                               "t.ttl")
+        ex = "http://example.org/"
+        self.assertEqual(list(document.triples), [
+            (ex + "a", rdfterms.TYPE, ex + "Kind"),
+            (ex + "a", ex + "label", rdfterms.Literal("A", language="en")),
+            (ex + "a", ex + "label", rdfterms.Literal("plain")),
+            (ex + "a", ex + "n", rdfterms.Literal("5", datatype=rdfterms.XSD + "integer")),
+        ])
+        self.assertEqual(document.prefixes, (("ex", ex),))
+        self.assertEqual(document.namespace("ex"), ex)
+        self.assertEqual(document.namespace("other"), "")
+
+    def test_turtle_errors_name_the_file_and_the_line(self):
+        for text, message in [
+                ('@prefix ex: <http://e/> .\nex:a ex:p "x"\nex:b ex:p "y" .\n',
+                 "t.ttl:3: expected '.', found 'ex:b'"),
+                ("ex:a ex:p ex:b .\n", "t.ttl:1: prefix 'ex' is not declared"),
+                ("@prefix ex: <http://e/> .\n\nex:a ex:p {\n", "t.ttl:3: unexpected '{'"),
+                ('@prefix ex: <http://e/> .\nex:a ex:p "x\\q" .\n', "t.ttl:2: bad escape '\\\\q'"),
+                ("@prefix ex: <http://e/> .\nex:a ex:p", "t.ttl:2: expected a value, "
+                                                         "found end of file"),
+                ("@prefix ex <http://e/> .\n", "t.ttl:1: expected a prefix such as 'ex:', "
+                                               "found 'ex'")]:
+            with self.subTest(message=message):
+                with self.assertRaises(ImprintError) as caught:
+                    read_turtle(text, "t.ttl")
+                self.assertEqual(str(caught.exception), message)
+
+    @unittest.skipUnless(have("rdflib"), "rdflib not installed")
+    def test_turtle_reader_agrees_with_rdflib(self):
+        for name, text in (("syntax", TURTLE_SYNTAX), ("weather", WEATHER_TTL)):
+            with self.subTest(text=name):
+                theirs = rdflib_triples(text, "turtle")
+                # rdflib rewrites 1e3 as 1000.0; the number is the same.
+                ours = [line.replace("'1e3'", "'1000.0'")
+                        for line in self.triples(read_turtle(text, "t.ttl"))]
+                self.assertEqual(sorted(ours), theirs)
+
+    @unittest.skipUnless(have("rdflib"), "rdflib not installed")
+    def test_the_example_vocabulary_reads_as_rdflib_reads_it(self):
+        text = dict(imprint.example_files())["vocabularies/weather/weather.ttl"]
+        self.assertEqual(self.triples(read_turtle(text, "weather.ttl")),
+                         rdflib_triples(text, "turtle"))
+
+    def test_jsonld_statements(self):
+        document = read_jsonld(json.dumps(WEATHER_JSONLD), "w.jsonld")
+        wx, rdfs = "http://example.org/weather/", rdfterms.RDFS
+        self.assertIn((wx + "station", rdfterms.TYPE, rdfterms.RDF + "Property"),
+                      document.triples)
+        self.assertIn((wx + "station", rdfs + "label",
+                       rdfterms.Literal("Station", language="de")), document.triples)
+        self.assertIn((wx + "station", rdfs + "comment",
+                       rdfterms.Literal("The station.", language="en")), document.triples)
+        self.assertIn((wx + "sensorType", rdfs + "range", wx + "SensorType"), document.triples)
+        self.assertIn((wx + "Anemometer", rdfterms.TYPE, wx + "SensorType"), document.triples)
+        self.assertEqual(document.namespace("wx"), wx)
+
+    @unittest.skipUnless(have("rdflib"), "rdflib not installed")
+    def test_jsonld_reader_agrees_with_rdflib(self):
+        more = dict(WEATHER_JSONLD)
+        more["@context"] = dict(more["@context"], **{
+            "@vocab": "http://example.org/v/", "xsd": rdfterms.XSD,
+            "n": {"@id": "wx:n", "@type": "xsd:integer"},
+            "items": {"@id": "wx:items", "@container": "@list"}})
+        more["@graph"] = more["@graph"] + [
+            {"id": "wx:more", "n": "5", "plain": "text", "items": ["a", 2],
+             "wx:nested": {"type": "Thing", "wx:flag": True}, "wx:f": 1.5,
+             "wx:set": {"@set": ["p", "q"]}}]
+        text = json.dumps(more)
+        self.assertEqual(self.triples(read_jsonld(text, "w.jsonld")),
+                         rdflib_triples(text, "json-ld"))
+
+    def test_jsonld_fetches_nothing_and_says_what_it_cannot_read(self):
+        for data, message in [
+                ({"@context": "https://example.org/context.jsonld", "@id": "x"},
+                 "w.jsonld: context https://example.org/context.jsonld is an address, "
+                 "and nothing is fetched"),
+                ({"@context": {"ex": "http://e/"}, "@id": "ex:a",
+                  "@reverse": {"ex:p": {"@id": "ex:b"}}}, "w.jsonld: @reverse is not read")]:
+            with self.subTest(message=message):
+                with self.assertRaises(ImprintError) as caught:
+                    read_jsonld(json.dumps(data), "w.jsonld")
+                self.assertEqual(str(caught.exception), message)
+        with self.assertRaises(ImprintError) as caught:
+            read_jsonld("{not json", "w.jsonld")
+        self.assertTrue(str(caught.exception).startswith("w.jsonld: not JSON: "))
+
+
+class LocalVocabularyTests(Base):
+    """Vocabularies kept in folders: the four file formats, vocabulary.conf, and their use."""
+
+    def write(self, *parts, text=""):
+        path = os.path.join(self.dir, *parts)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8", newline="") as handle:
+            handle.write(text)
+        return path
+
+    def config(self, *folders):
+        """A configuration whose vocabulary folders are these of the test folder."""
+        return imprint.Config(vocabulary_folders=tuple(
+            os.path.join(self.dir, folder) for folder in folders or ("vocabularies",)))
+
+    def weather(self, settings=None, folder="wx"):
+        """The weather vocabulary in Turtle, with a vocabulary.conf when settings are given."""
+        path = self.write("vocabularies", folder, "weather.ttl", text=WEATHER_TTL)
+        if settings is not None:
+            self.write("vocabularies", folder, "vocabulary.conf", text=settings)
+        return path
+
+    def loaded(self, prefix="wx"):
+        return imprint.load_vocabulary(prefix, self.config())
+
+    def names(self, terms):
+        return [term.name for term in terms]
+
+    def in_force(self):
+        """Have the commands read a configuration that lists the test's vocabulary folder."""
+        named = self.write("imprint.conf", text="[vocabularies]\nlibrary = vocabularies\n"
+                                                "[templates]\nlibrary = templates\n")
+        patch = mock.patch.dict(os.environ, {"IMPRINT_CONFIG": named})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    # -- what is offered ------------------------------------------------------
+    def test_without_settings_keys_and_values_are_worked_out(self):
+        path = self.weather()
+        vocabulary = self.loaded()
+        self.assertEqual((vocabulary.prefix, vocabulary.namespace, vocabulary.title,
+                          vocabulary.path),
+                         ("wx", "http://example.org/weather/", "Weather terms", path))
+        self.assertEqual(self.names(vocabulary.keys()), ["secret", "sensorType", "station"])
+        self.assertEqual(vocabulary.value_keys(), ["wx:sensorType"])
+        self.assertEqual(self.names(vocabulary.values_of("wx:sensorType")),
+                         ["Anemometer", "Barometer"])
+        self.assertEqual(self.names(vocabulary.values_of("dc:subject")), [])
+        # Every term of the vocabulary is listed, offered or not.
+        self.assertIn("Rain", self.names(vocabulary.terms))
+        station = vocabulary.term("station")
+        self.assertEqual((station.label, station.definition),
+                         ("station", "The station that made the measurements."))
+        self.assertEqual(vocabulary.term("Barometer").label, "Barometer")
+
+    def test_settings_replace_what_was_worked_out(self):
+        self.weather("[vocabulary]\nprefix = wx\ntitle = Weather team\n"
+                     "[keys]\nterms =\n    station\n    wx:sensorType\n"
+                     "[values of wx:sensorType]\ntype = wx:Instrument\nexcept = Barometer\n"
+                     "[values of subject]\nunder = wx:Phenomenon\nexcept = Precipitation\n",
+                     folder="weather")
+        vocabulary = self.loaded()
+        self.assertEqual(vocabulary.title, "Weather team")
+        self.assertEqual(self.names(vocabulary.keys()), ["sensorType", "station"])
+        self.assertEqual(self.names(vocabulary.values_of("wx:sensorType")), ["Anemometer"])
+        self.assertEqual(self.names(vocabulary.values_of("dc:subject")), ["Fog", "Rain"])
+        # Only what is named is there at all.
+        self.assertEqual(self.names(vocabulary.terms),
+                         ["Anemometer", "Fog", "Rain", "sensorType", "station"])
+        self.assertFalse(vocabulary.is_key("secret"))
+
+    def test_settings_that_choose_only_values_offer_no_keys(self):
+        self.weather("[values of dc:subject]\nterms =\n    Rain\n    Fog\n")
+        vocabulary = self.loaded()
+        self.assertEqual(self.names(vocabulary.keys()), [])
+        self.assertEqual(self.names(vocabulary.values_of("dc:subject")), ["Fog", "Rain"])
+
+    def test_keys_with_only_except_are_the_properties_but_those(self):
+        self.weather("[keys]\nexcept = secret\n")
+        self.assertEqual(self.names(self.loaded().keys()), ["sensorType", "station"])
+
+    def test_settings_without_a_choice_keep_what_is_worked_out(self):
+        self.weather("[vocabulary]\ntitle = Renamed\n")
+        vocabulary = self.loaded()
+        self.assertEqual(vocabulary.title, "Renamed")
+        self.assertEqual(self.names(vocabulary.keys()), ["secret", "sensorType", "station"])
+
+    def test_settings_errors_name_the_file(self):
+        conf = os.path.join(self.dir, "vocabularies", "wx", "vocabulary.conf")
+        for settings, message in [
+                ("[keys]\nterms = nosuch\n", "%s: [keys]: no term nosuch in weather.ttl"),
+                ("[keys]\nonly = station\n", "%s: unknown setting 'only' in [keys]"),
+                ("[key]\nterms = station\n", "%s: unknown section [key]"),
+                ("[values of dc:subject]\nexcept = Rain\n",
+                 "%s: [values of dc:subject] needs terms, type or under"),
+                ("[values of dc:subject]\ntype = nope:Thing\n",
+                 "%s: [values of dc:subject]: unknown prefix 'nope'"),
+                ("[values of dc:subject]\nunder = wx:Nowhere\n",
+                 "%s: [values of dc:subject]: no term wx:Nowhere in weather.ttl"),
+                ("[vocabulary]\ncolour = red\n", "%s: unknown setting 'colour' in [vocabulary]")]:
+            with self.subTest(settings=settings):
+                self.weather(settings)
+                with self.assertRaises(ImprintError) as caught:
+                    self.loaded()
+                self.assertEqual(str(caught.exception), message % conf)
+
+    def test_a_changed_file_is_read_again(self):
+        path = self.weather()
+        self.assertIn("station", self.names(self.loaded().keys()))
+        self.write("vocabularies", "wx", "weather.ttl",
+                   text=WEATHER_TTL + "wx:added a rdf:Property .\n")
+        self.assertIn("added", self.names(self.loaded().keys()))
+        self.write("vocabularies", "wx", "vocabulary.conf", text="[keys]\nterms = added\n")
+        self.assertEqual(self.names(self.loaded().keys()), ["added"])
+        self.assertEqual(self.loaded().path, path)
+
+    def test_prefix_is_the_folder_name_unless_the_settings_say(self):
+        self.weather(folder="weather")
+        with self.assertRaises(ImprintError) as caught:
+            self.loaded("weather")
+        self.assertEqual(str(caught.exception),
+                         "%s: no address for prefix 'weather'"
+                         % os.path.join(self.dir, "vocabularies", "weather", "weather.ttl"))
+        self.weather("[vocabulary]\nnamespace = http://example.org/weather/\n",
+                     folder="weather")
+        self.assertEqual(self.names(self.loaded("weather").keys()),
+                         ["secret", "sensorType", "station"])
+        self.weather("[vocabulary]\nprefix = wx\n", folder="weather")
+        self.assertEqual(imprint.vocabulary_names(self.config())[0], "wx")
+
+    def test_a_folder_must_hold_one_vocabulary_file_or_name_it(self):
+        self.weather()
+        self.write("vocabularies", "wx", "other.ttl", text=WEATHER_TTL)
+        with self.assertRaises(ImprintError) as caught:
+            self.loaded()
+        self.assertEqual(str(caught.exception), "%s: several vocabulary files "
+                         "(other.ttl, weather.ttl)" % os.path.join(self.dir, "vocabularies", "wx"))
+        self.write("vocabularies", "wx", "vocabulary.conf",
+                   text="[vocabulary]\nfile = weather.ttl\n")
+        self.assertEqual(self.loaded().title, "Weather terms")
+        # A folder with nothing to read is not a vocabulary.
+        os.makedirs(os.path.join(self.dir, "vocabularies", "notes"))
+        self.write("vocabularies", "notes", "readme.txt", text="notes\n")
+        self.assertEqual([source.prefix for source in
+                          imprint.local_vocabularies(self.config())], ["wx"])
+
+    # -- the other formats ----------------------------------------------------
+    def test_jsonld_vocabulary(self):
+        self.write("vocabularies", "wx", "weather.jsonld", text=json.dumps(WEATHER_JSONLD))
+        vocabulary = self.loaded()
+        self.assertEqual(self.names(vocabulary.keys()), ["sensorType", "station"])
+        self.assertEqual(self.names(vocabulary.values_of("wx:sensorType")), ["Anemometer"])
+        self.assertEqual(vocabulary.term("station").definition, "The station.")
+
+    def test_hand_written_vocabulary(self):
+        path = self.write("vocabularies", "lab", "lab.vocabulary", text=(
+            "# The lab's own terms.\n"
+            "@namespace http://example.org/lab/\n"
+            "@title Lab terms\n\n"
+            "key batch = The batch a sample belongs to\n"
+            "key method\n"
+            "value Titration = Measured by titration\n"
+            "value Gravimetric\n"
+            "values of lab:method = Titration, Gravimetric\n"
+            "values of dc:type = Titration\n"))
+        vocabulary = self.loaded("lab")
+        self.assertEqual((vocabulary.title, vocabulary.namespace),
+                         ("Lab terms", "http://example.org/lab/"))
+        self.assertEqual(self.names(vocabulary.keys()), ["batch", "method"])
+        self.assertEqual(vocabulary.term("batch").definition, "The batch a sample belongs to")
+        self.assertEqual(self.names(vocabulary.values_of("lab:method")),
+                         ["Gravimetric", "Titration"])
+        self.assertEqual(self.names(vocabulary.values_of("dc:type")), ["Titration"])
+        for line, message in [("value Titration\n", "%s:11: Titration is listed twice"),
+                              ("values of lab:method = Nosuch\n",
+                               "%s:11: Nosuch is not listed as a value"),
+                              ("keys batch\n", "%s:11: expected @namespace, @title, key, "
+                                               "value or values of")]:
+            with self.subTest(line=line):
+                with open(path, encoding="utf-8") as handle:
+                    good = "".join(handle.readlines()[:10])
+                self.write("vocabularies", "lab", "lab.vocabulary", text=good + line)
+                with self.assertRaises(ImprintError) as caught:
+                    self.loaded("lab")
+                self.assertEqual(str(caught.exception), message % path)
+
+    def test_hand_written_vocabulary_takes_no_choosing(self):
+        self.write("vocabularies", "lab", "lab.vocabulary",
+                   text="@namespace http://example.org/lab/\nkey batch\n")
+        conf = self.write("vocabularies", "lab", "vocabulary.conf",
+                          text="[keys]\nterms = batch\n")
+        with self.assertRaises(ImprintError) as caught:
+            self.loaded("lab")
+        self.assertEqual(str(caught.exception), "%s: [keys] is for Turtle and JSON-LD; "
+                         "lab.vocabulary says its own keys and values" % conf)
+
+    def test_json_index_vocabulary(self):
+        self.write("vocabularies", "lab", "lab.json", text=json.dumps({
+            "namespace": "http://example.org/lab/", "title": "Lab terms",
+            "terms": [{"name": "batch", "label": "Batch", "definition": "A batch."},
+                      {"name": "Titration"}],
+            "keys": ["batch"], "values": {"dc:type": ["Titration"]}}))
+        vocabulary = self.loaded("lab")
+        self.assertEqual(self.names(vocabulary.keys()), ["batch"])
+        self.assertEqual(self.names(vocabulary.values_of("dc:type")), ["Titration"])
+        self.assertEqual(vocabulary.term("Titration").label, "Titration")
+        # An index that does not say: every term is a key.
+        self.write("vocabularies", "lab", "lab.json", text=json.dumps({
+            "namespace": "http://example.org/lab/", "terms": [{"name": "batch"}]}))
+        self.assertEqual(self.names(self.loaded("lab").keys()), ["batch"])
+        self.assertEqual(self.loaded("lab").title, "lab")
+        self.write("vocabularies", "lab", "lab.json", text="[]")
+        with self.assertRaises(ImprintError) as caught:
+            self.loaded("lab")
+        self.assertIn("not a vocabulary index", str(caught.exception))
+
+    def test_a_local_vocabulary_replaces_the_bundled_one_of_its_prefix(self):
+        with open(os.path.join(ROOT, "imprint", "vocabularies", "unit.json"),
+                  encoding="utf-8") as handle:
+            index = json.load(handle)
+        index["terms"] = [term for term in index["terms"] if term["name"] in ("DEG_C", "K")]
+        index["title"] = "Team units"
+        self.write("vocabularies", "unit", "unit.json", text=json.dumps(index))
+        config = self.config()
+        self.assertEqual(imprint.load_vocabulary("unit", config).title, "Team units")
+        self.assertEqual(imprint.vocabulary_names(config),
+                         ["unit", "csvw", "dc", "dcmitype", "dcterms", "quantitykind"])
+        # It takes the bundled one's place as the values of qudt:hasUnit.
+        self.assertEqual([choice.value for choice in
+                          imprint.value_choices("qudt:hasUnit", config=config)],
+                         ["unit:DEG_C", "unit:K"])
+        self.assertIsNone(imprint.find_term("unit:M", config))
+        self.assertIsNotNone(imprint.find_term("unit:M", imprint.Config()))
+
+    def test_the_first_folder_wins_and_the_other_is_reported(self):
+        self.weather()
+        self.write("more", "wx", "wx.vocabulary",
+                   text="@namespace http://example.org/other/\nkey other\n")
+        config = self.config("vocabularies", "more", "absent")
+        self.assertEqual(imprint.local_vocabularies(config), [
+            imprint.VocabularySource("wx", os.path.join(self.dir, "vocabularies", "wx")),
+            imprint.VocabularySource("wx", os.path.join(self.dir, "more", "wx"),
+                                     os.path.join(self.dir, "vocabularies", "wx"))])
+        self.assertIn("station",
+                      [term.name for term in imprint.load_vocabulary("wx", config).keys()])
+
+    # -- where the terms are used ---------------------------------------------
+    def test_keys_are_offered_and_described_under_the_vocabulary(self):
+        self.weather("[vocabulary]\ntitle = Weather team\n[keys]\nterms =\n    station\n"
+                     "    sensorType\n[values of dc:subject]\nunder = wx:Phenomenon\n")
+        config = self.config()
+        choices = {choice.key: choice for choice in imprint.known_keys(config=config)}
+        self.assertEqual((choices["wx:station"].group, choices["wx:station"].label),
+                         ("Weather team", "station"))
+        self.assertNotIn("wx:secret", choices)
+        self.assertNotIn("wx:Rain", choices)
+        self.assertNotIn("wx:station", [choice.key for choice in imprint.known_keys(
+            config=imprint.Config())])
+        self.assertEqual(imprint.describe_key("column[a].wx:station", config).definition,
+                         "The station that made the measurements.")
+        self.assertIsNone(imprint.describe_key("wx:secret", config))
+        self.assertEqual(keys.key_group("wx:station", config), "Weather team")
+        self.assertEqual(imprint.suggest_key("wx:staton", config), "wx:station")
+        self.assertEqual(keys.near_miss_note("wx:staton", config),
+                         "wx:staton is not a wx term; did you mean wx:station?")
+        self.assertIsNone(keys.near_miss_note("wx:station", config))
+        self.assertEqual(keys.value_note("wx:Precipitaton", config),
+                         "wx:Precipitaton is not a wx term; did you mean wx:Precipitation?")
+        self.assertEqual(keys.value_note("wx:Snow", config),
+                         "wx:Snow is not a wx term (to list them: imprint terms wx)")
+        self.assertIsNone(keys.value_note("wx:Rain", config))
+
+    def test_values_are_offered_for_the_keys_that_take_them(self):
+        self.weather("[values of wx:sensorType]\ntype = wx:SensorType\n"
+                     "[values of dc:type]\nterms = Rain\n")
+        config = self.config()
+        self.assertEqual([choice.value for choice in
+                          imprint.value_choices("wx:sensorType", config=config)],
+                         ["wx:Anemometer", "wx:Barometer"])
+        offered = [choice.value for choice in imprint.value_choices("dc:type", config=config)]
+        self.assertEqual(offered[:2], ["wx:Rain", "dcmitype:Collection"])
+        self.assertEqual(imprint.value_choices("wx:station", config=config), [])
+        self.assertEqual(values.term_prefix("wx:sensorType", config), "wx")
+        self.assertEqual(values.term_prefix("dc:type", config), "")
+
+    def test_the_prefix_needs_no_declaring(self):
+        self.weather()
+        self.in_force()
+        path = self.copy("sample.csv")
+        code, _, err = self.run_cli("set", path, "wx:station=KSEA", "wx:sensorType=wx:Anemomter",
+                                    "wx:staton=x", "column[air_temp].wx:station=A1")
+        self.assertEqual(code, 0)
+        self.assertEqual(err.splitlines(), [
+            "imprint: note: wx:staton is not a wx term; did you mean wx:station?",
+            "imprint: note: wx:Anemomter is not a wx term; did you mean wx:Anemometer?"])
+        md = imprint.read(path)
+        self.assertEqual(md.prefixes["wx"], "http://example.org/weather/")
+        self.assertEqual(md.get("wx:station"), ["KSEA"])
+        self.assertEqual(md.get("wx:station", ("column", "air_temp")), ["A1"])
+        # A prefix no vocabulary has is still an error, and the local ones are hinted at.
+        code, _, err = self.run_cli("set", path, "wxx:station=KSEA")
+        self.assertEqual(code, 2)
+        self.assertIn("did you mean wx:station?", err)
+        self.assertEqual(self.run_cli("column", path, "air_temp", "wx:sensorType=wx:Barometer")[0],
+                         0)
+
+    def test_a_value_with_a_local_prefix_declares_it(self):
+        self.weather()
+        md = imprint.Metadata()
+        md.offered = imprint.vocabulary.local_prefixes(self.config())
+        md.set("dc:subject", ["wx:Rain"])
+        self.assertEqual(md.prefixes, {"dc": KNOWN_PREFIXES["dc"],
+                                       "wx": "http://example.org/weather/"})
+        with self.assertRaises(ImprintError):
+            imprint.Metadata().set("wx:station", ["KSEA"])
+
+    def test_a_template_may_use_the_prefix_undeclared(self):
+        self.weather()
+        self.in_force()
+        self.write("templates", "weather.template",
+                   text="@title Weather\nwx:station = KSEA\nwx:sensorType\n")
+        path = self.copy("sample.csv")
+        code, out, _ = self.run_cli("list", path, "--template", "weather", "--no-default")
+        self.assertEqual(code, 0)
+        self.assertIn("Not set (template Weather):\n  wx:station  (suggested: KSEA)\n"
+                      "  wx:sensorType\n", out)
+        self.assertEqual(self.run_cli("apply", path, "--template", "weather", "--no-default")[0],
+                         0)
+        self.assertEqual(imprint.read(path).prefixes["wx"], "http://example.org/weather/")
+        with self.assertRaises(ImprintError) as caught:
+            imprint.Template.from_lines("t", ["wx:station"])
+        self.assertIn("unknown prefix 'wx'", str(caught.exception))
+
+    def test_terms_command_lists_local_vocabularies_and_their_roles(self):
+        path = self.weather("[keys]\nterms = station\n"
+                            "[values of dc:subject]\nterms =\n    Rain\n    Fog\n")
+        self.in_force()
+        code, out, _ = self.run_cli("terms")
+        self.assertEqual(code, 0)
+        first = out.splitlines()[0]
+        self.assertEqual(first.split()[:5], ["wx", "Weather", "terms", "3", "terms"])
+        self.assertTrue(first.endswith("  " + path))
+        self.assertEqual(out.splitlines()[1].split()[0], "csvw")
+        code, out, _ = self.run_cli("terms", "wx")
+        self.assertEqual(out.splitlines(), [
+            "Weather terms (wx: = http://example.org/weather/)",
+            "From " + path,
+            "",
+            "Keys:",
+            "wx:station  station: The station that made the measurements.",
+            "",
+            "Values of dc:subject:",
+            "wx:Fog   Fog",
+            "wx:Rain  Rain"])
+        code, out, _ = self.run_cli("terms", "wx", "ra")
+        self.assertEqual((code, out), (0, "wx:Rain  Rain\n"))
+        document = json.loads(self.run_cli("terms", "wx", "--json")[1])
+        self.assertEqual((document["path"], document["term_count"]), (path, 3))
+        code, _, err = self.run_cli("terms", "nosuch")
+        self.assertEqual(code, 2)
+        self.assertIn("no vocabulary 'nosuch' (vocabularies: wx, csvw, ", err)
+
+    def test_terms_command_shows_what_is_offered_nowhere(self):
+        self.weather()
+        self.in_force()
+        out = self.run_cli("terms", "wx")[1]
+        self.assertIn("\nValues of wx:sensorType:\nwx:Anemometer  Anemometer\n", out)
+        self.assertIn("\nOffered nowhere:\nwx:Fog", out)
+
+    def test_config_command_shows_the_vocabulary_folders(self):
+        self.in_force()
+        code, out, _ = self.run_cli("config")
+        self.assertIn("  vocabulary folders  %s\n" % os.path.join(self.dir, "vocabularies"), out)
+        document = json.loads(self.run_cli("config", "--json")[1])
+        self.assertEqual(document["vocabulary_folders"],
+                         [os.path.join(self.dir, "vocabularies")])
+
+    def test_completion_offers_local_keys_values_and_prefixes(self):
+        self.weather("[keys]\nterms = station\n[values of dc:subject]\nterms =\n    Rain\n"
+                     "    Fog\n")
+        self.in_force()
+        path = self.copy("sample.csv")
+        parser = build_parser()
+        self.assertEqual(completion.complete_words(["set", path, "wx:"], parser),
+                         ["wx:station="])
+        self.assertEqual(completion.complete_words(["set", path, "dc:subject=wx:"], parser),
+                         ["dc:subject=wx:Fog", "dc:subject=wx:Rain"])
+        self.assertEqual(completion.complete_words(["terms", "w"], parser), ["wx"])
+
+    def test_completion_says_nothing_when_a_vocabulary_cannot_be_read(self):
+        self.weather("[keys]\nterms = nosuch\n")
+        self.in_force()
+        path = self.copy("sample.csv")
+        self.assertEqual(self.run_cli("complete", "--", "set", path, "wx:"), (0, "", ""))
+        code, _, err = self.run_cli("set", path, "dc:title=x")
+        self.assertEqual(code, 2)
+        self.assertIn("vocabulary.conf: [keys]: no term nosuch in weather.ttl", err)
+
+    def test_editor_shows_local_keys_and_values(self):
+        self.weather("[vocabulary]\ntitle = Weather team\n[keys]\nterms = station\n"
+                     "[values of dc:subject]\nterms =\n    Rain\n    Fog\n")
+        editor = gui.MetadataEditor(config=self.config())
+        editor.load(self.copy("sample.txt"))
+        editor.add("wx:station", "KSEA")
+        editor.add("imprint:mine", "x")
+        self.assertEqual(editor.md.prefixes["wx"], "http://example.org/weather/")
+        headings = [heading for heading, _ in editor.sections()]
+        self.assertEqual(headings[-2:], ["Weather team", "Your own keys"])
+        self.assertEqual(editor.row_description("0").split("  ")[0], "station")
+        self.assertIn("wx:station", [choice.key for choice in editor.key_choices()])
+        self.assertEqual([choice.value for choice in editor.value_choices("dc:subject")],
+                         ["wx:Fog", "wx:Rain"])
+        self.assertEqual(gui.key_description("wx:station", config=editor.config),
+                         editor.row_description("0"))
+
+
+class ExampleSetTests(Base):
+    """The commented example configuration, template and vocabulary that ship with the tool."""
+
+    FILES = ["imprint.conf", "templates/weather.template",
+             "vocabularies/weather/vocabulary.conf", "vocabularies/weather/weather.ttl"]
+
+    def written(self):
+        """Write the set into the test folder and have the commands read its configuration."""
+        folder = os.path.join(self.dir, "examples")
+        paths = imprint.write_examples(folder)
+        patch = mock.patch.dict(os.environ,
+                                {"IMPRINT_CONFIG": os.path.join(folder, "imprint.conf")})
+        patch.start()
+        self.addCleanup(patch.stop)
+        return folder, paths
+
+    def test_the_set_is_written_as_it_is_shipped_and_never_over_a_file(self):
+        self.assertEqual([name for name, _ in imprint.example_files()], self.FILES)
+        folder = os.path.join(self.dir, "new", "examples")
+        self.assertEqual(self.run_cli("config", "--example", folder), (0, "", ""))
+        for name, text in imprint.example_files():
+            with self.subTest(name=name):
+                self.assertEqual(rb(os.path.join(folder, *name.split("/"))).decode("utf-8"),
+                                 text)
+                self.assertNotIn("\r", text)
+        wb(os.path.join(folder, "templates", "weather.template"), b"mine\n")
+        os.remove(os.path.join(folder, "imprint.conf"))
+        code, out, err = self.run_cli("config", "--example", folder)
+        self.assertEqual((code, out), (2, ""))
+        self.assertEqual(err, "imprint: %s: file exists\n"
+                         % os.path.join(folder, "templates", "weather.template"))
+        self.assertFalse(os.path.exists(os.path.join(folder, "imprint.conf")))
+        self.assertEqual(rb(os.path.join(folder, "templates", "weather.template")), b"mine\n")
+
+    def test_help_prints_the_example_configuration_and_vocabulary_settings(self):
+        files = dict(imprint.example_files())
+        self.assertEqual(imprint.help_text("config"), files["imprint.conf"])
+        self.assertEqual(imprint.help_text("vocabulary"),
+                         files["vocabularies/weather/vocabulary.conf"])
+
+    def test_every_file_explains_itself_in_comments(self):
+        for name, text in imprint.example_files():
+            lines = text.splitlines()
+            with self.subTest(name=name):
+                self.assertTrue(lines[0].startswith("# %s - " % name.rsplit("/", 1)[-1]))
+                self.assertGreater(sum(line.startswith("#") for line in lines), 8)
+                self.assertLessEqual(max(len(line) for line in lines), 78)
+
+    def test_the_example_configuration_names_every_setting(self):
+        text = dict(imprint.example_files())["imprint.conf"]
+        for section, names in imprint.config._SETTINGS.items():
+            self.assertIn("[%s]\n" % section, text)
+            for name in names:
+                with self.subTest(section=section, name=name):
+                    self.assertRegex(text, r"(?m)^#?%s =" % re.escape(name))
+        self.assertIn("[column fields]\n", text)
+        settings = dict(imprint.example_files())["vocabularies/weather/vocabulary.conf"]
+        for name in ("file", "prefix", "title", "namespace", "terms", "type", "under", "except"):
+            with self.subTest(name=name):
+                self.assertRegex(settings, r"(?m)^#?%s =" % name)
+
+    def test_the_example_configuration_changes_nothing_but_the_folders(self):
+        folder, _ = self.written()
+        config = imprint.load_config()
+        plain = imprint.Config()
+        self.assertEqual((config.libraries, config.vocabulary_folders),
+                         ((os.path.join(folder, "templates"),),
+                          (os.path.join(folder, "vocabularies"),)))
+        self.assertEqual((config.default_templates, config.short_names, config.split,
+                          config.column_fields),
+                         (plain.default_templates, plain.short_names, plain.split,
+                          plain.column_fields))
+
+    def test_the_example_set_offers_what_its_comments_say(self):
+        self.written()
+        vocabulary = imprint.load_vocabulary("wx")
+        self.assertEqual(vocabulary.title, "Weather example vocabulary")
+        self.assertEqual([term.name for term in vocabulary.keys()],
+                         ["elevation", "sensorType", "station"])
+        self.assertEqual([term.name for term in vocabulary.values_of("wx:sensorType")],
+                         ["Anemometer", "Barometer", "Thermometer"])
+        self.assertEqual([term.name for term in vocabulary.values_of("dc:subject")],
+                         ["Fog", "Hail", "Precipitation", "Rain", "Wind"])
+        template = imprint.load_template("weather")
+        self.assertEqual(template.title, "Weather data")
+        self.assertEqual([field.label() for field in template.fields],
+                         ["dc:title", "dc:creator", "wx:station", "wx:sensorType", "dc:subject",
+                          "column[air_temp].qudt:hasUnit"])
+        path = self.copy("sample.csv")
+        self.assertEqual(self.run_cli("apply", path, "--template", "weather")[0], 0)
+        self.assertEqual(imprint.read(path).get("dc:subject"), ["wx:Rain"])
+
+    def test_without_its_settings_the_example_vocabulary_is_worked_out(self):
+        folder, _ = self.written()
+        os.remove(os.path.join(folder, "vocabularies", "weather", "vocabulary.conf"))
+        os.rename(os.path.join(folder, "vocabularies", "weather"),
+                  os.path.join(folder, "vocabularies", "wx"))
+        vocabulary = imprint.load_vocabulary("wx")
+        self.assertEqual([term.name for term in vocabulary.keys()],
+                         ["calibrationCode", "elevation", "sensorType", "station"])
+        self.assertEqual([term.name for term in vocabulary.values_of("wx:sensorType")],
+                         ["Anemometer", "Barometer", "Prototype", "Thermometer"])
+        self.assertEqual(vocabulary.value_keys(), ["wx:sensorType"])
+
+
 def console_blocks(text):
     """The console blocks of a help document: a list of (command, expected output) pairs.
 
@@ -2830,7 +3580,7 @@ class GuideTests(Base):
 
     def test_help_topics_and_text(self):
         self.assertEqual([name for name, _ in imprint.help_topics()],
-                         ["syntax", "examples", "template"])
+                         ["syntax", "examples", "template", "config", "vocabulary"])
         for name, description in imprint.help_topics():
             with self.subTest(topic=name):
                 self.assertTrue(description)
@@ -2844,7 +3594,7 @@ class GuideTests(Base):
                          imprint.help_text("template", markdown=True))
         with self.assertRaises(ImprintError) as caught:
             imprint.help_text("nosuch")
-        self.assertIn("syntax, examples, template", str(caught.exception))
+        self.assertIn("syntax, examples, template, config, vocabulary", str(caught.exception))
 
     def test_help_is_plain_text_unless_markdown_is_asked_for(self):
         for topic in self.DOCUMENTS:
@@ -3110,7 +3860,9 @@ class ManualPageTests(Base):
         result = subprocess.run(["sh", os.path.join(linux, "install.sh")], env=env,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Manual: man imprint", result.stdout.decode("utf-8"))
+        # It says that it is done and nothing more.
+        self.assertEqual(result.stdout.decode("utf-8"),
+                         "imprint installed in %s\n" % os.path.join(home, ".local", "bin"))
         manual = os.path.join(home, ".local", "share", "man")
         installed = [os.path.join(manual, "man" + name[-1], name) for name in self.PAGES]
         for path in installed:
@@ -3432,7 +4184,8 @@ class KeyTests(Base):
             ("imprint get %s column[p" % path, BASH_WORD_BREAKS,
              ["column[pressure].dc:description"]),
             ("imprint get %s column[pressure].dc:d" % path, BASH_WORD_BREAKS, ["description"]),
-            ("imprint help ", BASH_WORD_BREAKS, ["syntax", "examples", "template"]),
+            ("imprint help ", BASH_WORD_BREAKS,
+             ["syntax", "examples", "template", "config", "vocabulary"]),
             ("imprint se", BASH_WORD_BREAKS, ["set"]),
         ]:
             with self.subTest(line=line, breaks=breaks):
@@ -4392,8 +5145,11 @@ class WindowLogicTests(Base):
 
     def click(self, tree, row):
         """One click on a row of a list: select it as the click would, then let go."""
+        tree.see(row)
+        tree.update()
+        left, top, width, height = tree.bbox(row)
         tree.selection_set(row)
-        tree.event_generate("<ButtonRelease-1>", x=5, y=5)
+        tree.event_generate("<ButtonRelease-1>", x=left + width // 2, y=top + height // 2)
         tree.update()
 
     def double_click(self, tree, row):
@@ -4435,14 +5191,24 @@ class WindowLogicTests(Base):
                               ("dc", True), ("column[a].t", True)]:
             with self.subTest(typed=typed):
                 self.assertEqual(gui.groups_start_open(typed), opened)
-        # A double click in the key list picks the key; one click only selects it,
-        # and a group heading picks nothing.
+        # One click in the key list puts the key in the box and leaves the list
+        # as it was, to choose again from; a group heading picks nothing.
+        dialog.key_var.set("column[air_temp].has")
+        rows = [row for row in dialog.key_list.get_children()]
+        listed = self.listed_keys(dialog)
+        self.assertGreater(len(listed), 1)
+        self.click(dialog.key_list, rows[0])
+        self.double_click(dialog.key_list, rows[0])
+        self.assertEqual(dialog.key_var.get(), "column[air_temp].has")
+        for key in (listed[1], listed[0]):
+            row = [row for row, choice in dialog.listed.items() if choice.key == key][0]
+            self.click(dialog.key_list, row)
+            self.assertEqual(dialog.key_var.get(), "column[air_temp]." + key)
+            self.assertEqual(self.listed_keys(dialog), listed)
+            self.assertEqual(dialog.key_list.selection(), (row,))
+        # Typing lists afresh, and a double click picks as well.
         dialog.key_var.set("column[air_temp].hasUnit")
         rows = [row for row in dialog.key_list.get_children()]
-        self.double_click(dialog.key_list, rows[0])
-        self.assertEqual(dialog.key_var.get(), "column[air_temp].hasUnit")
-        self.click(dialog.key_list, dialog.key_list.get_children(rows[0])[0])
-        self.assertEqual(dialog.key_var.get(), "column[air_temp].hasUnit")
         self.double_click(dialog.key_list, dialog.key_list.get_children(rows[0])[0])
         self.assertEqual(dialog.key_var.get(), "column[air_temp].qudt:hasUnit")
         dialog.update()

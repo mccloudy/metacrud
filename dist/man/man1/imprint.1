@@ -28,7 +28,7 @@ imprint \- embed key\-value metadata inside files
 .br
 \fBimprint templates\fR [\-\-json] [FILE]
 .br
-\fBimprint config\fR [\-\-json] [FILE]
+\fBimprint config\fR [\-\-json] [\-\-example DIR] [FILE]
 .br
 \fBimprint formats\fR
 .br
@@ -175,16 +175,19 @@ List the templates that can be used by name, and where each comes from.
 .TP
 \fB\-\-json\fR
 Output JSON.
-.SS "imprint config [\-\-json] [FILE]"
+.SS "imprint config [\-\-json] [\-\-example DIR] [FILE]"
 Show the configuration files and the settings in force.
 .PP
 .TP
 \fB\-\-json\fR
 Output JSON.
+.TP
+\fB\-\-example DIR\fR
+Write the example configuration, template and vocabulary into DIR.
 .SS "imprint formats"
 List supported file formats.
 .SS "imprint terms [\-\-kind NAME] [\-\-json] [\-\-ucum\-licence] [PREFIX] [SEARCH]"
-List the bundled vocabularies, or the terms of one.
+List the vocabularies, or the terms of one.
 .PP
 .TP
 \fB\-\-kind NAME\fR
