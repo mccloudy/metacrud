@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import argparse
 import sys
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 from . import __version__
 from .model import Entry, Metadata, ImprintError, parse_key, format_key, format_scope, \
@@ -44,8 +44,8 @@ from .vocabulary import (Term, Vocabulary, load_vocabulary, ucum_licence_text,
 from .guide import help_text, help_topics
 from .keys import closest_name, near_miss_note, value_note
 from .values import matching_terms, units_of_kind
-from .columns import (COLUMN_FIELDS, COLUMN_SCOPE, ColumnDescription, column_names, column_note,
-                      describe_columns, set_column_fields)
+from .columns import (COLUMN_FIELDS, COLUMN_SCOPE, ColumnDescription, ColumnField, column_fields,
+                      column_names, column_note, describe_columns, set_column_fields)
 from .completion import complete_bash_line, complete_words, completion_script, shell_names
 from . import export
 
@@ -267,7 +267,8 @@ def cmd_column(args) -> int:
         note = column_note(args.name, header)
         _print_notes([note] if note else [], sys.stderr)
         return 0
-    notes = set_column_fields(md, args.name, _column_fields(args.fields), header)
+    usual = column_fields(load_config(args.file))
+    notes = set_column_fields(md, args.name, _column_fields(args.fields), header, usual)
     write(args.file, md, backup=args.backup)
     _print_notes(notes, sys.stderr)
     return 0
@@ -279,14 +280,15 @@ _NOT_IN_HEADER = " (not in the header)"
 def _column_row(column: ColumnDescription) -> List[str]:
     """A column as a row of the table: its name, then each field."""
     name = column.name if column.in_header else column.name + _NOT_IN_HEADER
-    return [name] + [column.text(field.name) for field in COLUMN_FIELDS]
+    return [name] + [column.text(field.name) for field in column.fields]
 
 
-def _print_columns(columns: List[ColumnDescription], stream) -> None:
+def _print_columns(columns: List[ColumnDescription], usual: Sequence[ColumnField],
+                   stream) -> None:
     if not columns:
         print("(no columns)", file=stream)
         return
-    rows = [["Column"] + [field.label for field in COLUMN_FIELDS]]
+    rows = [["Column"] + [field.label for field in usual]]
     rows.extend(_column_row(column) for column in columns)
     widths = [max(len(_one_line(row[i])) for row in rows) for i in range(len(rows[0]))]
     for row in rows:
@@ -314,11 +316,12 @@ def _columns_document(columns: List[ColumnDescription]) -> dict:
 
 
 def cmd_columns(args) -> int:
-    columns = describe_columns(read(args.file), column_names(args.file))
+    usual = column_fields(load_config(args.file))
+    columns = describe_columns(read(args.file), column_names(args.file), usual)
     if args.json:
         print(export.dump_json(_columns_document(columns)))
     else:
-        _print_columns(columns, sys.stdout)
+        _print_columns(columns, usual, sys.stdout)
     return 0
 
 
@@ -426,6 +429,8 @@ def _config_document(config: Config) -> dict:
         "default_template": config.default_template or DEFAULT_TEMPLATE,
         "short_names": config.short_names,
         "split": config.split,
+        "column_fields": [{"name": field.name, "key": field.key}
+                          for field in column_fields(config)],
     }
 
 
@@ -445,6 +450,9 @@ def _print_config(config: Config, stream) -> None:
     print("  %-19s %s" % ("split values at",
                           "(never)" if config.split is None else repr(config.split)),
           file=stream)
+    usual = ["%s = %s" % (field.name, field.key) for field in column_fields(config)] or ["(none)"]
+    for label, field in zip(["column fields"] + [""] * len(usual), usual):
+        print(("  %-19s %s" % (label, field)).rstrip(), file=stream)
 
 
 def cmd_config(args) -> int:
@@ -666,8 +674,9 @@ def _add_column_commands(sub) -> None:
                            "describe one column of a CSV or TSV table", writes=True)
     sp.add_argument("name", metavar="NAME", help="the column's heading")
     sp.add_argument("fields", metavar="FIELD=VALUE", nargs="*",
-                    help="FIELD is one of: %s, or a full key such as dcterms:source; "
-                         "an empty VALUE removes the field" % names)
+                    help="FIELD is one of: %s (unless imprint.conf changes them), or a "
+                         "full key such as dcterms:source; an empty VALUE removes the field"
+                         % names)
     sp = _add_file_command(sub, "columns", cmd_columns,
                            "list the columns of a CSV or TSV table and their descriptions")
     sp.add_argument("--json", action="store_true", help="output JSON")

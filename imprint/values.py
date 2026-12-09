@@ -103,6 +103,12 @@ def value_choices(key: str, scope: Scope = None,
     return []
 
 
+def term_prefix(key: str) -> str:
+    """The prefix of the bundled terms a key takes as values: 'unit' for
+    qudt:hasUnit.  Empty for a key that takes any text."""
+    return _TERM_VALUES.get(key, "")
+
+
 def term_choice(term: Term) -> ValueChoice:
     """A vocabulary term as a value that can be offered."""
     return ValueChoice(term.key(), term.label, term.symbol, term.definition, term.ucum_codes)

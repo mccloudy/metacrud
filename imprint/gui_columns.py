@@ -17,7 +17,7 @@ import tkinter as tk
 from tkinter import ttk
 from typing import Callable, List, Optional
 
-from .columns import COLUMN_FIELDS, ColumnDescription, ColumnProperty
+from .columns import ColumnDescription, ColumnProperty
 from .gui import (COLUMN_ROW, MetadataEditor, OutlineRow, line_value, listed_values,
                   value_line)
 from .values import ValueChoice
@@ -207,11 +207,11 @@ class ColumnForm(ttk.Frame):
         self.tree = self._build_table()
 
     def _build_table(self) -> ttk.Treeview:
-        names = ["column"] + [field.name for field in COLUMN_FIELDS] + ["others"]
+        names = ["column"] + [field.name for field in self.editor.usual] + ["others"]
         tree = ttk.Treeview(self, columns=names, show="headings", selectmode="browse", height=4)
         tree.heading("column", text="Column", anchor="w")
         tree.column("column", width=150, stretch=False)
-        for field in COLUMN_FIELDS:
+        for field in self.editor.usual:
             tree.column(field.name, width=120)
         tree.heading("others", text="Other keys", anchor="w")
         tree.column("others", width=120)
@@ -229,7 +229,7 @@ class ColumnForm(ttk.Frame):
         names = [column.name for column in columns]
         if self.current not in names:
             self.current = names[0] if names else None
-        for field in COLUMN_FIELDS:
+        for field in self.editor.usual:
             self.tree.heading(field.name, text=field.label if short else field.key, anchor="w")
         self.tree.delete(*self.tree.get_children())
         for number, column in enumerate(columns):

@@ -13,7 +13,7 @@ The application code. Standard library only.
 | `vocabulary.py` | The bundled vocabularies: what the terms of Dublin Core, the DCMI document types, CSV on the Web and QUDT are |
 | `guide.py` | The built-in help: reads the guide, the worked examples and the starter template, and turns their Markdown into plain text for the terminal |
 | `help/` | Those texts: `guide.md`, `examples.md`, `starter.template` |
-| `columns.py` | Columns of a CSV or TSV table: reading the header row, and describing a column by four short field names or any full key |
+| `columns.py` | Columns of a CSV or TSV table: reading the header row, and describing a column by short field names (four built in; the configuration can add and remove them) or any full key |
 | `values.py` | Known values: the units, quantity kinds, data types and document types a key takes, and searching them |
 | `keys.py` | Known keys: the ones to offer, what each means, completing a half-typed key, and the likely intended key for a near miss |
 | `manpage.py` | The Linux manual pages `imprint(1)`, `imprint-guide(7)` and `imprint-examples(7)`, generated from the command-line parser and the help documents |
@@ -77,6 +77,16 @@ for column in imprint.describe_columns(md, header):
         print(prop.key, prop.values, prop.text(short=True))
 ```
 
+The configuration can add to those fields and take some away
+(`[column fields]` in `imprint.conf`). `imprint.column_fields(config)` gives
+the fields in force, which the functions above take as `usual`:
+
+```python
+usual = imprint.column_fields(imprint.load_config("weather.csv"))
+imprint.set_column_fields(md, "air_temp", {"source": "Station log"}, header, usual)
+columns = imprint.describe_columns(md, header, usual)
+```
+
 `Metadata.by_scope()` gives the entries grouped by the part of the file they
 describe, and `imprint.format_scope(("column", "air_temp"))` writes a part as
 it appears in a key.
@@ -89,7 +99,7 @@ template = imprint.load_template("team.template")  # or a template file
 template = imprint.load_template("team")           # or one in a configured library
 
 config = imprint.load_config("report.pdf")         # the imprint.conf files that apply to a file
-config.libraries, config.default_template          # also short_names, split, files
+config.libraries, config.default_template          # also short_names, split, column_fields, files
 imprint.available_templates(config)                # each name and the folder it comes from
 template = imprint.load_template(None, config)     # the configured default template
 

@@ -5,12 +5,13 @@ import os
 import sys
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from .gui import (HELP_BUTTONS, HELP_TITLE, MISSING_ROW, MetadataEditor, StepTimer, WINDOW_TITLE,
                   UNSET_ROW, VALUE_LIST_LIMIT, VIEW_ENTRIES, VIEW_FORM, VIEW_OUTLINE, VIEWS,
                   KeyCompleter, filter_choices, grouped_choices, key_description, listed_values,
                   picked_key, shortened)
+from .columns import COLUMN_FIELDS, ColumnField
 from .gui_columns import ColumnForm, ColumnOutline
 from .guide import help_text
 from .keys import KeyChoice
@@ -464,14 +465,14 @@ class App(tk.Tk):
     """
 
     def __init__(self, path: Optional[str], timer: StepTimer, template: Template,
-                 short_names: bool = False):
+                 short_names: bool = False, usual: Sequence[ColumnField] = COLUMN_FIELDS):
         super().__init__()
         # Where the "Short names" switch starts; the configuration says.
         self.short_names = short_names
         self.title(WINDOW_TITLE)
         self.geometry("760x460")
         self.minsize(520, 300)
-        self.editor = MetadataEditor(template)
+        self.editor = MetadataEditor(template, usual)
         self.timer = timer
         self.help_window: Optional[HelpWindow] = None
         self._build_file_bar()
@@ -802,10 +803,10 @@ def _missing_hint(field: TemplateField) -> str:
 
 
 def run(path: Optional[str], timer: StepTimer, template: Template,
-        short_names: bool = False) -> int:
+        short_names: bool = False, usual: Sequence[ColumnField] = COLUMN_FIELDS) -> int:
     """Show the window and wait until it is closed. Returns the exit status."""
     try:
-        app = App(path, timer, template, short_names)
+        app = App(path, timer, template, short_names, usual)
     except tk.TclError as exc:
         print("imprint: cannot open a window (%s)" % exc, file=sys.stderr)
         return 3
