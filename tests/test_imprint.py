@@ -2203,11 +2203,16 @@ class TemplateTests(Base):
         self.assertEqual(out.splitlines(), ["dc:publisher = Acme Laboratories",
                                             "dc:language = en"])
 
-    def test_known_keys_are_grouped_by_template(self):
+    def test_known_keys_are_grouped_by_vocabulary_never_by_template(self):
         both = imprint.load_templates([self.team_file()])
-        groups = {choice.key: choice.group for choice in imprint.known_keys(both)}
-        self.assertEqual(groups["dc:title"], "Template dublin-core")
-        self.assertEqual(groups["acme:reviewed"], "Template team")
+        choices = imprint.known_keys(both)
+        groups = {choice.key: choice.group for choice in choices}
+        self.assertEqual(groups["dc:title"], imprint.load_vocabulary("dc").title)
+        self.assertEqual(groups["acme:reviewed"], "Your own keys")
+        self.assertEqual([group for group in groups.values() if "emplate" in group], [])
+        # What the templates expect is still offered first.
+        self.assertEqual([choice.key for choice in choices][:len(both.fields)],
+                         [field.label() for field in both.fields])
 
 
 DUBLIN_CORE_SAMPLE = """
@@ -3149,7 +3154,7 @@ class KeyTests(Base):
         self.assertEqual(found[:2], ["dc:publisher", "column[a].dc:description"])
         self.assertEqual(choices[0], imprint.KeyChoice(
             "dc:publisher", "Publisher", "An entity responsible for making the resource "
-            "available.", "Template team", False))
+            "available.", imprint.load_vocabulary("dc").title, False))
         self.assertEqual(found[-1], "acme:code")
         self.assertEqual(choices[-1].group, "In this file")
         for prefix in ("dc", "dcterms", "csvw"):
@@ -3642,8 +3647,9 @@ class WindowLogicTests(Base):
                 self.assertEqual([c.key for c in gui.filter_choices(typed, choices)], expected)
         groups = gui.grouped_choices(choices)
         self.assertEqual([name for name, _ in groups], [
-            "Template dublin-core", "Short names", "DCMI Metadata Terms",
-            "CSVW Namespace Vocabulary Terms", "Other well-known keys", "In this file"])
+            imprint.load_vocabulary("dc").title, "Short names", "DCMI Metadata Terms",
+            "CSVW Namespace Vocabulary Terms", "QUDT", "XMP Rights Management",
+            "In this file"])
         self.assertEqual(sum(len(members) for _, members in groups), len(choices))
         self.assertEqual([c.key for c in groups[-1][1]], ["column[air_temp].qudt:hasUnit"])
 
@@ -3724,6 +3730,9 @@ class WindowLogicTests(Base):
         app.tree.event_generate("<Motion>", x=x + 40, y=y + height // 2)
         app.update()
         self.assertTrue(tooltip.visible())
+        # The row of a key from no vocabulary is below the template's, out of sight.
+        app.tree.see("4")
+        app.update()
         x, y, _, height = app.tree.bbox("4")
         app.tree.event_generate("<Motion>", x=x + 20, y=y + height // 2)
         app.update()
@@ -4387,7 +4396,17 @@ class WindowLogicTests(Base):
         tree.event_generate("<ButtonRelease-1>", x=5, y=5)
         tree.update()
 
-    def test_window_dialog_lists_the_values_of_a_key_and_one_click_picks(self):
+    def double_click(self, tree, row):
+        """Two quick presses on a row of a list, which Tk takes as a double click."""
+        tree.see(row)
+        tree.update()
+        left, top, width, height = tree.bbox(row)
+        for _ in range(2):
+            tree.event_generate("<Button-1>", x=left + width // 2, y=top + height // 2)
+            tree.event_generate("<ButtonRelease-1>", x=left + width // 2, y=top + height // 2)
+        tree.update()
+
+    def test_window_dialog_lists_the_values_of_a_key_and_a_double_click_picks(self):
         path, _ = self.open()
         app = self.open_window(path)
         from imprint import gui_window
@@ -4400,12 +4419,31 @@ class WindowLogicTests(Base):
         # No list for a key that takes any text.
         self.assertFalse(dialog.value_frame.winfo_ismapped())
         self.assertEqual(self.listed_value_rows(dialog), [])
-        # One click in the key list picks the key; a group heading picks nothing.
+        # With only a scope typed every key is listed, so the groups start closed;
+        # a double click on a group opens it and picks nothing.
+        groups = dialog.key_list.get_children()
+        self.assertEqual([bool(dialog.key_list.item(group, "open")) for group in groups],
+                         [False] * len(groups))
+        self.double_click(dialog.key_list, groups[0])
+        self.assertTrue(dialog.key_list.item(groups[0], "open"))
+        self.assertEqual(dialog.key_var.get(), "column[air_temp].")
+        # Typing shows what was found, in open groups.
+        dialog.key_var.set("column[air_temp].hasUnit")
+        self.assertTrue(all(dialog.key_list.item(group, "open")
+                            for group in dialog.key_list.get_children()))
+        for typed, opened in [("", False), ("  ", False), ("column[a].", False),
+                              ("dc", True), ("column[a].t", True)]:
+            with self.subTest(typed=typed):
+                self.assertEqual(gui.groups_start_open(typed), opened)
+        # A double click in the key list picks the key; one click only selects it,
+        # and a group heading picks nothing.
         dialog.key_var.set("column[air_temp].hasUnit")
         rows = [row for row in dialog.key_list.get_children()]
-        self.click(dialog.key_list, rows[0])
+        self.double_click(dialog.key_list, rows[0])
         self.assertEqual(dialog.key_var.get(), "column[air_temp].hasUnit")
         self.click(dialog.key_list, dialog.key_list.get_children(rows[0])[0])
+        self.assertEqual(dialog.key_var.get(), "column[air_temp].hasUnit")
+        self.double_click(dialog.key_list, dialog.key_list.get_children(rows[0])[0])
         self.assertEqual(dialog.key_var.get(), "column[air_temp].qudt:hasUnit")
         dialog.update()
         # The key takes units: the list appears, the column's kind first, and is cut short.
@@ -4414,13 +4452,15 @@ class WindowLogicTests(Base):
         self.assertEqual(listed[:3], ["unit:DEG_C", "unit:DEG_C_GROWING_CEREAL", "unit:DEG_F"])
         self.assertEqual(len(listed), gui.VALUE_LIST_LIMIT + 1)
         self.assertTrue(listed[-1].endswith("more: type to narrow the list)"))
-        # Typing narrows it by name, word or symbol; one click puts a value in the box.
+        # Typing narrows it by name, word or symbol; a double click puts a value in the box.
         dialog.text.insert("1.0", "fahr")
         dialog._list_values()
         self.assertEqual(self.listed_value_rows(dialog)[0], "unit:DEG_F")
         first = dialog.value_list.get_children()[0]
         self.assertEqual(dialog.value_list.item(first, "values")[0], "Degree Fahrenheit  (°F)")
         self.click(dialog.value_list, first)
+        self.assertEqual(dialog.text.get("1.0", "end-1c"), "fahr")
+        self.double_click(dialog.value_list, first)
         self.assertEqual(dialog.text.get("1.0", "end-1c"), "unit:DEG_F")
         # Anything else can still be typed, and is what the dialog returns.
         dialog.text.delete("1.0", "end")
@@ -4607,7 +4647,7 @@ class WindowLogicTests(Base):
         self.assertTrue(app.apply_button.instate(["!disabled"]))
         app.tree.selection_set("missing:1")
         app.delete()
-        self.assertEqual(len(app.tree.get_children()), 7)
+        self.assertEqual(len(self.stored_rows(app)) + len(self.missing_rows(app)), 7)
         self.assertFalse(app.editor.dirty)
         app.apply_suggestions()
         self.assertEqual(self.missing_rows(app), ["missing:0"])
@@ -4646,27 +4686,31 @@ class WindowLogicTests(Base):
         path, editor = self.open()
         count = len(editor.md.entries)
         missing = len(editor.missing_fields())
-        # One template: no headings, the entries and then what is not set, as ever.
+        # One template has its heading too: its entries and what is not set, then
+        # the entry it does not list, under the vocabulary of its key.
         self.assertEqual(editor.sections(), [
-            ("", [str(index) for index in range(count)]
-             + ["missing:%d" % number for number in range(missing)])])
+            ("Template dublin-core", [str(index) for index in range(count - 1)]
+             + ["missing:%d" % number for number in range(missing)]),
+            ("QUDT", [str(count - 1)])])
         editor.use_templates(["dublin-core"])
-        self.assertEqual(len(editor.sections()), 1)
+        self.assertEqual(len(editor.sections()), 2)
         editor = gui.MetadataEditor(self.two_templates())
         editor.load(path)
         # Everything in the sample file is in one template or the other.
         self.assertEqual([heading for heading, _ in editor.sections()],
-                         ["dublin-core", "Weather team"])
+                         ["Template dublin-core", "Template Weather team"])
         editor.add("project", "Apollo")
+        editor.add("dcterms:created", "2026-01-01")
         sections = editor.sections()
         self.assertEqual([heading for heading, _ in sections],
-                         ["dublin-core", "Weather team", "Other"])
+                         ["Template dublin-core", "Template Weather team", "Your own keys",
+                          imprint.load_vocabulary("dcterms").title])
         keys = [[editor._row_key(row) for row in rows] for _, rows in sections]
         self.assertTrue(all(key.startswith("dc:") for key in keys[0]))
         self.assertIn("dc:title", keys[0])
         self.assertIn("dc:publisher", keys[0])
         self.assertEqual(keys[1], ["column[air_temp].qudt:hasUnit", "dcterms:license"])
-        self.assertEqual(keys[2], ["imprint:project"])
+        self.assertEqual(keys[2:], [["imprint:project"], ["dcterms:created"]])
         # Every row is under exactly one heading.
         rows = [row for _, found in sections for row in found]
         self.assertEqual(sorted(rows), sorted(
@@ -4675,7 +4719,7 @@ class WindowLogicTests(Base):
         # With nothing stored, every field of both templates is still listed.
         editor.clear()
         self.assertEqual([heading for heading, _ in editor.sections()],
-                         ["dublin-core", "Weather team"])
+                         ["Template dublin-core", "Template Weather team"])
 
     def test_templates_in_use_can_be_chosen(self):
         folder = os.path.join(self.dir, "library")
@@ -4708,8 +4752,9 @@ class WindowLogicTests(Base):
     def test_window_shows_headings_and_follows_the_templates_dialog(self):
         path, _ = self.open()
         app = self.open_window(path)
-        self.assertEqual([row for row in app.tree.get_children() if row.startswith("heading:")],
-                         [])
+        headings = [row for row in app.tree.get_children() if row.startswith("heading:")]
+        self.assertEqual([app.tree.item(row, "values")[0] for row in headings],
+                         ["Template dublin-core", "QUDT"])
         from imprint import gui_window
         dialog = gui_window.TemplatesDialog(app, app.timer, app.editor.template_choices())
         self.addCleanup(dialog.destroy)
@@ -4722,7 +4767,7 @@ class WindowLogicTests(Base):
         app._refresh()
         headings = [row for row in app.tree.get_children() if row.startswith("heading:")]
         self.assertEqual([app.tree.item(row, "values")[0] for row in headings],
-                         ["dublin-core", "Weather team", "Other"])
+                         ["Template dublin-core", "Template Weather team", "Your own keys"])
         shown = [row for row in app.tree.get_children() if not row.startswith("heading:")]
         self.assertEqual(sorted(shown),
                          sorted(row for _, rows in app.editor.sections() for row in rows))

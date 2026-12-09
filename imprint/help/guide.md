@@ -106,25 +106,26 @@ only the terms that have it in their name or label.
 You do not have to remember a key exactly, and you are never limited to the
 keys imprint knows: anything you type yourself is accepted.
 
-In the window, the Add dialog lists the known keys under the Key box. The
-list narrows as you type, and a line beneath it says what the key means and
-whether it holds one value or several. Press Tab to finish a half-typed key,
-as in a terminal: `dc:cre` becomes `dc:creator`. When several keys still
-match, pressing Tab again steps through them one by one, and round again
-after the last. If nothing matches, the bell sounds. Tab never leaves the Key
-box; press Enter there to go on to the Value box. The Down arrow moves into
-the list, and Enter or one click picks a key, so a field can be added
-without typing its name. A long explanation of a key is cut after its first
-sentences and ends in "…"; rest the mouse on it to read the whole of it.
+In the window, the Add dialog lists the known keys under the Key box, each
+under the vocabulary it is from. At first only the vocabularies' names show;
+open one with its arrow or a double click, or just type, and the list narrows
+to what the text finds. A line beneath it says what the key means and whether
+it holds one value or several. Press Tab to finish a half-typed key, as in a
+terminal: `dc:cre` becomes `dc:creator`. When several keys still match,
+pressing Tab again steps through them one by one, and round again after the
+last. If nothing matches, the bell sounds. Tab never leaves the Key box; press
+Enter there to go on to the Value box. The Down arrow moves into the list, and
+Enter or a double click picks a key, so a field can be added without typing
+its name. A long explanation of a key is cut after its first sentences and
+ends in "…"; rest the mouse on it to read the whole of it.
 
-Some keys take their value from a list: the unit and the kind of quantity,
-the data type of a column, and the document type (`dc:type`). For those the
-dialog shows a second list, under the Value box. Type part of a name, a word
-or a symbol (`hPa`, `m/s`, `celsius`) to narrow it, and click a line to put
-that value in the box. When a column already has a kind of quantity, the
-units of that kind come first. Resting the mouse on a line shows what that
-value is, in full. The list is only a help: any other value can still be
-typed.
+Some keys take their value from a list: the unit and the kind of quantity, the
+data type of a column, and the document type (`dc:type`). For those the dialog
+shows a second list, under the Value box. Type part of a name, a word or a
+symbol (`hPa`, `m/s`, `celsius`) to narrow it, and double-click a line to put
+that value in the box. When a column already has a kind of quantity, the units
+of that kind come first. Resting the mouse on a line shows what that value is,
+in full. The list is only a help: any other value can still be typed.
 
 The main window explains the keys already in a file too. Rest the mouse on
 a row and a small note says what its key means, whether it holds one value
@@ -620,8 +621,14 @@ Not set (template team):
 ```
 
 In the window the Templates button lists the templates there are, each with a
-tick box. With more than one ticked, the entries are shown under a heading
-for each template, and those that belong to none under "Other".
+tick box. The entries are shown under a heading for each template that is
+ticked, such as "Template dublin-core". Entries that no template lists come
+after those, under the name of the vocabulary their key is from.
+
+A template says which keys a file is expected to have; a vocabulary says
+where a key comes from and what it means. So the Add dialog lists every
+known key under its vocabulary, whatever the templates are, with the keys
+the templates expect at the top.
 
 ### Starting from the starter
 

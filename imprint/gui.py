@@ -15,8 +15,8 @@ from typing import Dict, List, NamedTuple, Optional, Sequence, Tuple
 from .columns import (COLUMN_FIELDS, COLUMN_SCOPE, ColumnDescription, ColumnField,
                       ColumnProperty, column_fields, column_names, column_notes,
                       describe_columns, field_for_key, is_table, set_column_fields)
-from .keys import KeyChoice, complete_key, describe_key, known_keys, matching_keys, \
-    near_miss_note
+from .keys import KeyChoice, complete_key, describe_key, key_group, known_keys, \
+    matching_keys, near_miss_note
 from .model import ImprintError, Metadata, parse_key, format_key, split_scope
 from .registry import write, handler_for
 from .config import Config, load_config
@@ -27,10 +27,10 @@ from .values import ValueChoice, matching_values, value_choices
 WINDOW_TITLE = "File metadata"
 # Row ids of template fields the file lacks; stored entries use their index.
 MISSING_ROW = "missing:"
-# Row ids of the headings in the table of entries, shown when several templates apply.
+# Row ids of the headings in the table of entries.
 HEADING_ROW = "heading:"
-# The heading over the entries that no template lists.
-OTHER_HEADING = "Other"
+# The heading over a template's rows; other rows are headed by their vocabulary.
+TEMPLATE_HEADING = "Template %s"
 # The ways the window shows a file: a name and the words on its button.  The
 # first suits every file; the others are for the columns of a table.
 VIEW_ENTRIES = "entries"
@@ -73,6 +73,16 @@ def filter_choices(text: str, choices: List[KeyChoice]) -> List[KeyChoice]:
     wanted = split_scope(text.strip())[1].lower()
     return [choice for choice in choices
             if wanted in choice.key.lower() or wanted in choice.label.lower()]
+
+
+def groups_start_open(text: str) -> bool:
+    """Whether the groups of listed keys are shown open for what has been typed.
+
+    With nothing typed every known key is listed, so the groups are closed
+    and only their names show; once something is typed the list is short
+    and the keys it found are shown.  A scope in front does not count.
+    """
+    return bool(split_scope(text.strip())[1])
 
 
 def grouped_choices(choices: List[KeyChoice]) -> List[Tuple[str, List[KeyChoice]]]:
@@ -324,23 +334,26 @@ class MetadataEditor:
         self.held.update((part.name, part) for part in parts)
 
     def sections(self) -> List[Tuple[str, List[str]]]:
-        """The rows of the table of entries, under headings when several templates apply.
+        """The rows of the table of entries, each under a heading.
 
-        Each pair is a heading and the ids of the rows beneath it: the stored
-        entries a template lists, then its fields the file lacks.  Entries no
-        template lists come last, under OTHER_HEADING.  With one template
-        there is one pair, whose heading is "": the entries, then the fields
-        the file lacks.
+        Each pair is a heading and the ids of the rows beneath it.  First a
+        pair per template, headed TEMPLATE_HEADING with its title: the stored
+        entries it lists, then its fields the file lacks.  Entries no template
+        lists follow, headed by the vocabulary their key comes from.
         """
-        entries = [str(index) for index in range(len(self.md.entries))]
         missing = self.missing_fields()
-        headed = self.template.sections()
-        if len(headed) < 2:
-            return [("", entries + [MISSING_ROW + str(n) for n in range(len(missing))])]
-        found = [(title, self._section_rows(fields, missing)) for title, fields in headed]
+        found = [(TEMPLATE_HEADING % title, self._section_rows(fields, missing))
+                 for title, fields in self.template.sections()]
         placed = [row for _, rows in found for row in rows]
-        other = [row for row in entries if row not in placed]
-        return found + ([(OTHER_HEADING, other)] if other else [])
+        return found + self._vocabulary_sections(placed)
+
+    def _vocabulary_sections(self, placed: List[str]) -> List[Tuple[str, List[str]]]:
+        """The entries not among the placed rows, under the names of their vocabularies."""
+        groups: Dict[str, List[str]] = {}
+        for index, entry in enumerate(self.md.entries):
+            if str(index) not in placed:
+                groups.setdefault(key_group(entry.key), []).append(str(index))
+        return list(groups.items())
 
     def _section_rows(self, fields: List[TemplateField],
                       missing: List[TemplateField]) -> List[str]:

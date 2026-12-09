@@ -62,7 +62,7 @@ them. In the window, the Add dialog lists the known keys as you type, shows
 what each means, and completes a half-typed key when you press Tab. For a key
 that takes its value from a list (units, quantity kinds, data types, document
 types) the dialog also lists the values, searchable by name, word or symbol;
-one click picks. In the
+a double click picks. In the
 main window, resting the mouse on a row, or selecting it, shows what its key
 means. On the
 command line, Tab completes commands, options, keys, and the values of the
@@ -212,8 +212,9 @@ imprint list notes.md --template ttrpg --no-default
 - When two templates suggest a value for the same key, the last one wins.
 - Two templates that give one prefix different addresses cannot be combined.
 - In the window, the Templates button lists the templates with tick boxes.
-  With several ticked, the entries are shown under a heading per template,
-  and those in no template under "Other".
+  The entries are shown under a heading per template ("Template dublin-core"),
+  and those in no template under the name of their key's vocabulary. The Add
+  dialog groups the keys it offers by vocabulary only.
 
 Nothing about the templates used is stored in the file.
 

@@ -21,19 +21,20 @@ from .vocabulary import Term, Vocabulary, load_vocabulary
 KEY_VOCABULARIES: Tuple[str, ...] = ("dc", "dcterms", "csvw")
 
 GROUP_SHORT_NAMES = "Short names"
-GROUP_OTHER = "Other well-known keys"
 GROUP_FILE = "In this file"
+GROUP_OWN = "Your own keys"
 
-# Keys in common use whose vocabulary is not bundled: key, label, and a
-# description in this project's own words.
-_OTHER_KEYS: Tuple[Tuple[str, str, str], ...] = (
-    ("qudt:hasUnit", "unit",
+# Keys in common use whose vocabulary is not bundled: key, label, the name of
+# the vocabulary, and a description in this project's own words.
+_OTHER_KEYS: Tuple[Tuple[str, str, str, str], ...] = (
+    ("qudt:hasUnit", "unit", "QUDT",
      "The unit a value is measured in, as a QUDT unit such as unit:DEG_C "
      "(to find one: imprint terms unit)."),
-    ("qudt:hasQuantityKind", "quantity kind",
+    ("qudt:hasQuantityKind", "quantity kind", "QUDT",
      "The kind of quantity measured, as a QUDT quantity kind such as "
      "quantitykind:Temperature (to find one: imprint terms quantitykind)."),
-    ("xmpRights:Owner", "Owner", "The owner of the rights in the file."),
+    ("xmpRights:Owner", "Owner", "XMP Rights Management",
+     "The owner of the rights in the file."),
 )
 
 # What a description says about the kind of value a vocabulary expects.
@@ -89,13 +90,14 @@ def known_keys(template: Optional[Template] = None,
 
     The template's fields come first, then the short names, the terms of the
     bundled vocabularies, a few other well-known keys, and the keys the
-    metadata already uses.
+    metadata already uses.  Every key is grouped by the vocabulary it comes
+    from, never by the template that lists it: a template says which keys a
+    file is expected to have, not where a key belongs.
     """
     choices: List[KeyChoice] = []
     if template is not None:
-        for title, fields in template.sections():
-            choices.extend(_described(field.label(), "Template %s" % title)
-                           for field in fields)
+        choices.extend(_described(field.label(), key_group(field.label()))
+                       for field in template.fields)
     choices.extend(_alias_choice(alias, key) for alias, key in ALIASES.items())
     for prefix in KEY_VOCABULARIES:
         vocabulary = load_vocabulary(prefix)
@@ -105,6 +107,16 @@ def known_keys(template: Optional[Template] = None,
         choices.extend(_described(format_key(entry.scope, entry.key), GROUP_FILE)
                        for entry in md.entries)
     return _first_of_each(choices)
+
+
+def key_group(raw: str) -> str:
+    """The name of the vocabulary a key as typed comes from, as a heading.
+
+    'dc:title' gives the title of the Dublin Core vocabulary; a key from no
+    vocabulary known here gives GROUP_OWN.
+    """
+    known = describe_key(raw)
+    return known.group if known is not None else GROUP_OWN
 
 
 def describe_key(raw: str) -> Optional[KeyChoice]:
@@ -235,8 +247,8 @@ def _term_choice(vocabulary: Vocabulary, term: Term) -> KeyChoice:
 
 
 def _other_choices() -> List[KeyChoice]:
-    return [KeyChoice(key, label, definition, GROUP_OTHER, key in SINGLE_VALUED)
-            for key, label, definition in _OTHER_KEYS]
+    return [KeyChoice(key, label, definition, group, key in SINGLE_VALUED)
+            for key, label, group, definition in _OTHER_KEYS]
 
 
 def _alias_choice(alias: str, key: str) -> KeyChoice:

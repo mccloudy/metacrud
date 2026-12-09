@@ -9,7 +9,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from .gui import (HEADING_ROW, HELP_BUTTONS, HELP_TITLE, MISSING_ROW, MetadataEditor, StepTimer, WINDOW_TITLE,
                   UNSET_ROW, VALUE_LIST_LIMIT, VIEW_ENTRIES, VIEW_FORM, VIEW_OUTLINE, VIEWS,
-                  KeyCompleter, filter_choices, grouped_choices, key_description, listed_values,
+                  KeyCompleter, filter_choices, grouped_choices, groups_start_open, key_description, listed_values,
                   picked_key, shortened)
 from .columns import COLUMN_FIELDS, ColumnField
 from .config import Config
@@ -94,8 +94,8 @@ class EntryDialog(Dialog):
     dialog and returns (key, value), or None if it was cancelled.
 
     With `values_of`, a key that takes its value from a list shows that list
-    under the value box.  It narrows as the value is typed and one click puts
-    a value in the box; any other text can still be typed.  The value box is
+    under the value box.  It narrows as the value is typed and a double click
+    puts a value in the box; any other text can still be typed.  The value box is
     one line high for such a key and several for any other.
 
     A long description of the key is cut to a few lines; resting the mouse on
@@ -170,7 +170,7 @@ class EntryDialog(Dialog):
         scroll.grid(row=0, column=1, sticky="ns")
         self.key_list.bind("<<TreeviewSelect>>", lambda e: self._describe_selected())
         self.key_list.bind("<Return>", lambda e: self._pick())
-        self.key_list.bind("<ButtonRelease-1>", lambda e: self._pick())
+        self.key_list.bind("<Double-1>", lambda e: self._double_clicked())
 
     def _build_value_rows(self, value: str) -> None:
         # A fixed height, so the dialog does not change size as the text changes.
@@ -202,7 +202,7 @@ class EntryDialog(Dialog):
         self.value_list.grid(row=0, column=0, sticky="nsew")
         scroll.grid(row=0, column=1, sticky="ns")
         self.value_list.bind("<Return>", lambda e: self._pick_value())
-        self.value_list.bind("<ButtonRelease-1>", lambda e: self._pick_value())
+        self.value_list.bind("<Double-1>", lambda e: self._pick_value())
         # A line of the list may be too narrow for what the value is.
         self.value_note = RowTooltip(self.value_list, self._value_description)
         return frame
@@ -217,9 +217,10 @@ class EntryDialog(Dialog):
         self.listed = {}
         typed = self.completer.listing_text(self.key_var.get())
         groups = grouped_choices(filter_choices(typed, self.choices))
+        opened = groups_start_open(typed)
         for number, (group, choices) in enumerate(groups):
             parent = self.key_list.insert("", "end", iid="group:%d" % number, text=group,
-                                          open=True)
+                                          open=opened)
             for choice in choices:
                 row = self.key_list.insert(parent, "end", text=choice.key,
                                            values=(choice.label,))
@@ -271,6 +272,12 @@ class EntryDialog(Dialog):
             self.key_list.focus(first)
             self.key_list.see(first)
         return "break"
+
+    def _double_clicked(self) -> Optional[str]:
+        """A double click picks a key; on a group it is left to open or close it."""
+        if self._selected_choice() is None:
+            return None
+        return self._pick()
 
     def _pick(self) -> str:
         """Put the key selected in the list into the key box, ready for its value."""
