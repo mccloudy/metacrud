@@ -22,6 +22,10 @@ A file is in INI form:
     [values]
     split = ;
 
+    [column fields]
+    source = dcterms:source
+    type =
+
 Nothing here is ever written by the tool, and nothing is read from a network
 address: a library is a folder.
 """
@@ -29,10 +33,11 @@ from __future__ import annotations
 
 import configparser
 import os
+import re
 from dataclasses import dataclass
 from typing import Dict, List, Mapping, Optional, Tuple
 
-from .model import ImprintError
+from .model import ImprintError, normalise_key
 
 CONFIG_NAME = "imprint.conf"
 # Names one configuration file to read in place of the usual three.
@@ -52,6 +57,12 @@ _SETTINGS: Dict[str, Tuple[str, ...]] = {
     "values": ("split",),
 }
 
+# The section whose names are the user's own: a short name for a column's
+# field, then the key it is stored under.  A blank key takes the name away.
+COLUMN_FIELDS_SECTION = "column fields"
+# A short name is one plain word, so it cannot be taken for a full key.
+_SHORT_NAME = re.compile(r"^[a-z_][a-z0-9_-]*$")
+
 
 @dataclass(frozen=True)
 class ConfigFile:
@@ -68,14 +79,18 @@ class Config:
 
     `libraries` are the template library folders in the order they are
     searched.  `default_template` is None when no file names one, `split`
-    when values are not to be split.  `files` lists where configuration was
-    looked for, the one that wins first.
+    when values are not to be split.  `column_fields` holds what the files
+    say about the usual fields of a column, as (short name, key) pairs in the
+    order they are written, the winning file's first; a blank key takes the
+    short name away.  `files` lists where configuration was looked for, the
+    one that wins first.
     """
 
     libraries: Tuple[str, ...] = ()
     default_template: Optional[str] = None
     short_names: bool = False
     split: Optional[str] = None
+    column_fields: Tuple[Tuple[str, str], ...] = ()
     files: Tuple[ConfigFile, ...] = ()
 
 
@@ -122,11 +137,15 @@ class _Merged:
         self.libraries = list(libraries)
         self.single: Dict[Tuple[str, str], str] = {}
         self.origin: Dict[Tuple[str, str], str] = {}
+        self.column_fields: Dict[str, str] = {}
 
     def take(self, path: str, parser: configparser.ConfigParser) -> None:
         """Add one file's settings: its folders after those held, its values only where unset."""
         folder = os.path.dirname(os.path.abspath(path))
         for section in parser.sections():
+            if section == COLUMN_FIELDS_SECTION:
+                self._take_column_fields(_column_fields(path, parser.items(section)))
+                continue
             for name, value in parser.items(section):
                 _check_known(path, section, name)
                 if (section, name) == ("templates", "library"):
@@ -135,12 +154,18 @@ class _Merged:
                     self.single[(section, name)] = value.strip()
                     self.origin[(section, name)] = path
 
+    def _take_column_fields(self, fields: Dict[str, str]) -> None:
+        """Add one file's column fields, each only where no earlier file has the name."""
+        for name, key in fields.items():
+            self.column_fields.setdefault(name, key)
+
     def config(self, files: Tuple[ConfigFile, ...]) -> Config:
         return Config(
             libraries=tuple(dict.fromkeys(self.libraries)),
             default_template=self.single.get(("templates", "default")) or None,
             short_names=self._switch(("window", "short names")),
             split=_unquoted(self.single.get(("values", "split"), "")) or None,
+            column_fields=tuple(self.column_fields.items()),
             files=files,
         )
 
@@ -177,7 +202,38 @@ def _check_known(path: str, section: str, name: str) -> None:
 
 
 def _section_list() -> str:
-    return ", ".join("[%s]" % section for section in _SETTINGS)
+    return ", ".join("[%s]" % section for section in list(_SETTINGS) + [COLUMN_FIELDS_SECTION])
+
+
+def _column_fields(path: str, items: List[Tuple[str, str]]) -> Dict[str, str]:
+    """The column fields one file gives: each short name with its key, blank to remove.
+
+    Raises ImprintError for a short name that is not a plain word, a key that
+    is not a key, and two short names for the same key.
+    """
+    fields: Dict[str, str] = {}
+    for name, value in items:
+        key = _column_key(path, name, value.strip())
+        same = [other for other, taken in fields.items() if key and taken == key]
+        if same:
+            raise ImprintError("%s: %s and %s in [%s] are both names for %s; keep one"
+                               % (path, same[0], name, COLUMN_FIELDS_SECTION, key))
+        fields[name] = key
+    return fields
+
+
+def _column_key(path: str, name: str, text: str) -> str:
+    """The key a short name is given, in its full form, or '' when it is given none."""
+    if not _SHORT_NAME.match(name):
+        raise ImprintError("%s: %r in [%s] cannot be a short name; use one word of letters, "
+                           "digits, '_' or '-', such as source"
+                           % (path, name, COLUMN_FIELDS_SECTION))
+    if not text:
+        return ""
+    try:
+        return normalise_key(text)
+    except ImprintError as exc:
+        raise ImprintError("%s: %s in [%s]: %s" % (path, name, COLUMN_FIELDS_SECTION, exc))
 
 
 def _folders(value: str, relative_to: str) -> List[str]:

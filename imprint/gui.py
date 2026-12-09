@@ -10,11 +10,11 @@ from __future__ import annotations
 import os
 import sys
 import time
-from typing import Dict, List, NamedTuple, Optional, Tuple
+from typing import Dict, List, NamedTuple, Optional, Sequence, Tuple
 
-from .columns import (COLUMN_SCOPE, ColumnDescription, ColumnProperty, column_names,
-                      column_notes, describe_columns, field_for_key, is_table,
-                      set_column_fields)
+from .columns import (COLUMN_FIELDS, COLUMN_SCOPE, ColumnDescription, ColumnField,
+                      ColumnProperty, column_fields, column_names, column_notes,
+                      describe_columns, field_for_key, is_table, set_column_fields)
 from .keys import KeyChoice, complete_key, describe_key, known_keys, matching_keys, \
     near_miss_note
 from .model import ImprintError, Metadata, parse_key, format_key, split_scope
@@ -225,11 +225,15 @@ class StepTimer:
 class MetadataEditor:
     """What the window is editing: the open file, its metadata and unsaved changes.
 
-    The template decides which fields are shown as not yet set.
+    The template decides which fields are shown as not yet set.  `usual` are
+    the fields listed for every column of a table; the default is the
+    built-in four.
     """
 
-    def __init__(self, template: Optional[Template] = None) -> None:
+    def __init__(self, template: Optional[Template] = None,
+                 usual: Sequence[ColumnField] = COLUMN_FIELDS) -> None:
         self.template = template or load_template()
+        self.usual = tuple(usual)
         self.path: Optional[str] = None
         self.md = Metadata()
         self.storage = ""
@@ -354,7 +358,7 @@ class MetadataEditor:
 
     def columns(self) -> List[ColumnDescription]:
         """The columns of the open table: the header row's, then any other described."""
-        return describe_columns(self.md, self.header) if self.tabular else []
+        return describe_columns(self.md, self.header, self.usual) if self.tabular else []
 
     def outline(self) -> List[Tuple[ColumnDescription, List[OutlineRow]]]:
         """The columns of the open table, each with the lines listed beneath it.
@@ -397,13 +401,13 @@ class MetadataEditor:
         """
         text = text.strip()
         values = tuple(self.md.get(key, (COLUMN_SCOPE, name)))
-        prop = ColumnProperty(key, values, field_for_key(key))
+        prop = ColumnProperty(key, values, field_for_key(key, self.usual))
         if text in (prop.text(False), prop.text(True)):
             return
         if len(values) > 1:
             raise ImprintError("%s of %s holds several values; change them in %s or %s"
                                % (key, name, VIEWS[1][1], VIEWS[0][1]))
-        set_column_fields(self.md, name, {key: text})
+        set_column_fields(self.md, name, {key: text}, usual=self.usual)
         self.dirty = True
 
     def add_in_columns(self, raw_key: str, value: str) -> None:
@@ -412,7 +416,7 @@ class MetadataEditor:
         Raises ImprintError.
         """
         scope, key = parse_key(raw_key)
-        self.add(raw_key, _column_stored(scope, key, value))
+        self.add(raw_key, self._column_stored(scope, key, value))
 
     def edit_in_columns(self, index: int, value: str) -> None:
         """Replace an entry's value from a column view, as add_in_columns writes it.
@@ -420,11 +424,16 @@ class MetadataEditor:
         Raises ImprintError.
         """
         entry = self.md.entries[index]
-        self.edit(index, _column_stored(entry.scope, entry.key, value))
+        self.edit(index, self._column_stored(entry.scope, entry.key, value))
+
+    def _column_stored(self, scope: Optional[Tuple[str, str]], key: str, value: str) -> str:
+        """A value typed in a column view as it is stored: a usual field's prefix is added."""
+        field = field_for_key(key, self.usual) if scope and scope[0] == COLUMN_SCOPE else None
+        return field.stored(value.strip()) if field else value
 
     def column_notes(self) -> List[str]:
         """What looks like a slip in the columns as they stand.  Never stored in the file."""
-        return column_notes(self.md, self.header) if self.tabular else []
+        return column_notes(self.md, self.header, self.usual) if self.tabular else []
 
     def title(self) -> str:
         """The window title: the file name, starred while there are unsaved changes."""
@@ -432,12 +441,6 @@ class MetadataEditor:
             return WINDOW_TITLE
         return "%s%s - %s" % ("*" if self.dirty else "", os.path.basename(self.path),
                               WINDOW_TITLE)
-
-
-def _column_stored(scope: Optional[Tuple[str, str]], key: str, value: str) -> str:
-    """A value typed in a column view as it is stored: a usual field's prefix is added."""
-    field = field_for_key(key) if scope and scope[0] == COLUMN_SCOPE else None
-    return field.stored(value.strip()) if field else value
 
 
 def main(path: Optional[str] = None, debug: bool = False,
@@ -458,4 +461,4 @@ def main(path: Optional[str] = None, debug: bool = False,
         print("imprint: " + _missing_tk_message(), file=sys.stderr)
         return 3
     timer.log("tkinter imported")
-    return gui_window.run(path, timer, fields, config.short_names)
+    return gui_window.run(path, timer, fields, config.short_names, column_fields(config))

@@ -1546,6 +1546,10 @@ class ConfigTests(Base):
             "  default template    dublin-core",
             "  short names         no",
             "  split values at     ';'",
+            "  column fields       unit = qudt:hasUnit",
+            "                      kind = qudt:hasQuantityKind",
+            "                      type = csvw:datatype",
+            "                      desc = dc:description",
         ])
         code, out, _ = self.run_cli("config", "--json")
         doc = json.loads(out)
@@ -1573,6 +1577,169 @@ class ConfigTests(Base):
         self.assertEqual(imprint.read(path).get("dc:subject"), ["a; b"])
         self.run_cli("set", "--split", ",", path, "keywords=a; b,c")
         self.assertEqual(imprint.read(path).get("dc:subject"), ["a; b", "c"])
+
+    def fields_in_force(self, config):
+        return [(field.name, field.key) for field in imprint.column_fields(config)]
+
+    def test_column_fields_are_the_built_in_four_unless_configured(self):
+        config = imprint.load_config(self.data_file(), self.environ())
+        self.assertEqual(config.column_fields, ())
+        self.assertEqual(imprint.column_fields(config), imprint.COLUMN_FIELDS)
+        self.assertEqual(imprint.column_fields(imprint.Config()), imprint.COLUMN_FIELDS)
+
+    def test_column_fields_are_added_before_the_description_and_taken_away(self):
+        self.project_file("[column fields]\nsource = dcterms:source\ntype =\n"
+                          "Doc-Type = dc:type\nowner = acme:owner\n")
+        config = imprint.load_config(self.data_file(), self.environ())
+        self.assertEqual(config.column_fields, (
+            ("source", "dcterms:source"), ("type", ""), ("doc-type", "dc:type"),
+            ("owner", "acme:owner")))
+        self.assertEqual(self.fields_in_force(config), [
+            ("unit", "qudt:hasUnit"), ("kind", "qudt:hasQuantityKind"),
+            ("source", "dcterms:source"), ("doc-type", "dc:type"), ("owner", "acme:owner"),
+            ("desc", "dc:description")])
+        source, doc_type, owner = imprint.column_fields(config)[2:5]
+        # The label is the vocabulary's; a key from none goes by its short name.
+        self.assertEqual((source.label, source.value_prefix), ("Source", ""))
+        self.assertEqual(owner.label, "owner")
+        # A key whose values are bundled terms stores them with their prefix.
+        self.assertEqual(doc_type.stored("Dataset"), "dcmitype:Dataset")
+        self.assertEqual(doc_type.shown("dcmitype:Dataset"), "Dataset")
+
+    def test_a_short_name_for_a_built_in_key_renames_the_field(self):
+        cases = [
+            ("u = qudt:hasUnit\n", ["u", "kind", "type", "desc"]),
+            ("unit =\nu = qudt:hasUnit\n", ["u", "kind", "type", "desc"]),
+            ("description = dc:description\nnote = dcterms:source\n",
+             ["unit", "kind", "type", "note", "description"]),
+            ("unit = qudt:hasUnit\n", ["unit", "kind", "type", "desc"]),
+            ("desc =\nnote = dcterms:source\n", ["unit", "kind", "type", "note"]),
+            ("unit =\nkind =\ntype =\ndesc =\n", []),
+        ]
+        for text, names in cases:
+            with self.subTest(text=text):
+                self.project_file("[column fields]\n" + text)
+                config = imprint.load_config(self.data_file(), self.environ())
+                fields = imprint.column_fields(config)
+                self.assertEqual([field.name for field in fields], names)
+                unit = [field for field in fields if field.key == "qudt:hasUnit"]
+                self.assertEqual([(field.label, field.value_prefix) for field in unit],
+                                 [("Unit", "unit")] * len(unit))
+        # A short name given to another key no longer stands for the built-in one.
+        self.project_file("[column fields]\nunit = dcterms:source\n")
+        config = imprint.load_config(self.data_file(), self.environ())
+        self.assertEqual(self.fields_in_force(config), [
+            ("kind", "qudt:hasQuantityKind"), ("type", "csvw:datatype"),
+            ("unit", "dcterms:source"), ("desc", "dc:description")])
+
+    def test_column_fields_of_every_level_are_joined_and_the_users_win(self):
+        self.project_file("[column fields]\nsource = dcterms:source\n"
+                          "method = dcterms:conformsTo\nkind =\nseen = dcterms:date\n")
+        self.user_file("[column fields]\nmine = dcterms:audience\nmethod =\n"
+                       "kind = qudt:hasQuantityKind\nwhen = dcterms:date\n")
+        config = imprint.load_config(self.data_file(), self.environ())
+        self.assertEqual(self.fields_in_force(config), [
+            ("unit", "qudt:hasUnit"), ("kind", "qudt:hasQuantityKind"),
+            ("type", "csvw:datatype"), ("mine", "dcterms:audience"),
+            ("when", "dcterms:date"), ("source", "dcterms:source"),
+            ("desc", "dc:description")])
+
+    def test_slips_in_the_column_fields_are_errors_that_name_the_file(self):
+        for text, expected in [
+            ("my field = dcterms:source\n", "'my field' in [column fields] cannot be a short name"),
+            ("9th = dcterms:source\n", "cannot be a short name"),
+            ("source = dcterms:so urce\n", "source in [column fields]: invalid key"),
+            ("source = dcterms:source\norigin = dcterms:source\n",
+             "source and origin in [column fields] are both names for dcterms:source"),
+        ]:
+            with self.subTest(text=text):
+                path = self.project_file("[column fields]\n" + text)
+                with self.assertRaises(ImprintError) as caught:
+                    imprint.load_config(self.data_file(), self.environ())
+                self.assertIn(expected, str(caught.exception))
+                self.assertIn(path, str(caught.exception))
+
+    def test_commands_know_the_configured_column_fields(self):
+        self.configured("[column fields]\nsource = dcterms:source\ntype =\n")
+        path = self.copy("sample.csv")
+        code, _, err = self.run_cli("column", path, "pressure", "source=Station log",
+                                    "unit=HectoPA")
+        self.assertEqual((code, err), (0, ""))
+        md = imprint.read(path)
+        self.assertEqual(md.get("dcterms:source", ("column", "pressure")), ["Station log"])
+        self.assertEqual(md.get("qudt:hasUnit", ("column", "pressure")), ["unit:HectoPA"])
+        # A short name that was taken away is not known; the key still is.
+        code, _, err = self.run_cli("column", path, "pressure", "type=decimal")
+        self.assertEqual(code, 2)
+        self.assertIn("use one of unit, kind, source, desc, or a full key", err)
+        self.assertEqual(self.run_cli("column", path, "pressure", "csvw:datatype=decimal")[0], 0)
+        code, out, _ = self.run_cli("columns", path)
+        lines = out.splitlines()
+        self.assertEqual(lines[0].split(), ["Column", "Unit", "Kind", "Source", "Description"])
+        pressure = [line for line in lines if line.startswith("pressure")]
+        self.assertEqual([line.split(None, 1)[1] for line in pressure],
+                         ["unit:HectoPA        Station log"])
+        self.assertEqual(lines[-1],
+                         "Also described with other keys (see imprint list): pressure")
+        code, out, _ = self.run_cli("columns", path, "--json")
+        described = {column["name"]: column for column in json.loads(out)["columns"]}
+        self.assertEqual(described["pressure"]["fields"],
+                         {"unit": ["unit:HectoPA"], "source": ["Station log"]})
+        self.assertEqual(described["pressure"]["other_keys"], ["csvw:datatype"])
+
+    def test_config_command_and_completion_show_the_configured_column_fields(self):
+        self.configured("[column fields]\nsource = dcterms:source\ntype =\n")
+        path = self.copy("sample.csv")
+        code, out, _ = self.run_cli("config")
+        self.assertEqual(out.splitlines()[-4:], [
+            "  column fields       unit = qudt:hasUnit",
+            "                      kind = qudt:hasQuantityKind",
+            "                      source = dcterms:source",
+            "                      desc = dc:description",
+        ])
+        doc = json.loads(self.run_cli("config", "--json")[1])
+        self.assertEqual(doc["column_fields"][2], {"name": "source", "key": "dcterms:source"})
+        self.assertEqual(len(doc["column_fields"]), 4)
+        parser = build_parser()
+        self.assertEqual(completion.complete_words(["column", path, "pressure", ""], parser),
+                         ["unit=", "kind=", "source=", "desc="])
+        # After an added field the values are as stored; it takes any text, so none here.
+        self.assertEqual(
+            completion.complete_words(["column", path, "pressure", "unit=HectoP"], parser)[0],
+            "unit=HectoPA")
+        self.assertEqual(
+            completion.complete_words(["column", path, "pressure", "source=St"], parser), [])
+
+    def test_config_command_with_every_column_field_taken_away(self):
+        self.configured("[column fields]\nunit =\nkind =\ntype =\ndesc =\n")
+        code, out, _ = self.run_cli("config")
+        self.assertEqual(out.splitlines()[-1], "  column fields       (none)")
+        path = self.copy("sample.csv")
+        code, out, _ = self.run_cli("columns", path)
+        self.assertEqual(out.splitlines()[0], "Column")
+
+    def test_window_logic_lists_the_configured_column_fields(self):
+        config = imprint.Config(column_fields=(("source", "dcterms:source"), ("type", "")))
+        editor = gui.MetadataEditor(usual=imprint.column_fields(config))
+        editor.load(self.copy("sample.csv"))
+        pressure = [column for column in editor.columns() if column.name == "pressure"][0]
+        self.assertEqual([prop.key for prop in pressure.properties()],
+                         ["qudt:hasUnit", "qudt:hasQuantityKind", "dcterms:source",
+                          "dc:description"])
+        self.assertEqual([prop.name(True) for prop in pressure.properties()],
+                         ["Unit", "Kind", "Source", "Description"])
+        editor.set_column_value("pressure", "dcterms:source", " Station log ")
+        editor.set_column_value("pressure", "qudt:hasUnit", "HectoPA")
+        self.assertEqual(editor.md.get("dcterms:source", ("column", "pressure")),
+                         ["Station log"])
+        self.assertEqual(editor.md.get("qudt:hasUnit", ("column", "pressure")),
+                         ["unit:HectoPA"])
+        # A field that was taken away is still shown when a file has it, as another key.
+        editor.add_in_columns("column[pressure].csvw:datatype", "decimal")
+        pressure = [column for column in editor.columns() if column.name == "pressure"][0]
+        self.assertEqual(pressure.other_keys, ("csvw:datatype",))
+        outline = dict((column.name, rows) for column, rows in editor.outline())
+        self.assertEqual([row.prop.key for row in outline["wind_speed"]][2], "dcterms:source")
 
     def test_a_broken_configuration_is_reported_not_raised(self):
         named = self.configured("[nosuch]\nx = 1\n")

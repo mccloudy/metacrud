@@ -211,6 +211,10 @@ short names = yes
 
 [values]
 split = ;
+
+[column fields]
+source = dcterms:source
+type =
 ```
 
 - `library`: one folder on each line, searched in that order, then the
@@ -220,6 +224,13 @@ split = ;
 - `short names`: whether the window's column views start with "Short names" ticked.
 - `split`: a separator `set` and `add` split values at, as if `--split` were
   typed each time; `--no-split` turns it off for one command.
+- `[column fields]`: the fields every column of a table is described by, in
+  the window's column views and by short name in `imprint column`. Each line
+  is a short name, then the key it is stored under; the built-in ones are
+  `unit`, `kind`, `type` and `desc`. A name with nothing after the `=` takes
+  a field away. Added fields are listed before the description. Taking a
+  field away removes nothing from a file: a value already stored is still
+  shown, and the key can still be typed in full.
 
 Up to three files are read. The user's wins over the project's, the project's
 over the system's, and a command-line option over all of them:
@@ -229,6 +240,9 @@ over the system's, and a command-line option over all of them:
 | user | `~/.config/imprint/imprint.conf` (or under `$XDG_CONFIG_HOME`) | `%APPDATA%\imprint\imprint.conf` |
 | project | the nearest `imprint.conf` in the file's folder or a folder above it | the same |
 | system | `/etc/imprint/imprint.conf` | `%PROGRAMDATA%\imprint\imprint.conf` |
+
+The column fields of all three levels are used together; where two files
+give the same short name, the user's wins.
 
 Library folders of all three levels are searched, the user's first, so
 sharing a set of templates can be as simple as putting an `imprint.conf`

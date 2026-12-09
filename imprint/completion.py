@@ -22,9 +22,10 @@ from __future__ import annotations
 import argparse
 import pkgutil
 import shlex
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
-from .columns import COLUMN_FIELDS, COLUMN_SCOPE, column_names
+from .columns import COLUMN_FIELDS, COLUMN_SCOPE, ColumnField, column_fields, column_names
+from .config import load_config
 from .guide import help_topics
 from .keys import known_keys, matching_keys
 from .model import ImprintError, Metadata, format_key, parse_key, split_scope
@@ -264,8 +265,18 @@ def _column_arguments(current: str, before: List[str]) -> List[str]:
     if "=" in current:
         return _column_values(current, before[0], before[1])
     given = [word.partition("=")[0] for word in before[2:]]
-    return _starting(current, [field.name + "=" for field in COLUMN_FIELDS
+    return _starting(current, [field.name + "=" for field in _usual_fields(before[0])
                                if field.name not in given])
+
+
+def _usual_fields(path: str) -> Sequence[ColumnField]:
+    """The usual fields of a column for a file, or the built-in ones when the
+    configuration cannot be read."""
+    try:
+        return column_fields(load_config(path))
+    except ImprintError:
+        # Someone in the middle of typing is not shown an error; the command will show it.
+        return COLUMN_FIELDS
 
 
 def _column_values(current: str, path: str, column: str) -> List[str]:
@@ -276,7 +287,7 @@ def _column_values(current: str, path: str, column: str) -> List[str]:
     """
     name, _, typed = current.partition("=")
     scope = (COLUMN_SCOPE, column)
-    for field in COLUMN_FIELDS:
+    for field in _usual_fields(path):
         if field.name == name:
             choices = value_choices(field.key, scope, _stored(path))
             short = [field.shown(choice.value) for choice in choices]

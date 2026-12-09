@@ -633,11 +633,32 @@ short names = yes
 
 [values]
 split = ;
+
+[column fields]
+source = dcterms:source
+type =
 ```
 
 `short names` says whether the window's column views start with "Short
 names" ticked. `split` gives `set` and `add` a separator to split values at,
 as if `--split ;` were typed each time; `--no-split` stores one value whole.
+
+`column fields` changes the fields every column of a table is described by,
+which are `unit`, `kind`, `type` and `desc` unless you say otherwise. Each
+line is a short name of your own, then the key it is stored under. With the
+lines above, the window's column views list `dcterms:source` for every
+column, and this works:
+
+```text
+imprint column weather.csv air_temp source="Station log"
+```
+
+A name with nothing after the `=` takes a field away: here `type` is no
+longer listed or known by that name. Nothing is removed from a file by this;
+a data type a file already has is still shown, and `csvw:datatype=decimal`
+can still be typed in full. The fields of all three files are used together;
+where two files give the same short name, yours wins.
+
 A setting imprint does not know is reported, so a misspelling is not
 overlooked. imprint never changes the file itself.
 

@@ -4,8 +4,9 @@ A CSV or TSV file has a header row that names its columns.  What is known
 about a column is stored as ordinary entries scoped to it, such as
 `column[air_temp].qudt:hasUnit = unit:DEG_C`.  This module reads the header
 row, gathers those entries into one description per column, and sets the
-keys of a column: the four usual fields by short names (COLUMN_FIELDS), any
-other key by its full name.
+keys of a column: the usual fields by short names, any other key by its full
+name.  The usual fields are the four of COLUMN_FIELDS unless the
+configuration adds to them or takes some away (column_fields).
 
 Nothing here refuses an unfamiliar column, unit or quantity kind: it is
 stored as typed, and the functions return notes for the user instead.  The
@@ -16,13 +17,15 @@ from __future__ import annotations
 import csv
 import io
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Dict, List, Mapping, Optional, Sequence, Tuple
 
+from .config import Config, load_config
 from .handlers.text import CsvHandler
-from .keys import closest_name, value_note
+from .keys import closest_name, describe_key, value_note
 from .model import Entry, ImprintError, Metadata, normalise_key
 from .registry import handler_for
+from .values import term_prefix
 
 # The kind of part a column is, as written in a key: column[NAME].
 COLUMN_SCOPE = "column"
@@ -66,7 +69,8 @@ class ColumnField:
         return [note] if note else []
 
 
-# In the order they are shown: the description is last because it is the longest.
+# The built-in usual fields, in the order they are shown: the description is
+# last because it is the longest.
 COLUMN_FIELDS: Tuple[ColumnField, ...] = (
     ColumnField("unit", "qudt:hasUnit", "Unit", "unit"),
     ColumnField("kind", "qudt:hasQuantityKind", "Kind", "quantitykind"),
@@ -79,7 +83,7 @@ COLUMN_FIELDS: Tuple[ColumnField, ...] = (
 class ColumnProperty:
     """One key of a column and the values stored under it.
 
-    `field` is set when the key is one of the four usual fields.
+    `field` is set when the key is one of the usual fields.
     """
     key: str
     values: Tuple[str, ...]
@@ -104,12 +108,14 @@ class ColumnDescription:
 
     `values` holds the stored values of each usual field by its short name,
     `others` those of the column's other keys by key.  `in_header` is False
-    for a described column the header row does not have.
+    for a described column the header row does not have.  `fields` are the
+    usual fields the description was made with.
     """
     name: str
     in_header: bool
     values: Mapping[str, Tuple[str, ...]]
     others: Mapping[str, Tuple[str, ...]]
+    fields: Tuple[ColumnField, ...] = COLUMN_FIELDS
 
     @property
     def other_keys(self) -> Tuple[str, ...]:
@@ -119,7 +125,7 @@ class ColumnDescription:
     def properties(self) -> List[ColumnProperty]:
         """Every key of the column: the usual fields first, set or not, then the others."""
         usual = [ColumnProperty(field.key, tuple(self.values.get(field.name, ())), field)
-                 for field in COLUMN_FIELDS]
+                 for field in self.fields]
         return usual + [ColumnProperty(key, tuple(values)) for key, values in self.others.items()]
 
     def text(self, field_name: str) -> str:
@@ -129,6 +135,42 @@ class ColumnDescription:
     def shown(self, field: ColumnField) -> str:
         """The values of a field in their short form on one line, or '' when it is not set."""
         return ", ".join(field.shown(value) for value in self.values.get(field.name, ()))
+
+
+def column_fields(config: Optional[Config] = None) -> Tuple[ColumnField, ...]:
+    """The usual fields of a column as the configuration has them.
+
+    The built-in four, less those the configuration takes away, with those it
+    adds placed before the description.  A short name it gives to the key of
+    a built-in field renames that field.  Without `config` the configuration
+    of the current folder is read.  Raises ImprintError if it cannot be read.
+    """
+    config = config or load_config()
+    names = _names_by_key(config.column_fields)
+    # A built-in field goes when its short name is taken away or given to another key.
+    mentioned = [name for name, _ in config.column_fields]
+    built_in = [replace(field, name=names.get(field.key, field.name))
+                for field in COLUMN_FIELDS if field.key in names or field.name not in mentioned]
+    added = [_added_field(name, key) for key, name in names.items()
+             if field_for_key(key) is None]
+    last = [field for field in built_in if field.key == COLUMN_FIELDS[-1].key]
+    return tuple([field for field in built_in if field not in last] + added + last)
+
+
+def _names_by_key(configured: Sequence[Tuple[str, str]]) -> Dict[str, str]:
+    """The short name each key is given; the first name given to a key keeps it."""
+    names: Dict[str, str] = {}
+    for name, key in configured:
+        if key:
+            names.setdefault(key, name)
+    return names
+
+
+def _added_field(name: str, key: str) -> ColumnField:
+    """A field the configuration adds: labelled as its vocabulary labels the key."""
+    known = describe_key(key)
+    label = known.label if known is not None and known.label else name
+    return ColumnField(name, key, label, term_prefix(key))
 
 
 def is_table(path: str) -> bool:
@@ -159,27 +201,33 @@ def column_names(path: str) -> List[str]:
     return _headings(handler.table_head(data, _HEADER_LIMIT), _delimiter(path), path)
 
 
-def describe_columns(md: Metadata, header: Sequence[str]) -> List[ColumnDescription]:
+def describe_columns(md: Metadata, header: Sequence[str],
+                     usual: Sequence[ColumnField] = COLUMN_FIELDS) -> List[ColumnDescription]:
     """One description per column: those of the header row in order, then any
-    described column that the header row does not have."""
+    described column that the header row does not have.
+
+    `usual` are the usual fields, as column_fields gives them."""
     described = {scope[1]: entries for scope, entries in md.by_scope()
                  if scope is not None and scope[0] == COLUMN_SCOPE}
     names = list(header) + [name for name in described if name not in header]
-    return [_description(name, name in header, described.get(name, [])) for name in names]
+    return [_description(name, name in header, described.get(name, []), tuple(usual))
+            for name in names]
 
 
 def set_column_fields(md: Metadata, name: str, fields: Mapping[str, str],
-                      header: Optional[Sequence[str]] = None) -> List[str]:
+                      header: Optional[Sequence[str]] = None,
+                      usual: Sequence[ColumnField] = COLUMN_FIELDS) -> List[str]:
     """Set keys of one column; an empty value removes the key.
 
     `fields` maps names to values.  A name is a short name of a usual field
-    (unit, kind, type, desc) or any full key, such as dcterms:source.  'DEG_C'
-    and 'unit:DEG_C' are the same unit.  Returns notes for the user: a unit or
-    quantity kind that is not bundled and, when `header` is given, a column
-    the header row does not have.  Everything is stored as typed all the same.
-    Raises ImprintError for a name that is neither, before changing anything.
+    (unit, kind, type, desc, unless `usual` says otherwise) or any full key,
+    such as dcterms:source.  'DEG_C' and 'unit:DEG_C' are the same unit.
+    Returns notes for the user: a unit or quantity kind that is not bundled
+    and, when `header` is given, a column the header row does not have.
+    Everything is stored as typed all the same.  Raises ImprintError for a
+    name that is neither, before changing anything.
     """
-    chosen = [(_field(field_name), value) for field_name, value in fields.items()]
+    chosen = [(_field(field_name, usual), value) for field_name, value in fields.items()]
     scope = (COLUMN_SCOPE, name)
     notes = []
     absent = column_note(name, header) if header is not None else None
@@ -195,18 +243,19 @@ def set_column_fields(md: Metadata, name: str, fields: Mapping[str, str],
     return notes
 
 
-def column_notes(md: Metadata, header: Sequence[str]) -> List[str]:
+def column_notes(md: Metadata, header: Sequence[str],
+                 usual: Sequence[ColumnField] = COLUMN_FIELDS) -> List[str]:
     """The notes for the columns of a file as they stand, each said once.
 
     A described column the header row does not have, and a unit or quantity
     kind that is not bundled.  An empty list means nothing looks like a slip.
     """
     notes: List[str] = []
-    for column in describe_columns(md, header):
+    for column in describe_columns(md, header, usual):
         absent = column_note(column.name, header)
         if absent:
             notes.append(absent)
-        for field in COLUMN_FIELDS:
+        for field in column.fields:
             for stored in column.values.get(field.name, ()):
                 notes.extend(field.notes(stored))
     return list(dict.fromkeys(notes))
@@ -223,35 +272,37 @@ def column_note(name: str, header: Sequence[str]) -> Optional[str]:
     return "%s is not a column in the header row; did you mean %s?" % (name, close)
 
 
-def field_for_key(key: str) -> Optional[ColumnField]:
+def field_for_key(key: str,
+                  usual: Sequence[ColumnField] = COLUMN_FIELDS) -> Optional[ColumnField]:
     """The usual field stored under a key, or None for any other key."""
-    for field in COLUMN_FIELDS:
+    for field in usual:
         if field.key == key:
             return field
     return None
 
 
-def _field(field_name: str) -> ColumnField:
+def _field(field_name: str, usual: Sequence[ColumnField]) -> ColumnField:
     """The field a name stands for: a usual one, or a full key holding plain values."""
-    for field in COLUMN_FIELDS:
+    for field in usual:
         if field.name == field_name:
             return field
     if ":" in field_name:
         key = normalise_key(field_name)
-        return field_for_key(key) or ColumnField(key, key, key, "")
+        return field_for_key(key, usual) or ColumnField(key, key, key, "")
     raise ImprintError("unknown column field %r: use one of %s, or a full key such as "
                        "dcterms:source"
-                       % (field_name, ", ".join(field.name for field in COLUMN_FIELDS)))
+                       % (field_name, ", ".join(field.name for field in usual)))
 
 
-def _description(name: str, in_header: bool, entries: List[Entry]) -> ColumnDescription:
+def _description(name: str, in_header: bool, entries: List[Entry],
+                 usual: Tuple[ColumnField, ...]) -> ColumnDescription:
     by_key: Dict[str, List[str]] = {}
     for entry in entries:
         by_key.setdefault(entry.key, []).append(entry.value)
     values = {field.name: tuple(by_key.pop(field.key))
-              for field in COLUMN_FIELDS if field.key in by_key}
+              for field in usual if field.key in by_key}
     others = {key: tuple(found) for key, found in by_key.items()}
-    return ColumnDescription(name, in_header, values, others)
+    return ColumnDescription(name, in_header, values, others, usual)
 
 
 def _delimiter(path: str) -> str:
