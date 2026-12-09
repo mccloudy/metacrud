@@ -213,6 +213,13 @@ class KeyCompleter:
         """The text the list of choices should match: what was typed before stepping began."""
         return self.typed if self.stepping(text) else text
 
+    def pick(self, text: str, key: str) -> None:
+        """Note a key put in the box from the list, so the list stays as it was shown."""
+        typed = self.listing_text(text)
+        if not (self.stepping(text) and key in self.matches):
+            self.matches = (key,)
+        self.typed, self.index = typed, self.matches.index(key)
+
 
 def _missing_tk_message() -> str:
     if sys.platform.startswith("linux"):

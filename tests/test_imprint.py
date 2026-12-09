@@ -5143,8 +5143,11 @@ class WindowLogicTests(Base):
 
     def click(self, tree, row):
         """One click on a row of a list: select it as the click would, then let go."""
+        tree.see(row)
+        tree.update()
+        left, top, width, height = tree.bbox(row)
         tree.selection_set(row)
-        tree.event_generate("<ButtonRelease-1>", x=5, y=5)
+        tree.event_generate("<ButtonRelease-1>", x=left + width // 2, y=top + height // 2)
         tree.update()
 
     def double_click(self, tree, row):
@@ -5186,14 +5189,24 @@ class WindowLogicTests(Base):
                               ("dc", True), ("column[a].t", True)]:
             with self.subTest(typed=typed):
                 self.assertEqual(gui.groups_start_open(typed), opened)
-        # A double click in the key list picks the key; one click only selects it,
-        # and a group heading picks nothing.
+        # One click in the key list puts the key in the box and leaves the list
+        # as it was, to choose again from; a group heading picks nothing.
+        dialog.key_var.set("column[air_temp].has")
+        rows = [row for row in dialog.key_list.get_children()]
+        listed = self.listed_keys(dialog)
+        self.assertGreater(len(listed), 1)
+        self.click(dialog.key_list, rows[0])
+        self.double_click(dialog.key_list, rows[0])
+        self.assertEqual(dialog.key_var.get(), "column[air_temp].has")
+        for key in (listed[1], listed[0]):
+            row = [row for row, choice in dialog.listed.items() if choice.key == key][0]
+            self.click(dialog.key_list, row)
+            self.assertEqual(dialog.key_var.get(), "column[air_temp]." + key)
+            self.assertEqual(self.listed_keys(dialog), listed)
+            self.assertEqual(dialog.key_list.selection(), (row,))
+        # Typing lists afresh, and a double click picks as well.
         dialog.key_var.set("column[air_temp].hasUnit")
         rows = [row for row in dialog.key_list.get_children()]
-        self.double_click(dialog.key_list, rows[0])
-        self.assertEqual(dialog.key_var.get(), "column[air_temp].hasUnit")
-        self.click(dialog.key_list, dialog.key_list.get_children(rows[0])[0])
-        self.assertEqual(dialog.key_var.get(), "column[air_temp].hasUnit")
         self.double_click(dialog.key_list, dialog.key_list.get_children(rows[0])[0])
         self.assertEqual(dialog.key_var.get(), "column[air_temp].qudt:hasUnit")
         dialog.update()

@@ -114,10 +114,11 @@ it holds one value or several. Press Tab to finish a half-typed key, as in a
 terminal: `dc:cre` becomes `dc:creator`. When several keys still match,
 pressing Tab again steps through them one by one, and round again after the
 last. If nothing matches, the bell sounds. Tab never leaves the Key box; press
-Enter there to go on to the Value box. The Down arrow moves into the list, and
-Enter or a double click picks a key, so a field can be added without typing
-its name. A long explanation of a key is cut after its first sentences and
-ends in "…"; rest the mouse on it to read the whole of it.
+Enter there to go on to the Value box. One click on a key in the list puts it
+in the Key box and goes nowhere else, so another can be clicked instead. The
+Down arrow moves into the list; Enter or a double click takes the key and goes
+on to the Value box. A long explanation of a key is cut after its first
+sentences and ends in "…"; rest the mouse on it to read the whole of it.
 
 Some keys take their value from a list: the unit and the kind of quantity, the
 data type of a column, and the document type (`dc:type`). For those the dialog

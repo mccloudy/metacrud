@@ -173,6 +173,7 @@ class EntryDialog(Dialog):
         scroll.grid(row=0, column=1, sticky="ns")
         self.key_list.bind("<<TreeviewSelect>>", lambda e: self._describe_selected())
         self.key_list.bind("<Return>", lambda e: self._pick())
+        self.key_list.bind("<ButtonRelease-1>", lambda e: self._clicked(e.y))
         self.key_list.bind("<Double-1>", lambda e: self._double_clicked())
 
     def _build_value_rows(self, value: str) -> None:
@@ -215,6 +216,10 @@ class EntryDialog(Dialog):
         self._describe(key_description(self.key_var.get(), self.choices, self.config))
         self._offer_values()
         if self.choices is None:
+            return
+        if self.listed and self.completer.stepping(self.key_var.get()):
+            # A match or a picked key: the list is the same, with its groups as opened.
+            self._show_in_list(self.key_var.get())
             return
         self.key_list.delete(*self.key_list.get_children())
         self.listed = {}
@@ -276,6 +281,12 @@ class EntryDialog(Dialog):
             self.key_list.see(first)
         return "break"
 
+    def _clicked(self, y: int) -> None:
+        """One click on a key puts it in the key box; the cursor goes nowhere else."""
+        choice = self.listed.get(self.key_list.identify_row(y))
+        if choice is not None:
+            self._take(choice)
+
     def _double_clicked(self) -> Optional[str]:
         """A double click picks a key; on a group it is left to open or close it."""
         if self._selected_choice() is None:
@@ -286,9 +297,15 @@ class EntryDialog(Dialog):
         """Put the key selected in the list into the key box, ready for its value."""
         choice = self._selected_choice()
         if choice is not None:
-            self.key_var.set(picked_key(self.key_var.get(), choice))
+            self._take(choice)
             self.text.focus_set()
         return "break"
+
+    def _take(self, choice: KeyChoice) -> None:
+        """Put a listed key into the key box, leaving the list as it is shown."""
+        key = picked_key(self.key_var.get(), choice)
+        self.completer.pick(self.key_var.get(), key)
+        self.key_var.set(key)
 
     def _describe(self, text: str) -> None:
         """Show a description under the key box, cut short if it is long."""
