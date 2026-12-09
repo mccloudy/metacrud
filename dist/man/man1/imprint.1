@@ -6,9 +6,9 @@ imprint \- embed key\-value metadata inside files
 .br
 \fBimprint get\fR FILE KEY
 .br
-\fBimprint set\fR [\-\-backup] [\-\-prefix NAME=IRI] [\-\-split TEXT] FILE KEY=VALUE ...
+\fBimprint set\fR [\-\-backup] [\-\-prefix NAME=IRI] [\-\-split TEXT] [\-\-no\-split] FILE KEY=VALUE ...
 .br
-\fBimprint add\fR [\-\-backup] [\-\-prefix NAME=IRI] [\-\-split TEXT] FILE KEY=VALUE ...
+\fBimprint add\fR [\-\-backup] [\-\-prefix NAME=IRI] [\-\-split TEXT] [\-\-no\-split] FILE KEY=VALUE ...
 .br
 \fBimprint delete\fR [\-\-backup] FILE KEY ...
 .br
@@ -25,6 +25,10 @@ imprint \- embed key\-value metadata inside files
 \fBimprint copy\fR [\-\-backup] SOURCE TARGET
 .br
 \fBimprint export\fR [\-\-format turtle|json|lines] FILE
+.br
+\fBimprint templates\fR [\-\-json] [FILE]
+.br
+\fBimprint config\fR [\-\-json] [FILE]
 .br
 \fBimprint formats\fR
 .br
@@ -71,10 +75,10 @@ Show each entry on one line, with its part written in front of the key.
 Output JSON.
 .TP
 \fB\-\-template [NAME]\fR
-Also show the fields of a template that the file lacks; NAME is a template file or a built\-in name (default: dublin\-core).
+Also show the fields of a template that the file lacks; NAME is a template file or a name listed by 'imprint templates' (default: the configured one, else dublin\-core).
 .SS "imprint get FILE KEY"
 Print the value(s) of one key.
-.SS "imprint set [\-\-backup] [\-\-prefix NAME=IRI] [\-\-split TEXT] FILE KEY=VALUE ..."
+.SS "imprint set [\-\-backup] [\-\-prefix NAME=IRI] [\-\-split TEXT] [\-\-no\-split] FILE KEY=VALUE ..."
 Create or replace keys.
 .PP
 .TP
@@ -86,7 +90,10 @@ Declare a namespace prefix first.
 .TP
 \fB\-\-split TEXT\fR
 Split each VALUE into several values at TEXT, so that \-\-split , stores keywords=sales,finance as two values; a key that holds one value, such as title, is not split.
-.SS "imprint add [\-\-backup] [\-\-prefix NAME=IRI] [\-\-split TEXT] FILE KEY=VALUE ..."
+.TP
+\fB\-\-no\-split\fR
+Store each VALUE whole, whatever separator the configuration sets.
+.SS "imprint add [\-\-backup] [\-\-prefix NAME=IRI] [\-\-split TEXT] [\-\-no\-split] FILE KEY=VALUE ..."
 Append a further value to keys.
 .PP
 .TP
@@ -98,6 +105,9 @@ Declare a namespace prefix first.
 .TP
 \fB\-\-split TEXT\fR
 Split each VALUE into several values at TEXT, so that \-\-split , stores keywords=sales,finance as two values; a key that holds one value, such as title, is not split.
+.TP
+\fB\-\-no\-split\fR
+Store each VALUE whole, whatever separator the configuration sets.
 .SS "imprint delete [\-\-backup] FILE KEY ..."
 Remove keys.
 Also typed as \fBimprint rm\fR.
@@ -140,7 +150,7 @@ Write a template's suggested values for the fields a file lacks.
 Keep the original as FILE.bak.
 .TP
 \fB\-\-template NAME\fR
-A template file or a built\-in name (default: dublin\-core).
+A template file or a name listed by 'imprint templates' (default: the configured one, else dublin\-core).
 .SS "imprint copy [\-\-backup] SOURCE TARGET"
 Copy metadata from one file to another.
 .PP
@@ -153,6 +163,18 @@ Convert metadata to Turtle, JSON or plain lines.
 .TP
 \fB\-\-format turtle|json|lines\fR
 The form to write (default: turtle).
+.SS "imprint templates [\-\-json] [FILE]"
+List the templates that can be used by name, and where each comes from.
+.PP
+.TP
+\fB\-\-json\fR
+Output JSON.
+.SS "imprint config [\-\-json] [FILE]"
+Show the configuration files and the settings in force.
+.PP
+.TP
+\fB\-\-json\fR
+Output JSON.
 .SS "imprint formats"
 List supported file formats.
 .SS "imprint terms [\-\-kind NAME] [\-\-json] [\-\-ucum\-licence] [PREFIX] [SEARCH]"
@@ -172,7 +194,7 @@ Open the metadata window.
 .PP
 .TP
 \fB\-\-template NAME\fR
-Show the fields of this template instead of the built\-in dublin\-core; a template file or a built\-in name.
+Show the fields of this template instead of the default; a template file or a name listed by 'imprint templates'.
 .TP
 \fB\-\-debug\fR
 Print step timings, to find out where the window is slow.

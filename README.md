@@ -46,6 +46,8 @@ imprint columns FILE [--json]         the columns of a table and their descripti
 imprint prefix FILE [NAME=IRI ...]    list or declare prefixes
 imprint copy   SOURCE TARGET          copy metadata between files, any formats
 imprint export FILE --format turtle   Turtle, json or lines
+imprint templates [FILE]              the templates that can be used by name, and their folders
+imprint config [FILE]                 the configuration files and the settings in force
 imprint formats                       supported formats
 imprint terms  [PREFIX [SEARCH]]      the bundled vocabularies, the terms of one, or a search
 imprint gui    [FILE]                 open the window
@@ -187,6 +189,57 @@ imprint apply data.csv --template team.template
 
 `apply` never replaces a value the file already has and never writes a blank.
 The window's "Apply suggestions" button does the same, and takes effect on Save.
+
+### A template library and `imprint.conf`
+
+A team keeps its templates in a folder (on the machine, on a shared drive or in
+a checked-out repository) and tells imprint where it is, once. A template in
+such a library is a file `NAME.template` and is used by name:
+`--template team`. imprint never fetches templates from the internet.
+
+The folder is named in a configuration file, `imprint.conf`:
+
+```
+[templates]
+library =
+    ~/imprint-templates
+    //server/share/team-templates
+default = team
+
+[window]
+short names = yes
+
+[values]
+split = ;
+```
+
+- `library`: one folder on each line, searched in that order, then the
+  built-in template. A relative folder is beside the `imprint.conf` naming it.
+  A library template named `dublin-core` replaces the built-in one.
+- `default`: the template used when none is named, in the window too.
+- `short names`: whether the window's column views start with "Short names" ticked.
+- `split`: a separator `set` and `add` split values at, as if `--split` were
+  typed each time; `--no-split` turns it off for one command.
+
+Up to three files are read. The user's wins over the project's, the project's
+over the system's, and a command-line option over all of them:
+
+| Level | Linux | Windows |
+|---|---|---|
+| user | `~/.config/imprint/imprint.conf` (or under `$XDG_CONFIG_HOME`) | `%APPDATA%\imprint\imprint.conf` |
+| project | the nearest `imprint.conf` in the file's folder or a folder above it | the same |
+| system | `/etc/imprint/imprint.conf` | `%PROGRAMDATA%\imprint\imprint.conf` |
+
+Library folders of all three levels are searched, the user's first, so
+sharing a set of templates can be as simple as putting an `imprint.conf`
+with `library = templates` and that folder at the top of a shared drive or
+repository. `IMPRINT_CONFIG` names one file to read in place of the three;
+`IMPRINT_TEMPLATES` adds library folders that are searched first.
+
+`imprint templates` lists the names that can be used and the folder each comes
+from; `imprint config` shows which files were looked for and the settings in
+force. A setting imprint does not know is an error naming the file. imprint
+only reads these files; it never writes them.
 
 ## Looking up terms
 

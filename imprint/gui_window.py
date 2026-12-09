@@ -463,8 +463,11 @@ class App(tk.Tk):
     an outline of the columns with their keys beneath, and a form of boxes.
     """
 
-    def __init__(self, path: Optional[str], timer: StepTimer, template: Template):
+    def __init__(self, path: Optional[str], timer: StepTimer, template: Template,
+                 short_names: bool = False):
         super().__init__()
+        # Where the "Short names" switch starts; the configuration says.
+        self.short_names = short_names
         self.title(WINDOW_TITLE)
         self.geometry("760x460")
         self.minsize(520, 300)
@@ -494,7 +497,7 @@ class App(tk.Tk):
         self.view = tk.StringVar(value=VIEW_ENTRIES)
         self.shown_view = VIEW_ENTRIES
         # Off: the column views show keys and values as stored.  On: by label, without prefixes.
-        self.short = tk.BooleanVar(value=False)
+        self.short = tk.BooleanVar(value=self.short_names)
         self.view_bar = ttk.Frame(self)
         ttk.Label(self.view_bar, text="View:").pack(side="left")
         for name, label in VIEWS:
@@ -798,10 +801,11 @@ def _missing_hint(field: TemplateField) -> str:
     return "(not set; suggested: %s)" % field.suggestion.replace("\n", " / ")
 
 
-def run(path: Optional[str], timer: StepTimer, template: Template) -> int:
+def run(path: Optional[str], timer: StepTimer, template: Template,
+        short_names: bool = False) -> int:
     """Show the window and wait until it is closed. Returns the exit status."""
     try:
-        app = App(path, timer, template)
+        app = App(path, timer, template, short_names)
     except tk.TclError as exc:
         print("imprint: cannot open a window (%s)" % exc, file=sys.stderr)
         return 3

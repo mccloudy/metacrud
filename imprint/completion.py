@@ -13,7 +13,7 @@ so the three shells offer the same things.
     column                  the table's columns, then unit= kind= type= desc=,
                             and after unit=, kind= or type= their values
     terms, help, completion their vocabularies, topics and shells
-    --template, --format    built-in template names, the formats
+    --template, --format    template names, the formats
 
 Where nothing is offered the shell falls back to file names.
 """
@@ -165,12 +165,21 @@ def _option(parser: argparse.ArgumentParser, word: str) -> Optional[argparse.Act
 
 
 def _option_values(option: argparse.Action) -> List[str]:
-    """What can follow an option: its fixed choices, or the built-in template names."""
+    """What can follow an option: its fixed choices, or the names of the templates."""
     if option.choices:
         return list(option.choices)
     if option.dest == "template":
-        return template_names()
+        return _template_names()
     return []
+
+
+def _template_names() -> List[str]:
+    """The template names, or none when the configuration cannot be read."""
+    try:
+        return template_names()
+    except ImprintError:
+        # Someone in the middle of typing is not shown an error; the command will show it.
+        return []
 
 
 def _positionals(parser: argparse.ArgumentParser, words: List[str]) -> List[str]:

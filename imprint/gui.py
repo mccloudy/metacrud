@@ -19,6 +19,7 @@ from .keys import KeyChoice, complete_key, describe_key, known_keys, matching_ke
     near_miss_note
 from .model import ImprintError, Metadata, parse_key, format_key, split_scope
 from .registry import write, handler_for
+from .config import load_config
 from .template import Template, TemplateField, load_template
 from .values import ValueChoice, matching_values, value_choices
 
@@ -443,11 +444,13 @@ def main(path: Optional[str] = None, debug: bool = False,
          template: Optional[str] = None) -> int:
     """Open the window, on a file if one is given. Returns the exit status.
 
-    template is a template file or a built-in name; the default is the built-in
-    standard fields.  Raises ImprintError if it cannot be loaded.
+    template is a template file or the name of a library or built-in template;
+    the default is the one the configuration names, else the built-in standard
+    fields.  Raises ImprintError if it or the configuration cannot be loaded.
     """
     timer = StepTimer(debug or bool(os.environ.get("IMPRINT_DEBUG")))
-    fields = load_template(template)
+    config = load_config(path)
+    fields = load_template(template, config)
     try:
         # Imported here because Tkinter is optional: the command line works without it.
         from . import gui_window
@@ -455,4 +458,4 @@ def main(path: Optional[str] = None, debug: bool = False,
         print("imprint: " + _missing_tk_message(), file=sys.stderr)
         return 3
     timer.log("tkinter imported")
-    return gui_window.run(path, timer, fields)
+    return gui_window.run(path, timer, fields, config.short_names)

@@ -573,8 +573,73 @@ Not set (template starter.template):
   dc:date
 ```
 
-Keep the template somewhere the whole team can reach, and give its path with
-`--template`.
+### A template library
+
+Typing a path each time is tiresome. Put your templates in a folder, tell
+imprint about the folder once, and use them by name. A template in such a
+library is a file called `NAME.template`:
+
+```text
+imprint list weather.csv --template team
+```
+
+You tell imprint in a small file called `imprint.conf`:
+
+```text
+[templates]
+library =
+    ~/imprint-templates
+    //server/share/team-templates
+default = team
+```
+
+Each line under `library` is a folder; they are searched in that order, then
+the built-in template. A folder written without its full path is beside the
+`imprint.conf` that names it. `default` is the template used when none is
+named, on the command line and in the window. A library template called
+`dublin-core` is used in place of the built-in one. Nothing is ever fetched
+from the internet: a library is a folder, on this machine or a shared drive.
+
+imprint reads up to three such files, as many programs do:
+
+| Whose | Linux | Windows |
+|---|---|---|
+| yours | `~/.config/imprint/imprint.conf` | `%APPDATA%\imprint\imprint.conf` |
+| the project's | `imprint.conf` in the file's folder, or one above | the same |
+| the system's | `/etc/imprint/imprint.conf` | `%PROGRAMDATA%\imprint\imprint.conf` |
+
+Your file wins over the project's, and the project's over the system's. An
+option typed on the command line wins over all three. The library folders of
+all three are searched, yours first.
+
+Two commands show what is in force:
+
+```text
+imprint templates     the templates you can use by name, and their folders
+imprint config        the files that were looked for, and the settings
+```
+
+Two settings in the environment are for scripts: `IMPRINT_CONFIG` names one
+file to read in place of the three, and `IMPRINT_TEMPLATES` adds library
+folders that are searched first.
+
+### Other settings
+
+`imprint.conf` can also hold these:
+
+```text
+[window]
+short names = yes
+
+[values]
+split = ;
+```
+
+`short names` says whether the window's column views start with "Short
+names" ticked. `split` gives `set` and `add` a separator to split values at,
+as if `--split ;` were typed each time; `--no-split` stores one value whole.
+A setting imprint does not know is reported, so a misspelling is not
+overlooked. imprint never changes the file itself.
 
 ## 9. Where the information is kept
 
@@ -652,7 +717,7 @@ Any other name without a prefix is stored as `imprint:name`.
 - The same key several times means several values. `dc:title`,
   `dc:description` and `dc:rights` hold one.
 - `set` and `add` take `--split TEXT`, which splits each value into several
-  at TEXT. Nothing is split without it.
+  at TEXT. Nothing is split without it, unless `imprint.conf` sets `split`.
 - Where facts are written as lines (in a text file's block, in a template, in
   `export --format lines`), a line break inside a value is written `\n`, a
   carriage return `\r` and a backslash `\\`.
@@ -688,6 +753,8 @@ imprint copy   SOURCE TARGET              copy from one file to another
 imprint export FILE [--format turtle|json|lines]
 imprint terms  [PREFIX [SEARCH]]          look up vocabulary terms
 imprint terms  unit --kind NAME           the units of one quantity kind
+imprint templates                         the templates usable by name
+imprint config                            the configuration in force
 imprint formats                           the kinds of file supported
 imprint gui    [FILE]                     the window
 imprint help   [TOPIC]                    this guide, examples, a template
