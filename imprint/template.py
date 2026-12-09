@@ -207,24 +207,34 @@ def load_template(name_or_path: Optional[str] = None,
     """
     config = config or load_config()
     name = name_or_path or config.default_template or DEFAULT_TEMPLATE
+    # Set when the name was not asked for here but comes from a configuration file.
+    named_in = None if name_or_path else config.default_template_file
     in_library = _library_file(name, config)
     if in_library:
-        return Template.from_lines(name, _template_lines(in_library, name, config))
+        return Template.from_lines(name, _template_lines(in_library, name, config, named_in))
     if name in _BUILT_IN:
         return Template.from_lines(name, _BUILT_IN[name])
-    return Template.from_lines(os.path.basename(name), _template_lines(name, name, config))
+    return Template.from_lines(os.path.basename(name),
+                               _template_lines(name, name, config, named_in))
 
 
-def _template_lines(path: str, name: str, config: Config) -> List[str]:
+def _template_lines(path: str, name: str, config: Config,
+                    named_in: Optional[str]) -> List[str]:
     try:
         with open(path, encoding="utf-8-sig") as handle:
             return handle.read().splitlines()
     except FileNotFoundError:
-        raise ImprintError(
-            "no template %r: give the path of a template file, or one of the names: %s"
-            % (name, ", ".join(template_names(config))))
+        raise ImprintError(_no_template_message(name, config, named_in))
     except (OSError, UnicodeDecodeError) as exc:
         raise ImprintError("cannot read template %s: %s" % (path, exc))
+
+
+def _no_template_message(name: str, config: Config, named_in: Optional[str]) -> str:
+    """What to tell someone whose template does not exist, and where the name came from."""
+    if named_in is not None:
+        return "%s: default template %r not found" % (named_in, name)
+    return ("no template %r: give the path of a template file, or one of the names: %s"
+            % (name, ", ".join(template_names(config))))
 
 
 def _library_file(name: str, config: Config) -> Optional[str]:

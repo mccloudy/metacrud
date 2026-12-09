@@ -78,7 +78,8 @@ class Config:
     """The settings in force, after every configuration file has had its say.
 
     `libraries` are the template library folders in the order they are
-    searched.  `default_template` is None when no file names one, `split`
+    searched.  `default_template` is None when no file names one, and
+    `default_template_file` is the file that names it.  `split` is None
     when values are not to be split.  `column_fields` holds what the files
     say about the usual fields of a column, as (short name, key) pairs in the
     order they are written, the winning file's first; a blank key takes the
@@ -88,6 +89,7 @@ class Config:
 
     libraries: Tuple[str, ...] = ()
     default_template: Optional[str] = None
+    default_template_file: Optional[str] = None
     short_names: bool = False
     split: Optional[str] = None
     column_fields: Tuple[Tuple[str, str], ...] = ()
@@ -163,6 +165,7 @@ class _Merged:
         return Config(
             libraries=tuple(dict.fromkeys(self.libraries)),
             default_template=self.single.get(("templates", "default")) or None,
+            default_template_file=self.origin.get(("templates", "default")),
             short_names=self._switch(("window", "short names")),
             split=_unquoted(self.single.get(("values", "split"), "")) or None,
             column_fields=tuple(self.column_fields.items()),

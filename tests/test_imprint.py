@@ -1491,6 +1491,26 @@ class ConfigTests(Base):
         self.assertEqual(load_template(None, config).name, "report")
         self.assertEqual(load_template("dublin-core", config).name, "dublin-core")
 
+    def test_a_default_template_that_does_not_exist_names_the_file_that_set_it(self):
+        self.library()
+        project = self.project_file("[templates]\nlibrary = ../library\ndefault = team\n")
+        config = imprint.load_config(self.data_file(), self.environ())
+        self.assertEqual(config.default_template_file, project)
+        with self.assertRaises(ImprintError) as caught:
+            load_template(None, config)
+        self.assertEqual(str(caught.exception),
+                         "%s: default template 'team' not found" % project)
+        # A name asked for directly did not come from the file, so the file is not blamed.
+        with self.assertRaises(ImprintError) as caught:
+            load_template("nosuch", config)
+        self.assertNotIn(project, str(caught.exception))
+        self.assertEqual(load_template("report", config).name, "report")
+        # The user's file wins, so it is the one named.
+        user = self.user_file("[templates]\ndefault = mine\n")
+        config = imprint.load_config(self.data_file(), self.environ())
+        self.assertEqual(config.default_template_file, user)
+        self.assertIsNone(imprint.Config(default_template="x").default_template_file)
+
     def configured(self, text):
         """Make the test folder a project with this configuration and a library; patch the
         environment so the commands read it."""
