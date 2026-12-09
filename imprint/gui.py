@@ -19,13 +19,18 @@ from .keys import KeyChoice, complete_key, describe_key, known_keys, matching_ke
     near_miss_note
 from .model import ImprintError, Metadata, parse_key, format_key, split_scope
 from .registry import write, handler_for
-from .config import load_config
-from .template import Template, TemplateField, load_template
+from .config import Config, load_config
+from .template import (Template, TemplateField, combine_templates, load_template,
+                       load_templates, template_names)
 from .values import ValueChoice, matching_values, value_choices
 
 WINDOW_TITLE = "File metadata"
 # Row ids of template fields the file lacks; stored entries use their index.
 MISSING_ROW = "missing:"
+# Row ids of the headings in the table of entries, shown when several templates apply.
+HEADING_ROW = "heading:"
+# The heading over the entries that no template lists.
+OTHER_HEADING = "Other"
 # The ways the window shows a file: a name and the words on its button.  The
 # first suits every file; the others are for the columns of a table.
 VIEW_ENTRIES = "entries"
@@ -225,14 +230,19 @@ class StepTimer:
 class MetadataEditor:
     """What the window is editing: the open file, its metadata and unsaved changes.
 
-    The template decides which fields are shown as not yet set.  `usual` are
-    the fields listed for every column of a table; the default is the
-    built-in four.
+    The template decides which fields are shown as not yet set; it may be
+    several combined, and use_templates changes which.  `usual` are the
+    fields listed for every column of a table; the default is the built-in
+    four.  `config` says which templates there are to choose from.
     """
 
     def __init__(self, template: Optional[Template] = None,
-                 usual: Sequence[ColumnField] = COLUMN_FIELDS) -> None:
-        self.template = template or load_template()
+                 usual: Sequence[ColumnField] = COLUMN_FIELDS,
+                 config: Optional[Config] = None) -> None:
+        self.config = config or load_config()
+        self.template = template or load_template(None, self.config)
+        # Every template that has been in use, so one given as a file can be chosen again.
+        self.held: Dict[str, Template] = {part.name: part for part in self.template.parts}
         self.usual = tuple(usual)
         self.path: Optional[str] = None
         self.md = Metadata()
@@ -291,6 +301,55 @@ class MetadataEditor:
         if not self.path:
             return []
         return self.template.missing(self.md)
+
+    def template_choices(self) -> List[Tuple[str, bool]]:
+        """The templates to choose from, each with whether it is in use.
+
+        Those in use come first, in the order they apply; then the others
+        that have been in use or can be used by name.
+        """
+        chosen = [part.name for part in self.template.parts]
+        others = sorted(set(self.held) | set(template_names(self.config)))
+        return ([(name, True) for name in chosen]
+                + [(name, False) for name in others if name not in chosen])
+
+    def use_templates(self, names: Sequence[str]) -> None:
+        """Use these templates, in this order, in place of those in use.
+
+        Raises ImprintError and keeps the templates in use if one cannot be
+        loaded, if two cannot be combined, or if none is named.
+        """
+        parts = [self.held.get(name) or load_template(name, self.config) for name in names]
+        self.template = combine_templates(parts)
+        self.held.update((part.name, part) for part in parts)
+
+    def sections(self) -> List[Tuple[str, List[str]]]:
+        """The rows of the table of entries, under headings when several templates apply.
+
+        Each pair is a heading and the ids of the rows beneath it: the stored
+        entries a template lists, then its fields the file lacks.  Entries no
+        template lists come last, under OTHER_HEADING.  With one template
+        there is one pair, whose heading is "": the entries, then the fields
+        the file lacks.
+        """
+        entries = [str(index) for index in range(len(self.md.entries))]
+        missing = self.missing_fields()
+        headed = self.template.sections()
+        if len(headed) < 2:
+            return [("", entries + [MISSING_ROW + str(n) for n in range(len(missing))])]
+        found = [(title, self._section_rows(fields, missing)) for title, fields in headed]
+        placed = [row for _, rows in found for row in rows]
+        other = [row for row in entries if row not in placed]
+        return found + ([(OTHER_HEADING, other)] if other else [])
+
+    def _section_rows(self, fields: List[TemplateField],
+                      missing: List[TemplateField]) -> List[str]:
+        """The row ids of one template's fields: its stored entries, then those not set."""
+        listed = [(field.scope, field.key) for field in fields]
+        stored = [str(index) for index, entry in enumerate(self.md.entries)
+                  if (entry.scope, entry.key) in listed]
+        return stored + [MISSING_ROW + str(number) for number, field in enumerate(missing)
+                         if field in fields]
 
     def key_choices(self) -> List[KeyChoice]:
         """The keys to offer when one is added: the template's, the known ones, the file's."""
@@ -444,16 +503,17 @@ class MetadataEditor:
 
 
 def main(path: Optional[str] = None, debug: bool = False,
-         template: Optional[str] = None) -> int:
+         templates: Sequence[str] = (), include_default: bool = True) -> int:
     """Open the window, on a file if one is given. Returns the exit status.
 
-    template is a template file or the name of a library or built-in template;
-    the default is the one the configuration names, else the built-in standard
-    fields.  Raises ImprintError if it or the configuration cannot be loaded.
+    templates are template files or names of library or built-in templates,
+    used besides the default ones (those the configuration names, else the
+    built-in standard fields) unless include_default is False.  Raises
+    ImprintError if one of them or the configuration cannot be loaded.
     """
     timer = StepTimer(debug or bool(os.environ.get("IMPRINT_DEBUG")))
     config = load_config(path)
-    fields = load_template(template, config)
+    fields = load_templates(templates, config, include_default)
     try:
         # Imported here because Tkinter is optional: the command line works without it.
         from . import gui_window
@@ -461,4 +521,5 @@ def main(path: Optional[str] = None, debug: bool = False,
         print("imprint: " + _missing_tk_message(), file=sys.stderr)
         return 3
     timer.log("tkinter imported")
-    return gui_window.run(path, timer, fields, config.short_names, column_fields(config))
+    return gui_window.run(path, timer, fields, config.short_names, column_fields(config),
+                          config)

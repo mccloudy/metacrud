@@ -13,7 +13,7 @@ from .model import (Metadata, Entry, ImprintError, parse_key, format_key, format
                     split_values)
 from .registry import handler_for, read, write, supported_formats
 from .template import (Template, TemplateField, TemplateSource, available_templates,
-                       load_template, template_names)
+                       combine_templates, load_template, load_templates, template_names)
 from .config import Config, ConfigFile, load_config
 from .vocabulary import (PartLicence, Term, Vocabulary, find_term, load_vocabulary, ucum_licence_text,
                          vocabulary_names)
@@ -30,7 +30,8 @@ __all__ = [
     "Metadata", "Entry", "ImprintError", "parse_key", "format_key", "format_scope",
     "split_values",
     "handler_for", "read", "write", "supported_formats",
-    "Template", "TemplateField", "load_template", "TemplateSource", "available_templates",
+    "Template", "TemplateField", "load_template", "load_templates",
+    "combine_templates", "TemplateSource", "available_templates",
     "template_names", "Config", "ConfigFile", "load_config",
     "PartLicence", "Term", "Vocabulary", "find_term", "load_vocabulary", "vocabulary_names",
     "ucum_licence_text",

@@ -612,13 +612,18 @@ stored in a file only when someone asks for that.
 .IP \(bu 4
 A prefix imprint does not already know is declared with an \fB@prefix\fR line.
 .IP \(bu 4
+\fB@title Weather team\fR gives the heading the template's fields are shown
+under. Without it the heading is the file's name: \fBteam\fR.
+.IP \(bu 4
 A line starting with \fB#\fR is a comment.
 .IP \(bu 4
 Aliases work (\fBtitle\fR, \fBauthor\fR), and so do parts (\fBcolumn[...]\fR).
 .IP \(bu 4
 List each key once.
 .PP
-Give the template's path to see what a file lacks:
+Give the template's path to see what a file lacks. Your template is used
+together with the standard one, so there is a list for each; a field both of
+them have is under the first:
 .PP
 .PP
 .RS 4
@@ -638,10 +643,22 @@ column[wind_speed]
 column[pressure]
   qudt:hasUnit    unit:HectoPA
 \&
-Not set (template team.template):
+Not set (template dublin\-core):
+  dc:subject
   dc:description
   dc:publisher  (suggested: Example Weather Service)
+  dc:contributor
+  dc:date
+  dc:type
+  dc:format
+  dc:identifier
+  dc:source
+  dc:language
+  dc:relation
+  dc:coverage
   dc:rights  (suggested: CC BY 4.0)
+\&
+Not set (template team):
   dcterms:license  (suggested: https://creativecommons.org/licenses/by/4.0/)
   acme:reviewed  (suggested: no)
 .fi
@@ -677,14 +694,70 @@ column[wind_speed]
 column[pressure]
   qudt:hasUnit    unit:HectoPA
 \&
-Not set (template team.template):
+Not set (template dublin\-core):
+  dc:subject
   dc:description
+  dc:contributor
+  dc:date
+  dc:type
+  dc:format
+  dc:identifier
+  dc:source
+  dc:language
+  dc:relation
+  dc:coverage
 .fi
 .RE
 .PP
 In the window (\fBimprint gui weather.csv \-\-template team.template\fR) the missing
-fields appear as grey rows below the stored ones; double\-click one to fill it
-in.
+fields appear as grey rows; double\-click one to fill it in.
+.PP
+.SS "Several templates at once"
+.PP
+\fB\-\-template\fR can be given more than once. The standard template comes first,
+then yours in the order you name them:
+.PP
+.PP
+.RS 4
+.nf
+imprint list notes.md \-\-template ttrpg \-\-template astronomy
+.fi
+.RE
+.PP
+Each template's fields are listed under its own heading. When two templates
+suggest a value for the same key, the one named last wins. \fB\-\-no\-default\fR
+leaves the standard template out, so only the ones you name are used:
+.PP
+.PP
+.RS 4
+.nf
+$ imprint list weather.csv \-\-template team.template \-\-no\-default
+dc:title         Station 12 weather observations
+dc:creator       Jane Doe
+dc:publisher     Example Weather Service
+dc:rights        CC BY 4.0
+dcterms:license  https://creativecommons.org/licenses/by/4.0/
+acme:reviewed    no
+\&
+column[air_temp]
+  qudt:hasUnit    unit:DEG_C
+  dc:description  Air temperature at 2 m
+  csvw:datatype   decimal
+\&
+column[wind_speed]
+  qudt:hasUnit    unit:M\-PER\-SEC
+\&
+column[pressure]
+  qudt:hasUnit    unit:HectoPA
+\&
+Not set (template team):
+  dc:description
+.fi
+.RE
+.PP
+In the window the Templates button lists the templates there are, each with a
+tick box. With more than one ticked, the entries are shown under a heading
+for each template, and those that belong to none under "Other".
 .PP
 .SS "Starting from the starter"
 .PP
@@ -697,11 +770,22 @@ $ imprint help template > starter.template
 $ imprint list ingest.py \-\-template starter.template
 (no metadata)
 \&
-Not set (template starter.template):
+Not set (template dublin\-core):
   dc:title
   dc:creator
+  dc:subject
   dc:description
+  dc:publisher
+  dc:contributor
   dc:date
+  dc:type
+  dc:format
+  dc:identifier
+  dc:source
+  dc:language
+  dc:relation
+  dc:coverage
+  dc:rights
 .fi
 .RE
 .PP
@@ -733,8 +817,9 @@ default = team
 .PP
 Each line under \fBlibrary\fR is a folder; they are searched in that order, then
 the built\-in template. A folder written without its full path is beside the
-\fBimprint.conf\fR that names it. \fBdefault\fR is the template used when none is
-named, on the command line and in the window. A library template called
+\fBimprint.conf\fR that names it. \fBdefault\fR is the template used on every file,
+on the command line and in the window, in place of \fBdublin\-core\fR; to have
+several, write one on each line, as for \fBlibrary\fR. A library template called
 \fBdublin\-core\fR is used in place of the built\-in one. Nothing is ever fetched
 from the internet: a library is a folder, on this machine or a shared drive.
 .PP
@@ -961,7 +1046,7 @@ are not described.
 .PP
 .RS 4
 .nf
-imprint list   FILE [\-\-template [NAME]]   show all, and what a template lacks
+imprint list   FILE [\-\-template [NAME]]   show all, and what the templates lack
 imprint list   FILE \-\-flat                one entry on each line, full keys
 imprint get    FILE KEY                   print one key's values
 imprint set    FILE KEY=VALUE ...         write, replacing

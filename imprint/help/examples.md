@@ -196,10 +196,22 @@ column[pressure]
   qudt:hasUnit    unit:HectoPA
   csvw:datatype   decimal
 
-Not set (template team.template):
+Not set (template dublin-core):
+  dc:subject
   dc:description
   dc:publisher  (suggested: Example Weather Service)
+  dc:contributor
+  dc:date
+  dc:type
+  dc:format
+  dc:identifier
+  dc:source
+  dc:language
+  dc:relation
+  dc:coverage
   dc:rights  (suggested: CC BY 4.0)
+
+Not set (template team):
   acme:reviewed  (suggested: no)
 $ imprint apply weather.csv --template team.template
 dc:publisher = Example Weather Service
@@ -232,8 +244,18 @@ column[pressure]
   qudt:hasUnit    unit:HectoPA
   csvw:datatype   decimal
 
-Not set (template team.template):
+Not set (template dublin-core):
+  dc:subject
   dc:description
+  dc:contributor
+  dc:date
+  dc:type
+  dc:format
+  dc:identifier
+  dc:source
+  dc:language
+  dc:relation
+  dc:coverage
 ```
 
 `apply` wrote the suggested values the file lacked and left the rest alone.

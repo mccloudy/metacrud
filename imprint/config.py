@@ -14,7 +14,9 @@ A file is in INI form:
     library =
         ~/templates
         //server/share/imprint-templates
-    default = report
+    default =
+        dublin-core
+        report
 
     [window]
     short names = yes
@@ -78,9 +80,9 @@ class Config:
     """The settings in force, after every configuration file has had its say.
 
     `libraries` are the template library folders in the order they are
-    searched.  `default_template` is None when no file names one, and
-    `default_template_file` is the file that names it.  `split` is None
-    when values are not to be split.  `column_fields` holds what the files
+    searched.  `default_templates` are the templates used on every file, in
+    order, empty when no file names any; `default_template_file` is the file
+    that names them.  `split` is None when values are not to be split.  `column_fields` holds what the files
     say about the usual fields of a column, as (short name, key) pairs in the
     order they are written, the winning file's first; a blank key takes the
     short name away.  `files` lists where configuration was looked for, the
@@ -88,7 +90,7 @@ class Config:
     """
 
     libraries: Tuple[str, ...] = ()
-    default_template: Optional[str] = None
+    default_templates: Tuple[str, ...] = ()
     default_template_file: Optional[str] = None
     short_names: bool = False
     split: Optional[str] = None
@@ -164,7 +166,7 @@ class _Merged:
     def config(self, files: Tuple[ConfigFile, ...]) -> Config:
         return Config(
             libraries=tuple(dict.fromkeys(self.libraries)),
-            default_template=self.single.get(("templates", "default")) or None,
+            default_templates=tuple(_lines(self.single.get(("templates", "default"), ""))),
             default_template_file=self.origin.get(("templates", "default")),
             short_names=self._switch(("window", "short names")),
             split=_unquoted(self.single.get(("values", "split"), "")) or None,
@@ -241,8 +243,12 @@ def _column_key(path: str, name: str, text: str) -> str:
 
 def _folders(value: str, relative_to: str) -> List[str]:
     """The folders of a library setting, one to a line; a relative one is beside the file."""
-    lines = [line.strip() for line in value.splitlines()]
-    return [_folder(line, relative_to) for line in lines if line]
+    return [_folder(line, relative_to) for line in _lines(value)]
+
+
+def _lines(value: str) -> List[str]:
+    """The lines of a setting that takes one thing to a line, without the blank ones."""
+    return [line.strip() for line in value.splitlines() if line.strip()]
 
 
 def _folder(text: str, relative_to: str) -> str:

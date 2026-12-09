@@ -491,11 +491,15 @@ column[air_temp].qudt:hasUnit = unit:DEG_C
 - `key = value` also **suggests** a value. A suggestion is shown, but it is
   stored in a file only when someone asks for that.
 - A prefix imprint does not already know is declared with an `@prefix` line.
+- `@title Weather team` gives the heading the template's fields are shown
+  under. Without it the heading is the file's name: `team`.
 - A line starting with `#` is a comment.
 - Aliases work (`title`, `author`), and so do parts (`column[...]`).
 - List each key once.
 
-Give the template's path to see what a file lacks:
+Give the template's path to see what a file lacks. Your template is used
+together with the standard one, so there is a list for each; a field both of
+them have is under the first:
 
 ```console
 $ imprint list weather.csv --template team.template
@@ -513,10 +517,22 @@ column[wind_speed]
 column[pressure]
   qudt:hasUnit    unit:HectoPA
 
-Not set (template team.template):
+Not set (template dublin-core):
+  dc:subject
   dc:description
   dc:publisher  (suggested: Example Weather Service)
+  dc:contributor
+  dc:date
+  dc:type
+  dc:format
+  dc:identifier
+  dc:source
+  dc:language
+  dc:relation
+  dc:coverage
   dc:rights  (suggested: CC BY 4.0)
+
+Not set (template team):
   dcterms:license  (suggested: https://creativecommons.org/licenses/by/4.0/)
   acme:reviewed  (suggested: no)
 ```
@@ -549,13 +565,63 @@ column[wind_speed]
 column[pressure]
   qudt:hasUnit    unit:HectoPA
 
-Not set (template team.template):
+Not set (template dublin-core):
+  dc:subject
   dc:description
+  dc:contributor
+  dc:date
+  dc:type
+  dc:format
+  dc:identifier
+  dc:source
+  dc:language
+  dc:relation
+  dc:coverage
 ```
 
 In the window (`imprint gui weather.csv --template team.template`) the missing
-fields appear as grey rows below the stored ones; double-click one to fill it
-in.
+fields appear as grey rows; double-click one to fill it in.
+
+### Several templates at once
+
+`--template` can be given more than once. The standard template comes first,
+then yours in the order you name them:
+
+```text
+imprint list notes.md --template ttrpg --template astronomy
+```
+
+Each template's fields are listed under its own heading. When two templates
+suggest a value for the same key, the one named last wins. `--no-default`
+leaves the standard template out, so only the ones you name are used:
+
+```console
+$ imprint list weather.csv --template team.template --no-default
+dc:title         Station 12 weather observations
+dc:creator       Jane Doe
+dc:publisher     Example Weather Service
+dc:rights        CC BY 4.0
+dcterms:license  https://creativecommons.org/licenses/by/4.0/
+acme:reviewed    no
+
+column[air_temp]
+  qudt:hasUnit    unit:DEG_C
+  dc:description  Air temperature at 2 m
+  csvw:datatype   decimal
+
+column[wind_speed]
+  qudt:hasUnit    unit:M-PER-SEC
+
+column[pressure]
+  qudt:hasUnit    unit:HectoPA
+
+Not set (template team):
+  dc:description
+```
+
+In the window the Templates button lists the templates there are, each with a
+tick box. With more than one ticked, the entries are shown under a heading
+for each template, and those that belong to none under "Other".
 
 ### Starting from the starter
 
@@ -566,11 +632,22 @@ $ imprint help template > starter.template
 $ imprint list ingest.py --template starter.template
 (no metadata)
 
-Not set (template starter.template):
+Not set (template dublin-core):
   dc:title
   dc:creator
+  dc:subject
   dc:description
+  dc:publisher
+  dc:contributor
   dc:date
+  dc:type
+  dc:format
+  dc:identifier
+  dc:source
+  dc:language
+  dc:relation
+  dc:coverage
+  dc:rights
 ```
 
 ### A template library
@@ -595,8 +672,9 @@ default = team
 
 Each line under `library` is a folder; they are searched in that order, then
 the built-in template. A folder written without its full path is beside the
-`imprint.conf` that names it. `default` is the template used when none is
-named, on the command line and in the window. A library template called
+`imprint.conf` that names it. `default` is the template used on every file,
+on the command line and in the window, in place of `dublin-core`; to have
+several, write one on each line, as for `library`. A library template called
 `dublin-core` is used in place of the built-in one. Nothing is ever fetched
 from the internet: a library is a folder, on this machine or a shared drive.
 
@@ -758,7 +836,7 @@ are not described.
 ### Commands
 
 ```text
-imprint list   FILE [--template [NAME]]   show all, and what a template lacks
+imprint list   FILE [--template [NAME]]   show all, and what the templates lack
 imprint list   FILE --flat                one entry on each line, full keys
 imprint get    FILE KEY                   print one key's values
 imprint set    FILE KEY=VALUE ...         write, replacing

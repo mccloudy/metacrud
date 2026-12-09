@@ -17,6 +17,10 @@
 #   - "key = value" also suggests a value. A suggestion is only stored in a
 #     file when someone asks for it, and never replaces a value already there.
 #   - List each key once.
+#   - "@title Some heading" names the heading these fields are shown under;
+#     without it the heading is this file's name.
+#   - A template is used together with the standard one (dublin-core) unless
+#     --no-default is given, so a field both have is listed under that one.
 #   - `imprint help syntax` explains keys and prefixes.
 
 # Fields to fill in for every file.

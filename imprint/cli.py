@@ -1,7 +1,8 @@
 """Command-line interface.
 
-    imprint list   FILE [--flat] [--json] [--template [NAME]]
-                                                      NAME: a template file or a template's name
+    imprint list   FILE [--flat] [--json] [--template [NAME]] [--no-default]
+                                                      NAME: a template file or a template's name;
+                                                      --template may be given several times
     imprint get    FILE KEY
     imprint set    FILE KEY=VALUE [KEY=VALUE ...]     replace the key's values
     imprint add    FILE KEY=VALUE [KEY=VALUE ...]     append another value
@@ -11,7 +12,8 @@
                                                       FIELD: unit, kind, type, desc or a full key
     imprint columns FILE [--json]                     the columns of a table and their descriptions
     imprint prefix FILE [NAME=IRI ...] [--remove NAME]
-    imprint apply  FILE [--template NAME]             write the template's suggested values
+    imprint apply  FILE [--template NAME] [--no-default]
+                                                      write the templates' suggested values
     imprint copy   SOURCE TARGET
     imprint export FILE [--format turtle|json|lines]
     imprint templates [FILE] [--json]                 the templates that can be used by name
@@ -19,7 +21,7 @@
     imprint formats
     imprint terms  [PREFIX] [--json]                  the bundled vocabularies, or one's terms
     imprint terms  --ucum-licence                     the full licence of the units' UCUM codes
-    imprint gui    [FILE] [--template NAME] [--debug]
+    imprint gui    [FILE] [--template NAME] [--no-default] [--debug]
     imprint help   [TOPIC] [--markdown]               the guide, examples, a starter template
     imprint completion bash|zsh|powershell            print a Tab-completion script for a shell
 
@@ -38,7 +40,7 @@ from .model import Entry, Metadata, ImprintError, parse_key, format_key, format_
 from .registry import read, write, handler_for, supported_formats
 from .config import Config, load_config
 from .template import (DEFAULT_TEMPLATE, Template, TemplateField, available_templates,
-                       load_template)
+                       load_templates)
 from .vocabulary import (Term, Vocabulary, load_vocabulary, ucum_licence_text,
                          vocabulary_names)
 from .guide import help_text, help_topics
@@ -136,29 +138,50 @@ def _print_listing(md: Metadata, stream, flat: bool = False) -> None:
               file=stream)
 
 
+def _templates(args) -> Template:
+    """The templates a command is to use, combined: the default ones, then those named."""
+    names = [name for name in args.template or [] if name]
+    return load_templates(names, load_config(args.file), not args.no_default)
+
+
 def _print_missing(template: Template, missing: List[TemplateField], stream) -> None:
-    print("", file=stream)
+    """The fields the file lacks, under the heading of the template that lists each."""
     if not missing:
-        print("Every field of template %s is set." % template.name, file=stream)
+        word = "template" if len(template.parts) == 1 else "templates"
+        print("", file=stream)
+        print("Every field of %s %s is set." % (word, template.title), file=stream)
         return
-    print("Not set (template %s):" % template.name, file=stream)
-    for field in missing:
+    for title, fields in template.sections():
+        lacking = [field for field in fields if field in missing]
+        if lacking:
+            _print_not_set(title, lacking, stream)
+
+
+def _print_not_set(title: str, fields: List[TemplateField], stream) -> None:
+    print("", file=stream)
+    print("Not set (template %s):" % title, file=stream)
+    for field in fields:
         hint = "  (suggested: %s)" % _one_line(field.suggestion) if field.suggestion else ""
         print("  %s%s" % (field.label(), hint), file=stream)
 
 
 def _missing_document(template: Template, missing: List[TemplateField]) -> dict:
+    return {"name": template.name, "missing": [_field_document(field) for field in missing]}
+
+
+def _sections_document(template: Template, missing: List[TemplateField]) -> List[dict]:
+    """What the file lacks, template by template."""
+    return [{"title": title,
+             "missing": [_field_document(field) for field in fields if field in missing]}
+            for title, fields in template.sections()]
+
+
+def _field_document(field: TemplateField) -> dict:
     return {
-        "name": template.name,
-        "missing": [
-            {
-                "scope": (None if field.scope is None
-                          else {"type": field.scope[0], "name": field.scope[1]}),
-                "key": field.key,
-                "suggestion": field.suggestion or None,
-            }
-            for field in missing
-        ],
+        "scope": None if field.scope is None else {"type": field.scope[0],
+                                                   "name": field.scope[1]},
+        "key": field.key,
+        "suggestion": field.suggestion or None,
     }
 
 
@@ -170,11 +193,12 @@ def cmd_list(args) -> int:
         else:
             _print_listing(md, sys.stdout, args.flat)
         return 0
-    template = load_template(args.template or None, load_config(args.file))
+    template = _templates(args)
     missing = template.missing(md)
     if args.json:
         doc = export.to_document(md)
         doc["template"] = _missing_document(template, missing)
+        doc["templates"] = _sections_document(template, missing)
         print(export.dump_json(doc))
     else:
         _print_listing(md, sys.stdout, args.flat)
@@ -366,7 +390,7 @@ def cmd_prefix(args) -> int:
 
 def cmd_apply(args) -> int:
     md = read(args.file)
-    template = load_template(args.template, load_config(args.file))
+    template = _templates(args)
     applied = template.apply_suggestions(md)
     if not applied:
         print("Nothing to apply: template %s suggests no value this file lacks."
@@ -426,7 +450,7 @@ def _config_document(config: Config) -> dict:
         "files": [{"level": file.level, "path": file.path, "found": file.found}
                   for file in config.files],
         "template_libraries": list(config.libraries),
-        "default_template": config.default_template or DEFAULT_TEMPLATE,
+        "default_templates": list(config.default_templates or (DEFAULT_TEMPLATE,)),
         "short_names": config.short_names,
         "split": config.split,
         "column_fields": [{"name": field.name, "key": field.key}
@@ -441,18 +465,22 @@ def _print_config(config: Config, stream) -> None:
               file=stream)
     print("", file=stream)
     print("Settings in force:", file=stream)
-    folders = list(config.libraries) or ["(none)"]
-    for label, folder in zip(["template libraries"] + [""] * len(folders), folders):
-        print("  %-19s %s" % (label, folder), file=stream)
-    print("  %-19s %s" % ("default template", config.default_template or DEFAULT_TEMPLATE),
-          file=stream)
+    _print_setting("template libraries", list(config.libraries), stream)
+    _print_setting("default templates", list(config.default_templates or (DEFAULT_TEMPLATE,)),
+                   stream)
     print("  %-19s %s" % ("short names", "yes" if config.short_names else "no"), file=stream)
     print("  %-19s %s" % ("split values at",
                           "(never)" if config.split is None else repr(config.split)),
           file=stream)
-    usual = ["%s = %s" % (field.name, field.key) for field in column_fields(config)] or ["(none)"]
-    for label, field in zip(["column fields"] + [""] * len(usual), usual):
-        print(("  %-19s %s" % (label, field)).rstrip(), file=stream)
+    _print_setting("column fields",
+                   ["%s = %s" % (field.name, field.key) for field in column_fields(config)],
+                   stream)
+
+
+def _print_setting(label: str, values: List[str], stream) -> None:
+    """A setting that holds several things: its name once, then one thing to a line."""
+    for name, value in zip([label] + [""] * len(values), values or ["(none)"]):
+        print("  %-19s %s" % (name, value), file=stream)
 
 
 def cmd_config(args) -> int:
@@ -641,7 +669,13 @@ def cmd_complete(argv: List[str]) -> int:
 
 def cmd_gui(args) -> int:
     from . import gui
-    return gui.main(args.file, debug=args.debug, template=args.template)
+    return gui.main(args.file, debug=args.debug, templates=args.template or (),
+                    include_default=not args.no_default)
+
+
+def _add_no_default(sp) -> None:
+    sp.add_argument("--no-default", action="store_true",
+                    help="leave the default templates out and use only those named")
 
 
 def _add_file_command(sub, name, func, help_text, writes=False, aliases=()):
@@ -694,10 +728,12 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--flat", action="store_true",
                     help="show each entry on one line, with its part written in front of the key")
     sp.add_argument("--json", action="store_true", help="output JSON")
-    sp.add_argument("--template", metavar="NAME", nargs="?", const="",
-                    help="also show the fields of a template that the file lacks; NAME is "
-                         "a template file or a name listed by 'imprint templates' (default: "
-                         "the configured one, else %s)" % DEFAULT_TEMPLATE)
+    sp.add_argument("--template", metavar="NAME", nargs="?", const="", action="append",
+                    help="also show the fields the file lacks of the default templates "
+                         "(the configured ones, else %s) and of NAME, a template file or "
+                         "a name listed by 'imprint templates'; may be given several times"
+                         % DEFAULT_TEMPLATE)
+    _add_no_default(sp)
 
     sp = _add_file_command(sub, "get", cmd_get, "print the value(s) of one key")
     sp.add_argument("key", metavar="KEY")
@@ -727,9 +763,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp = _add_file_command(sub, "apply", cmd_apply,
                            "write a template's suggested values for the fields a file lacks",
                            writes=True)
-    sp.add_argument("--template", metavar="NAME",
-                    help="a template file or a name listed by 'imprint templates' (default: "
-                         "the configured one, else %s)" % DEFAULT_TEMPLATE)
+    sp.add_argument("--template", metavar="NAME", action="append",
+                    help="a template to use besides the default ones (the configured ones, "
+                         "else %s): a template file or a name listed by 'imprint "
+                         "templates'; may be given several times" % DEFAULT_TEMPLATE)
+    _add_no_default(sp)
 
     sp = sub.add_parser("copy", help="copy metadata from one file to another")
     sp.add_argument("source", metavar="SOURCE")
@@ -775,9 +813,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("gui", help="open the metadata window")
     sp.add_argument("file", metavar="FILE", nargs="?")
-    sp.add_argument("--template", metavar="NAME",
-                    help="show the fields of this template instead of the default; a "
-                         "template file or a name listed by 'imprint templates'")
+    sp.add_argument("--template", metavar="NAME", action="append",
+                    help="show the fields of this template besides the default ones; a "
+                         "template file or a name listed by 'imprint templates'; may be "
+                         "given several times")
+    _add_no_default(sp)
     sp.add_argument("--debug", action="store_true",
                     help="print step timings, to find out where the window is slow")
     sp.set_defaults(func=cmd_gui)

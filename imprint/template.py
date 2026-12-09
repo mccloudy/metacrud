@@ -7,22 +7,29 @@ write the suggested values when someone asks for that.
 A template file uses the same text form as the metadata itself:
 
     # Fields every report should have
+    @title Reports
     @prefix acme = http://acme.example/ns/
     dc:title
     dc:publisher = Acme Ltd
     acme:reviewed
+
+Several templates can apply to one file together (combine_templates,
+load_templates): the default ones first, then those asked for.  Each keeps
+its own heading, the @title line or else the template's name.
 """
 from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from typing import Dict, Iterable, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 from .config import Config, load_config
 from .model import (ImprintError, KNOWN_PREFIXES, Metadata, Scope, format_key, parse_key,
                     parse_line)
 
 DEFAULT_TEMPLATE = "dublin-core"
+# The line of a template that gives the heading its fields are shown under.
+_TITLE = "@title"
 
 # A template in a library folder is a file NAME.template, used as NAME.
 TEMPLATE_EXTENSION = ".template"
@@ -53,12 +60,20 @@ class TemplateField:
 
 
 class Template:
-    """An ordered list of expected fields, with the prefixes they need declared."""
+    """An ordered list of expected fields, with the prefixes they need declared.
 
-    def __init__(self, name: str, fields: List[TemplateField], prefixes: Dict[str, str]) -> None:
+    `title` is the heading its fields are shown under: what the template
+    says, else its name.  `parts` are the templates it was combined from, in
+    order; a template that was not combined is its own only part.
+    """
+
+    def __init__(self, name: str, fields: List[TemplateField], prefixes: Dict[str, str],
+                 title: str = "", parts: Sequence["Template"] = ()) -> None:
         self.name = name
         self.fields = fields
         self.prefixes = prefixes
+        self.title = title or _title_of(name)
+        self.parts: Tuple["Template", ...] = tuple(parts) or (self,)
 
     @classmethod
     def from_lines(cls, name: str, lines: Iterable[str]) -> "Template":
@@ -67,7 +82,25 @@ class Template:
         for number, line in enumerate(lines, 1):
             parser.read_line(number, line.rstrip("\r\n"))
         parser.check_prefixes()
-        return cls(name, parser.fields, parser.declared.prefixes)
+        return cls(name, parser.fields, parser.declared.prefixes, parser.title)
+
+    def sections(self) -> List[Tuple[str, List[TemplateField]]]:
+        """The fields under the heading of the part that lists them first.
+
+        One pair per part that brings a field of its own: its title, then
+        those fields.
+        """
+        placed: List[Tuple[Scope, str]] = []
+        found = []
+        for part in self.parts:
+            listed = [(field.scope, field.key) for field in part.fields]
+            own = [field for field in self.fields
+                   if (field.scope, field.key) in listed
+                   and (field.scope, field.key) not in placed]
+            placed.extend((field.scope, field.key) for field in own)
+            if own:
+                found.append((part.title, own))
+        return found
 
     def missing(self, md: Metadata) -> List[TemplateField]:
         """The fields md holds no value for, in template order.
@@ -107,6 +140,7 @@ class _TemplateParser:
 
     def __init__(self, name: str) -> None:
         self.name = name
+        self.title = ""
         self.fields: List[TemplateField] = []
         self.line_numbers: List[int] = []
         # A scratch Metadata, so prefix declarations get the usual validation.
@@ -119,6 +153,8 @@ class _TemplateParser:
         try:
             if text.startswith("@prefix"):
                 self._read_prefix(text)
+            elif text.startswith(_TITLE):
+                self._read_title(text)
             else:
                 self._read_field(number, text)
         except ImprintError as exc:
@@ -138,6 +174,14 @@ class _TemplateParser:
         name, _, iri = text[len("@prefix"):].partition("=")
         self.declared.declare_prefix(name.strip().rstrip(":"), iri)
 
+    def _read_title(self, text: str) -> None:
+        title = text[len(_TITLE):].strip()
+        if not title:
+            raise ImprintError("@title needs a heading after it")
+        if self.title:
+            raise ImprintError("@title is given twice")
+        self.title = title
+
     def _read_field(self, number: int, text: str) -> None:
         raw_key, value = _split_field(text)
         scope, key = parse_key(raw_key)
@@ -148,6 +192,48 @@ class _TemplateParser:
 
     def _error(self, number: int, message: str) -> ImprintError:
         return ImprintError("template %s, line %d: %s" % (self.name, number, message))
+
+
+def _title_of(name: str) -> str:
+    """The heading of a template that gives none: its name, without the file extension."""
+    base = os.path.basename(name)
+    return base[:-len(TEMPLATE_EXTENSION)] if base.endswith(TEMPLATE_EXTENSION) else base
+
+
+def combine_templates(templates: Sequence[Template]) -> Template:
+    """One template that stands for several used together, in the order given.
+
+    A field listed by more than one is kept once, where it is first listed,
+    with the value the last of them suggests.  Raises ImprintError when two
+    give one prefix different addresses, or when there are none to combine.
+    """
+    parts = [part for template in templates for part in template.parts]
+    if not parts:
+        raise ImprintError("no template to use")
+    if len(parts) == 1:
+        return parts[0]
+    suggestions: Dict[Tuple[Scope, str], str] = {}
+    for part in parts:
+        for field in part.fields:
+            kept = suggestions.get((field.scope, field.key), "")
+            suggestions[(field.scope, field.key)] = field.suggestion or kept
+    fields = [TemplateField(scope, key, suggestion)
+              for (scope, key), suggestion in suggestions.items()]
+    return Template(", ".join(part.name for part in parts), fields, _joined_prefixes(parts),
+                    ", ".join(part.title for part in parts), parts)
+
+
+def _joined_prefixes(parts: Sequence[Template]) -> Dict[str, str]:
+    """The prefixes of every part.  Raises ImprintError when two parts disagree on one."""
+    prefixes: Dict[str, str] = {}
+    owner: Dict[str, str] = {}
+    for part in parts:
+        for prefix, iri in part.prefixes.items():
+            if prefixes.setdefault(prefix, iri) != iri:
+                raise ImprintError("templates %s and %s: prefix %r differs"
+                                   % (owner[prefix], part.name, prefix))
+            owner.setdefault(prefix, part.name)
+    return prefixes
 
 
 def _split_field(text: str) -> Tuple[str, str]:
@@ -200,15 +286,41 @@ def load_template(name_or_path: Optional[str] = None,
 
     A name is looked for in the configured library folders, in order, then
     among the built-in templates; anything else is the path of a template
-    file.  With no argument, returns the default template: the one the
-    configuration names, else the 15 Dublin Core elements.  `config` is the
-    configuration to use; without it the current folder's is read.
-    Raises ImprintError if the file cannot be read or is not a valid template.
+    file.  With no argument, returns the default: the templates the
+    configuration names, combined, else the 15 Dublin Core elements.
+    `config` is the configuration to use; without it the current folder's is
+    read.  Raises ImprintError if the file cannot be read or is not a valid
+    template.
     """
     config = config or load_config()
-    name = name_or_path or config.default_template or DEFAULT_TEMPLATE
-    # Set when the name was not asked for here but comes from a configuration file.
-    named_in = None if name_or_path else config.default_template_file
+    if not name_or_path:
+        return load_templates((), config)
+    return _named_template(name_or_path, config, None)
+
+
+def load_templates(names: Sequence[str] = (), config: Optional[Config] = None,
+                   include_default: bool = True) -> Template:
+    """Return several templates combined: the default ones, then those named.
+
+    The default ones are those the configuration names, else the built-in
+    one; `include_default` False leaves them out.  A template named twice is
+    used once.  Each name is looked up as load_template does.  Raises
+    ImprintError as load_template and combine_templates do.
+    """
+    config = config or load_config()
+    defaults = list(config.default_templates or (DEFAULT_TEMPLATE,)) if include_default else []
+    # A default that does not exist is the fault of the file that names it.
+    named_in: Dict[str, Optional[str]] = {name: config.default_template_file
+                                          for name in defaults}
+    for name in names:
+        named_in.setdefault(name, None)
+    return combine_templates([_named_template(name, config, source)
+                              for name, source in named_in.items()])
+
+
+def _named_template(name: str, config: Config, named_in: Optional[str]) -> Template:
+    """One template by name or path.  `named_in` is the configuration file the
+    name comes from, when it was not asked for directly."""
     in_library = _library_file(name, config)
     if in_library:
         return Template.from_lines(name, _template_lines(in_library, name, config, named_in))

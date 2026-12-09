@@ -93,8 +93,9 @@ def known_keys(template: Optional[Template] = None,
     """
     choices: List[KeyChoice] = []
     if template is not None:
-        group = "Template %s" % template.name
-        choices.extend(_described(field.label(), group) for field in template.fields)
+        for title, fields in template.sections():
+            choices.extend(_described(field.label(), "Template %s" % title)
+                           for field in fields)
     choices.extend(_alias_choice(alias, key) for alias, key in ALIASES.items())
     for prefix in KEY_VOCABULARIES:
         vocabulary = load_vocabulary(prefix)
