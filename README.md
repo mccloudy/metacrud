@@ -36,8 +36,10 @@ imprint set    FILE KEY=VALUE ...     create or replace
 imprint add    FILE KEY=VALUE ...     append another value to a key
 imprint list   FILE [--json]          show everything, each part of the file under a heading
 imprint list   FILE --flat            one entry on each line, with full keys
-imprint list   FILE --template [NAME] also show the standard fields the file lacks
-imprint apply  FILE --template NAME   write a template's suggested values
+imprint list   FILE --template [NAME] also show the template fields the file lacks
+imprint apply  FILE --template NAME   write the templates' suggested values
+                                      (--template may be repeated; --no-default
+                                      leaves the default template out)
 imprint get    FILE KEY               print one key's values
 imprint delete FILE KEY ...           remove keys
 imprint clear  FILE                   remove all metadata
@@ -60,7 +62,7 @@ them. In the window, the Add dialog lists the known keys as you type, shows
 what each means, and completes a half-typed key when you press Tab. For a key
 that takes its value from a list (units, quantity kinds, data types, document
 types) the dialog also lists the values, searchable by name, word or symbol;
-one click picks. In the
+a double click picks. In the
 main window, resting the mouse on a row, or selecting it, shows what its key
 means. On the
 command line, Tab completes commands, options, keys, and the values of the
@@ -173,6 +175,8 @@ column[air_temp].qudt:hasUnit = unit:DEG_C
 - The aliases work here too (`title`, `author`, `publisher`, ...).
 - A prefix that is not built in must be declared with an `@prefix` line.
 - Lines starting with `#` are comments.
+- `@title Weather team` gives the heading the template's fields are shown
+  under; without it the heading is the file's name.
 
 Use it by giving its path:
 
@@ -189,6 +193,30 @@ imprint apply data.csv --template team.template
 
 `apply` never replaces a value the file already has and never writes a blank.
 The window's "Apply suggestions" button does the same, and takes effect on Save.
+
+### Several templates on one file
+
+A template you name is used together with the default one (`dublin-core`,
+unless `imprint.conf` says otherwise), and `--template` can be given more
+than once:
+
+```
+imprint list notes.md --template ttrpg --template astronomy
+imprint list notes.md --template ttrpg --no-default
+```
+
+- The default comes first, then the others in the order named.
+  `--no-default` leaves the default out.
+- `imprint list` prints one "Not set" list per template. A field that two
+  templates have is listed once, under the first.
+- When two templates suggest a value for the same key, the last one wins.
+- Two templates that give one prefix different addresses cannot be combined.
+- In the window, the Templates button lists the templates with tick boxes.
+  The entries are shown under a heading per template ("Template dublin-core"),
+  and those in no template under the name of their key's vocabulary. The Add
+  dialog groups the keys it offers by vocabulary only.
+
+Nothing about the templates used is stored in the file.
 
 ### A template library and `imprint.conf`
 
@@ -220,7 +248,8 @@ type =
 - `library`: one folder on each line, searched in that order, then the
   built-in template. A relative folder is beside the `imprint.conf` naming it.
   A library template named `dublin-core` replaces the built-in one.
-- `default`: the template used when none is named, in the window too.
+- `default`: the template used on every file, in the window too, in place of
+  `dublin-core`. For several, write one on each line.
 - `short names`: whether the window's column views start with "Short names" ticked.
 - `split`: a separator `set` and `add` split values at, as if `--split` were
   typed each time; `--no-split` turns it off for one command.

@@ -7,11 +7,12 @@ import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
-from .gui import (HELP_BUTTONS, HELP_TITLE, MISSING_ROW, MetadataEditor, StepTimer, WINDOW_TITLE,
+from .gui import (HEADING_ROW, HELP_BUTTONS, HELP_TITLE, MISSING_ROW, MetadataEditor, StepTimer, WINDOW_TITLE,
                   UNSET_ROW, VALUE_LIST_LIMIT, VIEW_ENTRIES, VIEW_FORM, VIEW_OUTLINE, VIEWS,
-                  KeyCompleter, filter_choices, grouped_choices, key_description, listed_values,
+                  KeyCompleter, filter_choices, grouped_choices, groups_start_open, key_description, listed_values,
                   picked_key, shortened)
 from .columns import COLUMN_FIELDS, ColumnField
+from .config import Config
 from .gui_columns import ColumnForm, ColumnOutline
 from .guide import help_text
 from .keys import KeyChoice
@@ -24,7 +25,68 @@ ValuesOf = Callable[[str], List[ValueChoice]]
 
 
 
-class EntryDialog(tk.Toplevel):
+class Dialog(tk.Toplevel):
+    """A window over the main one that takes the input until it is closed."""
+
+    def __init__(self, parent, timer: StepTimer, title: str) -> None:
+        super().__init__(parent)
+        self.title(title)
+        self.transient(parent)
+        self.timer = timer
+        self.bind("<Escape>", lambda e: self.destroy())
+
+    def _centre_over(self, parent) -> None:
+        self.update_idletasks()
+        x = parent.winfo_rootx() + max(0, (parent.winfo_width() - self.winfo_reqwidth()) // 2)
+        y = parent.winfo_rooty() + max(0, (parent.winfo_height() - self.winfo_reqheight()) // 3)
+        self.geometry("+%d+%d" % (x, y))
+
+    def _take_input_grab(self) -> None:
+        # Only once the window is really on screen: grabbing an unmapped window
+        # can stall on X11.
+        try:
+            self.wait_visibility()
+            self.grab_set()
+        except tk.TclError:
+            # The dialog still works without a grab; it is just not modal.
+            self.timer.log("no input grab available")
+
+
+class TemplatesDialog(Dialog):
+    """Chooses which templates apply: a tick box for each one there is.
+
+    Built by its constructor and shown by ask(), which returns the names
+    ticked, in the order listed, or None if the dialog was closed another way.
+    """
+
+    def __init__(self, parent, timer: StepTimer, choices: List[Tuple[str, bool]]) -> None:
+        super().__init__(parent, timer, "Templates")
+        self.result: Optional[List[str]] = None
+        self.ticks: Dict[str, tk.BooleanVar] = {}
+        for name, chosen in choices:
+            self.ticks[name] = tk.BooleanVar(value=chosen)
+            ttk.Checkbutton(self, text=name, variable=self.ticks[name]).pack(
+                anchor="w", padx=12, pady=(6, 0))
+        buttons = ttk.Frame(self)
+        buttons.pack(fill="x", padx=8, pady=8)
+        ttk.Button(buttons, text="Cancel", command=self.destroy).pack(side="right")
+        ttk.Button(buttons, text="OK", command=self._ok).pack(side="right", padx=4)
+        self.bind("<Return>", lambda e: self._ok())
+        self._centre_over(parent)
+
+    def ask(self) -> Optional[List[str]]:
+        """Show the dialog, wait until it is closed, and return its result."""
+        self._take_input_grab()
+        self.lift()
+        self.wait_window(self)
+        return self.result
+
+    def _ok(self) -> None:
+        self.result = [name for name, tick in self.ticks.items() if tick.get()]
+        self.destroy()
+
+
+class EntryDialog(Dialog):
     """Ask for a key and a value.
 
     With choices, the key can be typed freely, completed with Tab, or picked
@@ -32,8 +94,8 @@ class EntryDialog(tk.Toplevel):
     dialog and returns (key, value), or None if it was cancelled.
 
     With `values_of`, a key that takes its value from a list shows that list
-    under the value box.  It narrows as the value is typed and one click puts
-    a value in the box; any other text can still be typed.  The value box is
+    under the value box.  It narrows as the value is typed and a double click
+    puts a value in the box; any other text can still be typed.  The value box is
     one line high for such a key and several for any other.
 
     A long description of the key is cut to a few lines; resting the mouse on
@@ -47,10 +109,7 @@ class EntryDialog(tk.Toplevel):
     def __init__(self, parent, timer: StepTimer, title, key="", value="",
                  choices: Optional[List[KeyChoice]] = None,
                  values_of: Optional[ValuesOf] = None):
-        super().__init__(parent)
-        self.title(title)
-        self.transient(parent)
-        self.timer = timer
+        super().__init__(parent, timer, title)
         self.result = None
         self.choices = choices
         self.values_of = values_of
@@ -68,7 +127,6 @@ class EntryDialog(tk.Toplevel):
         if choices is not None:
             self._build_key_list()
         self._build_value_rows(value)
-        self.bind("<Escape>", lambda e: self.destroy())
         self.bind("<Control-Return>", lambda e: self._ok())
         self.key_var.trace_add("write", lambda *args: self._key_changed())
         self._key_changed()
@@ -112,7 +170,7 @@ class EntryDialog(tk.Toplevel):
         scroll.grid(row=0, column=1, sticky="ns")
         self.key_list.bind("<<TreeviewSelect>>", lambda e: self._describe_selected())
         self.key_list.bind("<Return>", lambda e: self._pick())
-        self.key_list.bind("<ButtonRelease-1>", lambda e: self._pick())
+        self.key_list.bind("<Double-1>", lambda e: self._double_clicked())
 
     def _build_value_rows(self, value: str) -> None:
         # A fixed height, so the dialog does not change size as the text changes.
@@ -144,26 +202,10 @@ class EntryDialog(tk.Toplevel):
         self.value_list.grid(row=0, column=0, sticky="nsew")
         scroll.grid(row=0, column=1, sticky="ns")
         self.value_list.bind("<Return>", lambda e: self._pick_value())
-        self.value_list.bind("<ButtonRelease-1>", lambda e: self._pick_value())
+        self.value_list.bind("<Double-1>", lambda e: self._pick_value())
         # A line of the list may be too narrow for what the value is.
         self.value_note = RowTooltip(self.value_list, self._value_description)
         return frame
-
-    def _centre_over(self, parent) -> None:
-        self.update_idletasks()
-        x = parent.winfo_rootx() + max(0, (parent.winfo_width() - self.winfo_reqwidth()) // 2)
-        y = parent.winfo_rooty() + max(0, (parent.winfo_height() - self.winfo_reqheight()) // 3)
-        self.geometry("+%d+%d" % (x, y))
-
-    def _take_input_grab(self) -> None:
-        # Only once the window is really on screen: grabbing an unmapped window
-        # can stall on X11.
-        try:
-            self.wait_visibility()
-            self.grab_set()
-        except tk.TclError:
-            # The dialog still works without a grab; it is just not modal.
-            self.timer.log("no input grab available")
 
     def _key_changed(self) -> None:
         """Show what is known about the typed key, and the choices that match it."""
@@ -175,9 +217,10 @@ class EntryDialog(tk.Toplevel):
         self.listed = {}
         typed = self.completer.listing_text(self.key_var.get())
         groups = grouped_choices(filter_choices(typed, self.choices))
+        opened = groups_start_open(typed)
         for number, (group, choices) in enumerate(groups):
             parent = self.key_list.insert("", "end", iid="group:%d" % number, text=group,
-                                          open=True)
+                                          open=opened)
             for choice in choices:
                 row = self.key_list.insert(parent, "end", text=choice.key,
                                            values=(choice.label,))
@@ -229,6 +272,12 @@ class EntryDialog(tk.Toplevel):
             self.key_list.focus(first)
             self.key_list.see(first)
         return "break"
+
+    def _double_clicked(self) -> Optional[str]:
+        """A double click picks a key; on a group it is left to open or close it."""
+        if self._selected_choice() is None:
+            return None
+        return self._pick()
 
     def _pick(self) -> str:
         """Put the key selected in the list into the key box, ready for its value."""
@@ -465,14 +514,15 @@ class App(tk.Tk):
     """
 
     def __init__(self, path: Optional[str], timer: StepTimer, template: Template,
-                 short_names: bool = False, usual: Sequence[ColumnField] = COLUMN_FIELDS):
+                 short_names: bool = False, usual: Sequence[ColumnField] = COLUMN_FIELDS,
+                 config: Optional[Config] = None):
         super().__init__()
         # Where the "Short names" switch starts; the configuration says.
         self.short_names = short_names
         self.title(WINDOW_TITLE)
         self.geometry("760x460")
         self.minsize(520, 300)
-        self.editor = MetadataEditor(template, usual)
+        self.editor = MetadataEditor(template, usual, config)
         self.timer = timer
         self.help_window: Optional[HelpWindow] = None
         self._build_file_bar()
@@ -491,6 +541,8 @@ class App(tk.Tk):
         self.path_var = tk.StringVar(value="No file open")
         ttk.Label(top, textvariable=self.path_var).pack(side="left", fill="x", expand=True)
         ttk.Button(top, text="Help", command=self.show_help).pack(side="right", padx=(4, 0))
+        ttk.Button(top, text="Templates...", command=self.choose_templates).pack(
+            side="right", padx=(4, 0))
         ttk.Button(top, text="Open...", command=self.open_dialog).pack(side="right")
 
     def _build_views(self) -> None:
@@ -556,6 +608,7 @@ class App(tk.Tk):
         self.tree.column("key", width=260, stretch=False)
         self.tree.column("value", width=460)
         self.tree.tag_configure("missing", foreground="#888")
+        self.tree.tag_configure("heading", background="#e4e4e4")
         scroll = ttk.Scrollbar(middle, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=scroll.set)
         self.tree.pack(side="left", fill="both", expand=True)
@@ -596,6 +649,13 @@ class App(tk.Tk):
             return
         self.help_window = HelpWindow(self)
         self.timer.log("help shown")
+
+    def choose_templates(self) -> None:
+        """Let the user tick the templates that apply; the views follow at once."""
+        self._commit_view()
+        chosen = TemplatesDialog(self, self.timer, self.editor.template_choices()).ask()
+        if chosen is not None:
+            self._apply(self.editor.use_templates, chosen)
 
     def open_dialog(self):
         if not self._confirm_discard():
@@ -664,18 +724,34 @@ class App(tk.Tk):
     def _refresh(self):
         for tooltip in self.tooltips:
             tooltip.hide()
-        self.tree.delete(*self.tree.get_children())
-        for index, row in enumerate(self.editor.rows()):
-            self.tree.insert("", "end", iid=str(index), values=row)
-        for number, field in enumerate(self.editor.missing_fields()):
-            self.tree.insert("", "end", iid=MISSING_ROW + str(number), tags=("missing",),
-                             values=(field.label(), _missing_hint(field)))
+        self._fill_table()
         self._refresh_views()
         self.save_button.state(["!disabled"] if self.editor.dirty else ["disabled"])
         self.apply_button.state(
             ["!disabled"] if self.editor.has_suggestions() else ["disabled"])
         self.title(self.editor.title())
         self._describe_selected()
+
+    def _fill_table(self) -> None:
+        """Show the entries and the fields not yet set, under headings where there are any."""
+        self.tree.delete(*self.tree.get_children())
+        stored = self.editor.rows()
+        missing = self.editor.missing_fields()
+        for number, (heading, rows) in enumerate(self.editor.sections()):
+            if heading:
+                self.tree.insert("", "end", iid=HEADING_ROW + str(number), tags=("heading",),
+                                 values=(heading, ""))
+            for row in rows:
+                self._insert_row(row, stored, missing)
+
+    def _insert_row(self, row: str, stored: List[Tuple[str, str]],
+                    missing: List[TemplateField]) -> None:
+        if row.isdigit():
+            self.tree.insert("", "end", iid=row, values=stored[int(row)])
+            return
+        field = missing[int(row[len(MISSING_ROW):])]
+        self.tree.insert("", "end", iid=row, tags=("missing",),
+                         values=(field.label(), _missing_hint(field)))
 
     def _refresh_views(self) -> None:
         """Offer the views that suit the open file, and bring the one shown up to date."""
@@ -803,10 +879,11 @@ def _missing_hint(field: TemplateField) -> str:
 
 
 def run(path: Optional[str], timer: StepTimer, template: Template,
-        short_names: bool = False, usual: Sequence[ColumnField] = COLUMN_FIELDS) -> int:
+        short_names: bool = False, usual: Sequence[ColumnField] = COLUMN_FIELDS,
+        config: Optional[Config] = None) -> int:
     """Show the window and wait until it is closed. Returns the exit status."""
     try:
-        app = App(path, timer, template, short_names, usual)
+        app = App(path, timer, template, short_names, usual, config)
     except tk.TclError as exc:
         print("imprint: cannot open a window (%s)" % exc, file=sys.stderr)
         return 3

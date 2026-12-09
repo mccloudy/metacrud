@@ -106,25 +106,26 @@ only the terms that have it in their name or label.
 You do not have to remember a key exactly, and you are never limited to the
 keys imprint knows: anything you type yourself is accepted.
 
-In the window, the Add dialog lists the known keys under the Key box. The
-list narrows as you type, and a line beneath it says what the key means and
-whether it holds one value or several. Press Tab to finish a half-typed key,
-as in a terminal: `dc:cre` becomes `dc:creator`. When several keys still
-match, pressing Tab again steps through them one by one, and round again
-after the last. If nothing matches, the bell sounds. Tab never leaves the Key
-box; press Enter there to go on to the Value box. The Down arrow moves into
-the list, and Enter or one click picks a key, so a field can be added
-without typing its name. A long explanation of a key is cut after its first
-sentences and ends in "…"; rest the mouse on it to read the whole of it.
+In the window, the Add dialog lists the known keys under the Key box, each
+under the vocabulary it is from. At first only the vocabularies' names show;
+open one with its arrow or a double click, or just type, and the list narrows
+to what the text finds. A line beneath it says what the key means and whether
+it holds one value or several. Press Tab to finish a half-typed key, as in a
+terminal: `dc:cre` becomes `dc:creator`. When several keys still match,
+pressing Tab again steps through them one by one, and round again after the
+last. If nothing matches, the bell sounds. Tab never leaves the Key box; press
+Enter there to go on to the Value box. The Down arrow moves into the list, and
+Enter or a double click picks a key, so a field can be added without typing
+its name. A long explanation of a key is cut after its first sentences and
+ends in "…"; rest the mouse on it to read the whole of it.
 
-Some keys take their value from a list: the unit and the kind of quantity,
-the data type of a column, and the document type (`dc:type`). For those the
-dialog shows a second list, under the Value box. Type part of a name, a word
-or a symbol (`hPa`, `m/s`, `celsius`) to narrow it, and click a line to put
-that value in the box. When a column already has a kind of quantity, the
-units of that kind come first. Resting the mouse on a line shows what that
-value is, in full. The list is only a help: any other value can still be
-typed.
+Some keys take their value from a list: the unit and the kind of quantity, the
+data type of a column, and the document type (`dc:type`). For those the dialog
+shows a second list, under the Value box. Type part of a name, a word or a
+symbol (`hPa`, `m/s`, `celsius`) to narrow it, and double-click a line to put
+that value in the box. When a column already has a kind of quantity, the units
+of that kind come first. Resting the mouse on a line shows what that value is,
+in full. The list is only a help: any other value can still be typed.
 
 The main window explains the keys already in a file too. Rest the mouse on
 a row and a small note says what its key means, whether it holds one value
@@ -491,11 +492,15 @@ column[air_temp].qudt:hasUnit = unit:DEG_C
 - `key = value` also **suggests** a value. A suggestion is shown, but it is
   stored in a file only when someone asks for that.
 - A prefix imprint does not already know is declared with an `@prefix` line.
+- `@title Weather team` gives the heading the template's fields are shown
+  under. Without it the heading is the file's name: `team`.
 - A line starting with `#` is a comment.
 - Aliases work (`title`, `author`), and so do parts (`column[...]`).
 - List each key once.
 
-Give the template's path to see what a file lacks:
+Give the template's path to see what a file lacks. Your template is used
+together with the standard one, so there is a list for each; a field both of
+them have is under the first:
 
 ```console
 $ imprint list weather.csv --template team.template
@@ -513,10 +518,22 @@ column[wind_speed]
 column[pressure]
   qudt:hasUnit    unit:HectoPA
 
-Not set (template team.template):
+Not set (template dublin-core):
+  dc:subject
   dc:description
   dc:publisher  (suggested: Example Weather Service)
+  dc:contributor
+  dc:date
+  dc:type
+  dc:format
+  dc:identifier
+  dc:source
+  dc:language
+  dc:relation
+  dc:coverage
   dc:rights  (suggested: CC BY 4.0)
+
+Not set (template team):
   dcterms:license  (suggested: https://creativecommons.org/licenses/by/4.0/)
   acme:reviewed  (suggested: no)
 ```
@@ -549,13 +566,69 @@ column[wind_speed]
 column[pressure]
   qudt:hasUnit    unit:HectoPA
 
-Not set (template team.template):
+Not set (template dublin-core):
+  dc:subject
   dc:description
+  dc:contributor
+  dc:date
+  dc:type
+  dc:format
+  dc:identifier
+  dc:source
+  dc:language
+  dc:relation
+  dc:coverage
 ```
 
 In the window (`imprint gui weather.csv --template team.template`) the missing
-fields appear as grey rows below the stored ones; double-click one to fill it
-in.
+fields appear as grey rows; double-click one to fill it in.
+
+### Several templates at once
+
+`--template` can be given more than once. The standard template comes first,
+then yours in the order you name them:
+
+```text
+imprint list notes.md --template ttrpg --template astronomy
+```
+
+Each template's fields are listed under its own heading. When two templates
+suggest a value for the same key, the one named last wins. `--no-default`
+leaves the standard template out, so only the ones you name are used:
+
+```console
+$ imprint list weather.csv --template team.template --no-default
+dc:title         Station 12 weather observations
+dc:creator       Jane Doe
+dc:publisher     Example Weather Service
+dc:rights        CC BY 4.0
+dcterms:license  https://creativecommons.org/licenses/by/4.0/
+acme:reviewed    no
+
+column[air_temp]
+  qudt:hasUnit    unit:DEG_C
+  dc:description  Air temperature at 2 m
+  csvw:datatype   decimal
+
+column[wind_speed]
+  qudt:hasUnit    unit:M-PER-SEC
+
+column[pressure]
+  qudt:hasUnit    unit:HectoPA
+
+Not set (template team):
+  dc:description
+```
+
+In the window the Templates button lists the templates there are, each with a
+tick box. The entries are shown under a heading for each template that is
+ticked, such as "Template dublin-core". Entries that no template lists come
+after those, under the name of the vocabulary their key is from.
+
+A template says which keys a file is expected to have; a vocabulary says
+where a key comes from and what it means. So the Add dialog lists every
+known key under its vocabulary, whatever the templates are, with the keys
+the templates expect at the top.
 
 ### Starting from the starter
 
@@ -566,11 +639,22 @@ $ imprint help template > starter.template
 $ imprint list ingest.py --template starter.template
 (no metadata)
 
-Not set (template starter.template):
+Not set (template dublin-core):
   dc:title
   dc:creator
+  dc:subject
   dc:description
+  dc:publisher
+  dc:contributor
   dc:date
+  dc:type
+  dc:format
+  dc:identifier
+  dc:source
+  dc:language
+  dc:relation
+  dc:coverage
+  dc:rights
 ```
 
 ### A template library
@@ -595,8 +679,9 @@ default = team
 
 Each line under `library` is a folder; they are searched in that order, then
 the built-in template. A folder written without its full path is beside the
-`imprint.conf` that names it. `default` is the template used when none is
-named, on the command line and in the window. A library template called
+`imprint.conf` that names it. `default` is the template used on every file,
+on the command line and in the window, in place of `dublin-core`; to have
+several, write one on each line, as for `library`. A library template called
 `dublin-core` is used in place of the built-in one. Nothing is ever fetched
 from the internet: a library is a folder, on this machine or a shared drive.
 
@@ -758,7 +843,7 @@ are not described.
 ### Commands
 
 ```text
-imprint list   FILE [--template [NAME]]   show all, and what a template lacks
+imprint list   FILE [--template [NAME]]   show all, and what the templates lack
 imprint list   FILE --flat                one entry on each line, full keys
 imprint get    FILE KEY                   print one key's values
 imprint set    FILE KEY=VALUE ...         write, replacing

@@ -99,9 +99,15 @@ template = imprint.load_template("team.template")  # or a template file
 template = imprint.load_template("team")           # or one in a configured library
 
 config = imprint.load_config("report.pdf")         # the imprint.conf files that apply to a file
-config.libraries, config.default_template          # also short_names, split, column_fields, files
+config.libraries, config.default_templates         # also short_names, split, column_fields, files
 imprint.available_templates(config)                # each name and the folder it comes from
-template = imprint.load_template(None, config)     # the configured default template
+template = imprint.load_template(None, config)     # the configured default templates
+
+both = imprint.load_templates(["ttrpg", "astronomy"], config)   # the default, then these two
+only = imprint.load_templates(["ttrpg"], config, include_default=False)
+both = imprint.combine_templates([template, only]) # or combine templates already loaded
+for title, fields in both.sections():              # each template's heading and own fields
+    print(title, [field.label() for field in fields])
 
 md = imprint.read("report.pdf")
 for field in template.missing(md):                 # fields with no value in the file

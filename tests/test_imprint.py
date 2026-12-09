@@ -858,15 +858,17 @@ class CliTests(Base):
         parser = build_parser()
         for argv, expected in [
             (["list", "f", "--json"], {"command": "list", "json": True, "template": None}),
-            (["list", "f", "--template"], {"template": ""}),
+            (["list", "f", "--template"], {"template": [""], "no_default": False}),
             (["templates"], {"file": None, "json": False}),
             (["config", "f", "--json"], {"file": "f", "json": True}),
             (["set", "f", "a=1", "--no-split"], {"no_split": True, "split": None}),
-            (["list", "f", "--template", "team.txt"], {"template": "team.txt"}),
+            (["list", "f", "--template", "team.txt"], {"template": ["team.txt"]}),
+            (["list", "f", "--template", "a", "--template", "b", "--no-default"],
+             {"template": ["a", "b"], "no_default": True}),
             (["apply", "f"], {"template": None, "backup": False}),
             (["apply", "f", "--template", "team.txt", "--backup"],
-             {"template": "team.txt", "backup": True}),
-            (["gui", "f", "--template", "team.txt"], {"template": "team.txt"}),
+             {"template": ["team.txt"], "backup": True}),
+            (["gui", "f", "--template", "team.txt"], {"template": ["team.txt"]}),
             (["ls", "f"], {"file": "f", "json": False}),
             (["get", "f", "title"], {"key": "title"}),
             (["set", "f", "a=1", "--prefix", "ex=http://example.org/", "--backup"],
@@ -1382,7 +1384,7 @@ class ConfigTests(Base):
     def test_nothing_configured_gives_the_built_in_behaviour(self):
         config = imprint.load_config(self.data_file(), self.environ())
         self.assertEqual(config.libraries, ())
-        self.assertIsNone(config.default_template)
+        self.assertEqual(config.default_templates, ())
         self.assertFalse(config.short_names)
         self.assertIsNone(config.split)
         self.assertEqual([file.level for file in config.files], ["user", "project", "system"])
@@ -1394,14 +1396,14 @@ class ConfigTests(Base):
         project = self.project_file("[templates]\ndefault = report\n[window]\n"
                                     "short names = yes\n[values]\nsplit = ;\n")
         config = imprint.load_config(self.data_file(), self.environ())
-        self.assertEqual(config.default_template, "report")
+        self.assertEqual(config.default_templates, ("report",))
         self.assertTrue(config.short_names)
         self.assertEqual(config.split, ";")
         self.assertEqual(config.files[1], imprint.ConfigFile("project", project, True))
         nearer = self.write("project", "data", "imprint.conf",
                             text="[templates]\ndefault = nearer\n")
         config = imprint.load_config(self.data_file(), self.environ())
-        self.assertEqual(config.default_template, "nearer")
+        self.assertEqual(config.default_templates, ("nearer",))
         self.assertEqual(config.files[1].path, nearer)
         # The nearest file is the project's; one further up is not read as well.
         self.assertFalse(config.short_names)
@@ -1410,7 +1412,7 @@ class ConfigTests(Base):
         self.project_file("[templates]\ndefault = report\n[values]\nsplit = ;\n")
         self.user_file("[templates]\ndefault = mine\n")
         config = imprint.load_config(self.data_file(), self.environ())
-        self.assertEqual(config.default_template, "mine")
+        self.assertEqual(config.default_templates, ("mine",))
         self.assertEqual(config.split, ";")
 
     @unittest.skipIf(os.name == "nt", "the system file is under PROGRAMDATA on Windows")
@@ -1434,7 +1436,7 @@ class ConfigTests(Base):
         environ = self.environ(IMPRINT_CONFIG=named, IMPRINT_TEMPLATES=first)
         config = imprint.load_config(self.data_file(), environ)
         self.assertEqual(config.files, (imprint.ConfigFile("IMPRINT_CONFIG", named, True),))
-        self.assertIsNone(config.default_template)
+        self.assertEqual(config.default_templates, ())
         self.assertEqual(config.split, " ")
         self.assertEqual(config.libraries, (first,))
         with self.assertRaises(ImprintError) as caught:
@@ -1487,7 +1489,7 @@ class ConfigTests(Base):
 
     def test_default_template_comes_from_the_configuration(self):
         folder, config = self.library()
-        config = imprint.Config(libraries=config.libraries, default_template="report")
+        config = imprint.Config(libraries=config.libraries, default_templates=("report",))
         self.assertEqual(load_template(None, config).name, "report")
         self.assertEqual(load_template("dublin-core", config).name, "dublin-core")
 
@@ -1509,7 +1511,43 @@ class ConfigTests(Base):
         user = self.user_file("[templates]\ndefault = mine\n")
         config = imprint.load_config(self.data_file(), self.environ())
         self.assertEqual(config.default_template_file, user)
-        self.assertIsNone(imprint.Config(default_template="x").default_template_file)
+        self.assertIsNone(imprint.Config(default_templates=("x",)).default_template_file)
+
+    def test_default_can_name_several_templates(self):
+        self.library()
+        self.write("library", "extra.template", text="@title Extras\ndc:language = en\n")
+        project = self.project_file("[templates]\nlibrary = ../library\n"
+                                    "default =\n    report\n    extra\n")
+        config = imprint.load_config(self.data_file(), self.environ())
+        self.assertEqual(config.default_templates, ("report", "extra"))
+        self.assertEqual(config.default_template_file, project)
+        default = load_template(None, config)
+        self.assertEqual([part.title for part in default.parts], ["report", "Extras"])
+        self.assertEqual([field.key for field in default.fields],
+                         ["dc:title", "dc:publisher", "dc:language"])
+        more = imprint.load_templates(["dublin-core"], config)
+        self.assertEqual([part.name for part in more.parts],
+                         ["report", "extra", "dublin-core"])
+        only = imprint.load_templates(["extra"], config, include_default=False)
+        self.assertEqual([part.name for part in only.parts], ["extra"])
+        # The whole list comes from the file that wins; the lists are not joined.
+        self.user_file("[templates]\ndefault = extra\n")
+        config = imprint.load_config(self.data_file(), self.environ())
+        self.assertEqual(config.default_templates, ("extra",))
+
+    def test_commands_combine_the_default_templates_with_those_named(self):
+        self.configured("[templates]\nlibrary = library\ndefault =\n    report\n"
+                        "    dublin-core\n")
+        path = self.copy("sample.txt")
+        code, out, _ = self.run_cli("config")
+        self.assertIn("  default templates   report\n                      dublin-core\n", out)
+        self.assertEqual(json.loads(self.run_cli("config", "--json")[1])["default_templates"],
+                         ["report", "dublin-core"])
+        code, out, _ = self.run_cli("list", path, "--template")
+        # The library's dublin-core has one field, which report lists first.
+        self.assertEqual(out.split("\n\n", 1)[1],
+                         "Not set (template report):\n  dc:title\n"
+                         "  dc:publisher  (suggested: Acme)\n")
 
     def configured(self, text):
         """Make the test folder a project with this configuration and a library; patch the
@@ -1527,9 +1565,10 @@ class ConfigTests(Base):
         code, out, _ = self.run_cli("list", path, "--template")
         self.assertEqual(code, 0)
         self.assertIn("Not set (template report):", out)
-        code, out, _ = self.run_cli("list", path, "--template", "dublin-core")
+        code, out, _ = self.run_cli("list", path, "--template", "dublin-core", "--no-default")
         self.assertIn("Not set (template dublin-core):\n  dc:title\n", out)
         self.assertNotIn("dc:creator", out)
+        self.assertNotIn("template report", out)
         code, out, _ = self.run_cli("apply", path)
         self.assertEqual((code, out), (0, "dc:publisher = Acme\n"))
         self.assertEqual(completion.complete_words(["apply", path, "--template", ""],
@@ -1563,7 +1602,7 @@ class ConfigTests(Base):
             "",
             "Settings in force:",
             "  template libraries  " + os.path.join(self.dir, "library"),
-            "  default template    dublin-core",
+            "  default templates   dublin-core",
             "  short names         no",
             "  split values at     ';'",
             "  column fields       unit = qudt:hasUnit",
@@ -1580,8 +1619,9 @@ class ConfigTests(Base):
     def test_config_command_with_nothing_configured(self):
         code, out, _ = self.run_cli("config", "--json")
         doc = json.loads(out)
-        self.assertEqual((doc["template_libraries"], doc["default_template"],
-                          doc["short_names"], doc["split"]), ([], "dublin-core", False, None))
+        self.assertEqual((doc["template_libraries"], doc["default_templates"],
+                          doc["short_names"], doc["split"]),
+                         ([], ["dublin-core"], False, None))
         code, out, _ = self.run_cli("config")
         self.assertIn("  template libraries  (none)\n", out)
         self.assertIn("  split values at     (never)\n", out)
@@ -1907,9 +1947,9 @@ class TemplateTests(Base):
                 self.assertEqual(out[len(plain):].splitlines(),
                                  ["", "Not set (template dublin-core):"]
                                  + ["  " + key for key in unset])
-                code, out, _ = self.run_cli("list", path, "--template", team)
+                code, out, _ = self.run_cli("list", path, "--template", team, "--no-default")
                 self.assertEqual(out[len(plain):].splitlines(), [
-                    "", "Not set (template team.template):",
+                    "", "Not set (template team):",
                     "  dc:publisher  (suggested: Acme Ltd)",
                     "  dc:rights  (suggested: Line one\\nLine two)",
                     "  acme:reviewed  (suggested: no)",
@@ -1921,9 +1961,10 @@ class TemplateTests(Base):
     def test_list_says_when_nothing_is_missing(self):
         path = self.copy("sample.csv")
         self.run_cli("set", path, "title=A title")
-        code, out, _ = self.run_cli("list", path, "--template", self.team_file(["dc:title"]))
+        code, out, _ = self.run_cli("list", path, "--template", self.team_file(["dc:title"]),
+                                    "--no-default")
         self.assertEqual(code, 0)
-        self.assertEqual(out.splitlines()[-1], "Every field of template team.template is set.")
+        self.assertEqual(out.splitlines()[-1], "Every field of template team is set.")
 
     def test_list_json_with_template(self):
         import json
@@ -1931,9 +1972,12 @@ class TemplateTests(Base):
         self.run_cli("set", path, "title=A title")
         _, plain, _ = self.run_cli("list", path, "--json")
         self.assertNotIn("template", json.loads(plain))
-        _, out, _ = self.run_cli("list", path, "--json", "--template", self.team_file())
+        _, out, _ = self.run_cli("list", path, "--json", "--template", self.team_file(),
+                                 "--no-default")
         doc = json.loads(out)
         self.assertEqual(doc["entries"], json.loads(plain)["entries"])
+        self.assertEqual(doc["templates"], [{"title": "team",
+                                             "missing": doc["template"]["missing"]}])
         self.assertEqual(doc["template"]["name"], "team.template")
         self.assertEqual(doc["template"]["missing"][0],
                          {"scope": None, "key": "dc:publisher", "suggestion": "Acme Ltd"})
@@ -2008,6 +2052,167 @@ class TemplateTests(Base):
         self.assertEqual([field.key for field in template.missing(imprint.read(path))],
                          ["dc:source"])
         self.assertEqual(imprint.read(path).get("dc:title"), ["Filled in"])
+
+    def lab(self):
+        """Two templates that overlap: a default-like one and one for a laboratory."""
+        first = Template.from_lines("house.template", [
+            "@title House rules", "dc:title", "dc:publisher = Acme Ltd", "dc:rights"])
+        second = Template.from_lines("lab", [
+            "@prefix lab = http://lab.example/ns/", "dc:publisher = Acme Laboratories",
+            "lab:bench", "dc:rights", "lab:method = titration"])
+        return first, second
+
+    def test_a_template_has_a_title_for_its_heading(self):
+        first, second = self.lab()
+        self.assertEqual((first.name, first.title), ("house.template", "House rules"))
+        self.assertEqual((second.name, second.title), ("lab", "lab"))
+        self.assertEqual(load_template(self.team_file()).title, "team")
+        self.assertEqual(load_template().title, "dublin-core")
+        self.assertEqual(first.parts, (first,))
+        self.assertEqual(first.sections(), [("House rules", first.fields)])
+        for lines, expected in [(["@title"], "line 1: @title needs a heading"),
+                                (["@title A", "dc:title", "@title B"],
+                                 "line 3: @title is given twice")]:
+            with self.subTest(lines=lines):
+                with self.assertRaises(ImprintError) as caught:
+                    Template.from_lines("bad", lines)
+                self.assertIn(expected, str(caught.exception))
+
+    def test_templates_combine_in_order_and_the_last_suggestion_wins(self):
+        first, second = self.lab()
+        both = imprint.combine_templates([first, second])
+        self.assertEqual((both.name, both.title), ("house.template, lab", "House rules, lab"))
+        self.assertEqual(both.parts, (first, second))
+        self.assertEqual([(field.key, field.suggestion) for field in both.fields], [
+            ("dc:title", ""), ("dc:publisher", "Acme Laboratories"), ("dc:rights", ""),
+            ("lab:bench", ""), ("lab:method", "titration")])
+        self.assertEqual(both.prefixes, {"lab": "http://lab.example/ns/"})
+        self.assertEqual(
+            [(title, [field.key for field in fields]) for title, fields in both.sections()],
+            [("House rules", ["dc:title", "dc:publisher", "dc:rights"]),
+             ("lab", ["lab:bench", "lab:method"])])
+        # A later template that suggests nothing leaves an earlier suggestion standing.
+        swapped = imprint.combine_templates([second, first])
+        self.assertEqual(swapped.fields[0], TemplateField(None, "dc:publisher", "Acme Ltd"))
+        # One template is itself; a combined one can be combined again.
+        self.assertIs(imprint.combine_templates([first]), first)
+        again = imprint.combine_templates([both, load_template()])
+        self.assertEqual([part.name for part in again.parts],
+                         ["house.template", "lab", "dublin-core"])
+        # A template all of whose fields come earlier has no section of its own.
+        self.assertEqual([title for title, _ in
+                          imprint.combine_templates([load_template(), first]).sections()],
+                         ["dublin-core"])
+
+    def test_combined_templates_fill_and_apply_as_one(self):
+        both = imprint.combine_templates(self.lab())
+        md = Metadata()
+        md.set("dc:title", ["A title"])
+        self.assertEqual([field.key for field in both.missing(md)],
+                         ["dc:publisher", "dc:rights", "lab:bench", "lab:method"])
+        applied = both.apply_suggestions(md)
+        self.assertEqual([field.key for field in applied], ["dc:publisher", "lab:method"])
+        self.assertEqual(md.get("dc:publisher"), ["Acme Laboratories"])
+        self.assertEqual(md.prefixes["lab"], "http://lab.example/ns/")
+
+    def test_templates_that_disagree_on_a_prefix_cannot_be_combined(self):
+        first, second = self.lab()
+        other = Template.from_lines("other", ["@prefix lab = http://elsewhere.example/",
+                                              "lab:bench"])
+        with self.assertRaises(ImprintError) as caught:
+            imprint.combine_templates([first, second, other])
+        self.assertEqual(str(caught.exception), "templates lab and other: prefix 'lab' differs")
+        with self.assertRaises(ImprintError) as caught:
+            imprint.combine_templates([])
+        self.assertEqual(str(caught.exception), "no template to use")
+
+    def test_load_templates_puts_the_default_first_unless_told_not_to(self):
+        team = self.team_file()
+        both = imprint.load_templates([team])
+        self.assertEqual([part.name for part in both.parts], ["dublin-core", "team.template"])
+        self.assertEqual(both.fields[:15], [
+            TemplateField(None, field.key, "Acme Ltd" if field.key == "dc:publisher" else
+                          "Line one\nLine two" if field.key == "dc:rights" else "")
+            for field in load_template().fields])
+        only = imprint.load_templates([team], include_default=False)
+        self.assertEqual(only.fields, load_template(team).fields)
+        # Named twice, or named when it is the default already, a template is used once.
+        again = imprint.load_templates(["dublin-core", team, team])
+        self.assertEqual([part.name for part in again.parts], ["dublin-core", "team.template"])
+        self.assertEqual(imprint.load_templates().fields, load_template().fields)
+        with self.assertRaises(ImprintError):
+            imprint.load_templates([], include_default=False)
+
+    def test_list_shows_what_each_template_lacks(self):
+        team = self.team_file()
+        path = self.copy("sample.csv")
+        self.run_cli("set", path, "title=A title", "dc:source=Somewhere")
+        _, plain, _ = self.run_cli("list", path)
+        code, out, err = self.run_cli("list", path, "--template", team)
+        self.assertEqual((code, err), (0, ""))
+        self.assertTrue(out.startswith(plain))
+        lines = out[len(plain):].splitlines()
+        self.assertEqual(lines[:4], ["", "Not set (template dublin-core):", "  dc:creator",
+                                     "  dc:subject"])
+        self.assertIn("  dc:publisher  (suggested: Acme Ltd)", lines)
+        self.assertEqual(lines[lines.index("Not set (template team):") - 1:], [
+            "", "Not set (template team):", "  acme:reviewed  (suggested: no)",
+            "  column[air_temp].qudt:hasUnit  (suggested: unit:DEG_C)"])
+        # Naming the default as well changes nothing; a bare --template is the default alone.
+        self.assertEqual(self.run_cli("list", path, "--template", team, "--template",
+                                      "dublin-core", "--template")[1], out)
+        self.assertNotIn("template team", self.run_cli("list", path, "--template")[1])
+        code, out, _ = self.run_cli("list", path, "--json", "--template", team)
+        doc = json.loads(out)
+        self.assertEqual(doc["template"]["name"], "dublin-core, team.template")
+        self.assertEqual([part["title"] for part in doc["templates"]], ["dublin-core", "team"])
+        self.assertEqual([field["key"] for field in doc["templates"][1]["missing"]],
+                         ["acme:reviewed", "qudt:hasUnit"])
+        self.assertEqual(sum(len(part["missing"]) for part in doc["templates"]),
+                         len(doc["template"]["missing"]))
+
+    def test_list_says_when_no_template_lacks_anything(self):
+        path = self.copy("sample.txt")
+        self.run_cli("set", path, "title=A title", "creator=Me")
+        first = self.team_file(["dc:title"])
+        second = os.path.join(self.dir, "second.template")
+        with open(second, "w", encoding="utf-8", newline="") as handle:
+            handle.write("@title Second one\ndc:creator\n")
+        code, out, _ = self.run_cli("list", path, "--no-default", "--template", first,
+                                    "--template", second)
+        self.assertEqual(out.splitlines()[-1],
+                         "Every field of templates team, Second one is set.")
+        code, _, err = self.run_cli("list", path, "--no-default", "--template")
+        self.assertEqual((code, err), (2, "imprint: no template to use\n"))
+
+    def test_apply_writes_the_suggestions_of_every_template(self):
+        path = self.copy("sample.csv")
+        lab = os.path.join(self.dir, "lab.template")
+        with open(lab, "w", encoding="utf-8", newline="") as handle:
+            handle.write("dc:publisher = Acme Laboratories\ndc:language = en\n")
+        code, out, err = self.run_cli("apply", path, "--template", self.team_file(),
+                                      "--template", lab)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out.splitlines()[:2], ["dc:publisher = Acme Laboratories",
+                                                "dc:language = en"])
+        md = imprint.read(path)
+        self.assertEqual(md.get("dc:publisher"), ["Acme Laboratories"])
+        self.assertEqual(md.get("acme:reviewed"), ["no"])
+        other = self.copy("sample.txt")
+        code, out, _ = self.run_cli("apply", other, "--template", lab, "--no-default")
+        self.assertEqual(out.splitlines(), ["dc:publisher = Acme Laboratories",
+                                            "dc:language = en"])
+
+    def test_known_keys_are_grouped_by_vocabulary_never_by_template(self):
+        both = imprint.load_templates([self.team_file()])
+        choices = imprint.known_keys(both)
+        groups = {choice.key: choice.group for choice in choices}
+        self.assertEqual(groups["dc:title"], imprint.load_vocabulary("dc").title)
+        self.assertEqual(groups["acme:reviewed"], "Your own keys")
+        self.assertEqual([group for group in groups.values() if "emplate" in group], [])
+        # What the templates expect is still offered first.
+        self.assertEqual([choice.key for choice in choices][:len(both.fields)],
+                         [field.label() for field in both.fields])
 
 
 DUBLIN_CORE_SAMPLE = """
@@ -2780,7 +2985,8 @@ class ManualPageTests(Base):
         for usage in ("\\fBimprint set\\fR [\\-\\-backup] [\\-\\-prefix NAME=IRI] "
                       "[\\-\\-split TEXT] [\\-\\-no\\-split] "
                       "FILE KEY=VALUE ...",
-                      "\\fBimprint list\\fR [\\-\\-flat] [\\-\\-json] [\\-\\-template [NAME]] FILE",
+                      "\\fBimprint list\\fR [\\-\\-flat] [\\-\\-json] [\\-\\-template [NAME]] "
+                      "[\\-\\-no\\-default] FILE",
                       "\\fBimprint column\\fR [\\-\\-backup] FILE NAME [FIELD=VALUE ...]",
                       "\\fBimprint columns\\fR [\\-\\-json] FILE",
                       "\\fBimprint prefix\\fR [\\-\\-backup] [\\-\\-remove NAME] FILE [NAME=IRI ...]",
@@ -2948,7 +3154,7 @@ class KeyTests(Base):
         self.assertEqual(found[:2], ["dc:publisher", "column[a].dc:description"])
         self.assertEqual(choices[0], imprint.KeyChoice(
             "dc:publisher", "Publisher", "An entity responsible for making the resource "
-            "available.", "Template team", False))
+            "available.", imprint.load_vocabulary("dc").title, False))
         self.assertEqual(found[-1], "acme:code")
         self.assertEqual(choices[-1].group, "In this file")
         for prefix in ("dc", "dcterms", "csvw"):
@@ -3156,7 +3362,7 @@ class KeyTests(Base):
              ["column[air_temp].qudt:hasUnit", "column[pressure].dc:description"]),
             (["rm", path, "dc:"], ["dc:title"]),
             (["get", "no-such-file.csv", ""], []),
-            (["list", path, "--"], ["--flat", "--help", "--json", "--template"]),
+            (["list", path, "--"], ["--flat", "--help", "--json", "--no-default", "--template"]),
             (["column", ""], []),
             (["column", path, ""], ["timestamp", "air_temp", "wind_speed", "pressure"]),
             (["column", path, "air"], ["air_temp"]),
@@ -3441,8 +3647,9 @@ class WindowLogicTests(Base):
                 self.assertEqual([c.key for c in gui.filter_choices(typed, choices)], expected)
         groups = gui.grouped_choices(choices)
         self.assertEqual([name for name, _ in groups], [
-            "Template dublin-core", "Short names", "DCMI Metadata Terms",
-            "CSVW Namespace Vocabulary Terms", "Other well-known keys", "In this file"])
+            imprint.load_vocabulary("dc").title, "Short names", "DCMI Metadata Terms",
+            "CSVW Namespace Vocabulary Terms", "QUDT", "XMP Rights Management",
+            "In this file"])
         self.assertEqual(sum(len(members) for _, members in groups), len(choices))
         self.assertEqual([c.key for c in groups[-1][1]], ["column[air_temp].qudt:hasUnit"])
 
@@ -3523,6 +3730,9 @@ class WindowLogicTests(Base):
         app.tree.event_generate("<Motion>", x=x + 40, y=y + height // 2)
         app.update()
         self.assertTrue(tooltip.visible())
+        # The row of a key from no vocabulary is below the template's, out of sight.
+        app.tree.see("4")
+        app.update()
         x, y, _, height = app.tree.bbox("4")
         app.tree.event_generate("<Motion>", x=x + 20, y=y + height // 2)
         app.update()
@@ -3763,7 +3973,7 @@ class WindowLogicTests(Base):
         self.assertEqual(imprint.read(path).get("dc:creator"), ["Bob Roe"])
 
     def stored_rows(self, app):
-        return [row for row in app.tree.get_children() if not row.startswith("missing:")]
+        return [row for row in app.tree.get_children() if row.isdigit()]
 
     def test_views_offered_depend_on_the_file(self):
         self.assertEqual([name for name, _ in gui.VIEWS], ["entries", "outline", "form"])
@@ -4186,7 +4396,17 @@ class WindowLogicTests(Base):
         tree.event_generate("<ButtonRelease-1>", x=5, y=5)
         tree.update()
 
-    def test_window_dialog_lists_the_values_of_a_key_and_one_click_picks(self):
+    def double_click(self, tree, row):
+        """Two quick presses on a row of a list, which Tk takes as a double click."""
+        tree.see(row)
+        tree.update()
+        left, top, width, height = tree.bbox(row)
+        for _ in range(2):
+            tree.event_generate("<Button-1>", x=left + width // 2, y=top + height // 2)
+            tree.event_generate("<ButtonRelease-1>", x=left + width // 2, y=top + height // 2)
+        tree.update()
+
+    def test_window_dialog_lists_the_values_of_a_key_and_a_double_click_picks(self):
         path, _ = self.open()
         app = self.open_window(path)
         from imprint import gui_window
@@ -4199,12 +4419,31 @@ class WindowLogicTests(Base):
         # No list for a key that takes any text.
         self.assertFalse(dialog.value_frame.winfo_ismapped())
         self.assertEqual(self.listed_value_rows(dialog), [])
-        # One click in the key list picks the key; a group heading picks nothing.
+        # With only a scope typed every key is listed, so the groups start closed;
+        # a double click on a group opens it and picks nothing.
+        groups = dialog.key_list.get_children()
+        self.assertEqual([bool(dialog.key_list.item(group, "open")) for group in groups],
+                         [False] * len(groups))
+        self.double_click(dialog.key_list, groups[0])
+        self.assertTrue(dialog.key_list.item(groups[0], "open"))
+        self.assertEqual(dialog.key_var.get(), "column[air_temp].")
+        # Typing shows what was found, in open groups.
+        dialog.key_var.set("column[air_temp].hasUnit")
+        self.assertTrue(all(dialog.key_list.item(group, "open")
+                            for group in dialog.key_list.get_children()))
+        for typed, opened in [("", False), ("  ", False), ("column[a].", False),
+                              ("dc", True), ("column[a].t", True)]:
+            with self.subTest(typed=typed):
+                self.assertEqual(gui.groups_start_open(typed), opened)
+        # A double click in the key list picks the key; one click only selects it,
+        # and a group heading picks nothing.
         dialog.key_var.set("column[air_temp].hasUnit")
         rows = [row for row in dialog.key_list.get_children()]
-        self.click(dialog.key_list, rows[0])
+        self.double_click(dialog.key_list, rows[0])
         self.assertEqual(dialog.key_var.get(), "column[air_temp].hasUnit")
         self.click(dialog.key_list, dialog.key_list.get_children(rows[0])[0])
+        self.assertEqual(dialog.key_var.get(), "column[air_temp].hasUnit")
+        self.double_click(dialog.key_list, dialog.key_list.get_children(rows[0])[0])
         self.assertEqual(dialog.key_var.get(), "column[air_temp].qudt:hasUnit")
         dialog.update()
         # The key takes units: the list appears, the column's kind first, and is cut short.
@@ -4213,13 +4452,15 @@ class WindowLogicTests(Base):
         self.assertEqual(listed[:3], ["unit:DEG_C", "unit:DEG_C_GROWING_CEREAL", "unit:DEG_F"])
         self.assertEqual(len(listed), gui.VALUE_LIST_LIMIT + 1)
         self.assertTrue(listed[-1].endswith("more: type to narrow the list)"))
-        # Typing narrows it by name, word or symbol; one click puts a value in the box.
+        # Typing narrows it by name, word or symbol; a double click puts a value in the box.
         dialog.text.insert("1.0", "fahr")
         dialog._list_values()
         self.assertEqual(self.listed_value_rows(dialog)[0], "unit:DEG_F")
         first = dialog.value_list.get_children()[0]
         self.assertEqual(dialog.value_list.item(first, "values")[0], "Degree Fahrenheit  (°F)")
         self.click(dialog.value_list, first)
+        self.assertEqual(dialog.text.get("1.0", "end-1c"), "fahr")
+        self.double_click(dialog.value_list, first)
         self.assertEqual(dialog.text.get("1.0", "end-1c"), "unit:DEG_F")
         # Anything else can still be typed, and is what the dialog returns.
         dialog.text.delete("1.0", "end")
@@ -4406,7 +4647,7 @@ class WindowLogicTests(Base):
         self.assertTrue(app.apply_button.instate(["!disabled"]))
         app.tree.selection_set("missing:1")
         app.delete()
-        self.assertEqual(len(app.tree.get_children()), 7)
+        self.assertEqual(len(self.stored_rows(app)) + len(self.missing_rows(app)), 7)
         self.assertFalse(app.editor.dirty)
         app.apply_suggestions()
         self.assertEqual(self.missing_rows(app), ["missing:0"])
@@ -4433,6 +4674,108 @@ class WindowLogicTests(Base):
         steps = err.getvalue()
         self.assertLess(steps.index("close requested"), steps.index("window destroyed"))
         self.assertEqual(app.children, {})
+
+    def two_templates(self):
+        """The default template with one for the weather team on top."""
+        team = Template.from_lines("team.template", [
+            "@title Weather team", "dc:title", "dc:publisher = Acme Ltd",
+            "column[air_temp].qudt:hasUnit", "dcterms:license"])
+        return imprint.combine_templates([load_template(), team])
+
+    def test_entries_are_under_one_heading_per_template(self):
+        path, editor = self.open()
+        count = len(editor.md.entries)
+        missing = len(editor.missing_fields())
+        # One template has its heading too: its entries and what is not set, then
+        # the entry it does not list, under the vocabulary of its key.
+        self.assertEqual(editor.sections(), [
+            ("Template dublin-core", [str(index) for index in range(count - 1)]
+             + ["missing:%d" % number for number in range(missing)]),
+            ("QUDT", [str(count - 1)])])
+        editor.use_templates(["dublin-core"])
+        self.assertEqual(len(editor.sections()), 2)
+        editor = gui.MetadataEditor(self.two_templates())
+        editor.load(path)
+        # Everything in the sample file is in one template or the other.
+        self.assertEqual([heading for heading, _ in editor.sections()],
+                         ["Template dublin-core", "Template Weather team"])
+        editor.add("project", "Apollo")
+        editor.add("dcterms:created", "2026-01-01")
+        sections = editor.sections()
+        self.assertEqual([heading for heading, _ in sections],
+                         ["Template dublin-core", "Template Weather team", "Your own keys",
+                          imprint.load_vocabulary("dcterms").title])
+        keys = [[editor._row_key(row) for row in rows] for _, rows in sections]
+        self.assertTrue(all(key.startswith("dc:") for key in keys[0]))
+        self.assertIn("dc:title", keys[0])
+        self.assertIn("dc:publisher", keys[0])
+        self.assertEqual(keys[1], ["column[air_temp].qudt:hasUnit", "dcterms:license"])
+        self.assertEqual(keys[2:], [["imprint:project"], ["dcterms:created"]])
+        # Every row is under exactly one heading.
+        rows = [row for _, found in sections for row in found]
+        self.assertEqual(sorted(rows), sorted(
+            [str(index) for index in range(len(editor.md.entries))]
+            + ["missing:%d" % number for number in range(len(editor.missing_fields()))]))
+        # With nothing stored, every field of both templates is still listed.
+        editor.clear()
+        self.assertEqual([heading for heading, _ in editor.sections()],
+                         ["Template dublin-core", "Template Weather team"])
+
+    def test_templates_in_use_can_be_chosen(self):
+        folder = os.path.join(self.dir, "library")
+        os.makedirs(folder)
+        for name, text in (("lab", "@title Laboratory\ndc:language = en\n"),
+                           ("field", "dc:coverage\n")):
+            with open(os.path.join(folder, name + ".template"), "w", encoding="utf-8",
+                      newline="") as handle:
+                handle.write(text)
+        config = imprint.Config(libraries=(folder,))
+        team = Template.from_lines("team.template", ["dc:title"])
+        editor = gui.MetadataEditor(imprint.combine_templates([load_template(), team]),
+                                    config=config)
+        self.assertEqual(editor.template_choices(), [
+            ("dublin-core", True), ("team.template", True), ("field", False), ("lab", False)])
+        editor.use_templates(["dublin-core", "lab"])
+        self.assertEqual([part.title for part in editor.template.parts],
+                         ["dublin-core", "Laboratory"])
+        # One that came from a file is still offered once it is no longer in use.
+        self.assertEqual(editor.template_choices(), [
+            ("dublin-core", True), ("lab", True), ("field", False), ("team.template", False)])
+        editor.use_templates(["team.template"])
+        self.assertIs(editor.template, team)
+        for names in ([], ["nosuch"]):
+            with self.subTest(names=names):
+                with self.assertRaises(ImprintError):
+                    editor.use_templates(names)
+                self.assertIs(editor.template, team)
+
+    def test_window_shows_headings_and_follows_the_templates_dialog(self):
+        path, _ = self.open()
+        app = self.open_window(path)
+        headings = [row for row in app.tree.get_children() if row.startswith("heading:")]
+        self.assertEqual([app.tree.item(row, "values")[0] for row in headings],
+                         ["Template dublin-core", "QUDT"])
+        from imprint import gui_window
+        dialog = gui_window.TemplatesDialog(app, app.timer, app.editor.template_choices())
+        self.addCleanup(dialog.destroy)
+        self.assertEqual({name: tick.get() for name, tick in dialog.ticks.items()},
+                         {"dublin-core": True})
+        dialog._ok()
+        self.assertEqual(dialog.result, ["dublin-core"])
+        app.editor.template = self.two_templates()
+        app.editor.add("project", "Apollo")
+        app._refresh()
+        headings = [row for row in app.tree.get_children() if row.startswith("heading:")]
+        self.assertEqual([app.tree.item(row, "values")[0] for row in headings],
+                         ["Template dublin-core", "Template Weather team", "Your own keys"])
+        shown = [row for row in app.tree.get_children() if not row.startswith("heading:")]
+        self.assertEqual(sorted(shown),
+                         sorted(row for _, rows in app.editor.sections() for row in rows))
+        # A heading is not an entry: nothing is selected for Edit or Delete, and it says nothing.
+        app.tree.selection_set(headings[0])
+        self.assertIsNone(app._selected())
+        self.assertIsNone(app._selected_missing())
+        self.assertEqual(app.editor.row_description(headings[0]), "")
 
 
 class IndependentParserTests(Base):

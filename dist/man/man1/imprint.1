@@ -2,7 +2,7 @@
 .SH NAME
 imprint \- embed key\-value metadata inside files
 .SH "SYNOPSIS"
-\fBimprint list\fR [\-\-flat] [\-\-json] [\-\-template [NAME]] FILE
+\fBimprint list\fR [\-\-flat] [\-\-json] [\-\-template [NAME]] [\-\-no\-default] FILE
 .br
 \fBimprint get\fR FILE KEY
 .br
@@ -20,7 +20,7 @@ imprint \- embed key\-value metadata inside files
 .br
 \fBimprint prefix\fR [\-\-backup] [\-\-remove NAME] FILE [NAME=IRI ...]
 .br
-\fBimprint apply\fR [\-\-backup] [\-\-template NAME] FILE
+\fBimprint apply\fR [\-\-backup] [\-\-template NAME] [\-\-no\-default] FILE
 .br
 \fBimprint copy\fR [\-\-backup] SOURCE TARGET
 .br
@@ -34,7 +34,7 @@ imprint \- embed key\-value metadata inside files
 .br
 \fBimprint terms\fR [\-\-kind NAME] [\-\-json] [\-\-ucum\-licence] [PREFIX] [SEARCH]
 .br
-\fBimprint gui\fR [\-\-template NAME] [\-\-debug] [FILE]
+\fBimprint gui\fR [\-\-template NAME] [\-\-no\-default] [\-\-debug] [FILE]
 .br
 \fBimprint help\fR [\-\-markdown] [TOPIC]
 .br
@@ -63,7 +63,7 @@ Show a short description of imprint, or of the command it follows, and stop.
 \fB\-\-version\fR
 Print the version of imprint.
 .SH "COMMANDS"
-.SS "imprint list [\-\-flat] [\-\-json] [\-\-template [NAME]] FILE"
+.SS "imprint list [\-\-flat] [\-\-json] [\-\-template [NAME]] [\-\-no\-default] FILE"
 Show all metadata in a file.
 Also typed as \fBimprint ls\fR.
 .PP
@@ -75,7 +75,10 @@ Show each entry on one line, with its part written in front of the key.
 Output JSON.
 .TP
 \fB\-\-template [NAME]\fR
-Also show the fields of a template that the file lacks; NAME is a template file or a name listed by 'imprint templates' (default: the configured one, else dublin\-core).
+Also show the fields the file lacks of the default templates (the configured ones, else dublin\-core) and of NAME, a template file or a name listed by 'imprint templates'; may be given several times.
+.TP
+\fB\-\-no\-default\fR
+Leave the default templates out and use only those named.
 .SS "imprint get FILE KEY"
 Print the value(s) of one key.
 .SS "imprint set [\-\-backup] [\-\-prefix NAME=IRI] [\-\-split TEXT] [\-\-no\-split] FILE KEY=VALUE ..."
@@ -142,7 +145,7 @@ Keep the original as FILE.bak.
 .TP
 \fB\-\-remove NAME\fR
 Stop declaring a prefix that no key uses any more.
-.SS "imprint apply [\-\-backup] [\-\-template NAME] FILE"
+.SS "imprint apply [\-\-backup] [\-\-template NAME] [\-\-no\-default] FILE"
 Write a template's suggested values for the fields a file lacks.
 .PP
 .TP
@@ -150,7 +153,10 @@ Write a template's suggested values for the fields a file lacks.
 Keep the original as FILE.bak.
 .TP
 \fB\-\-template NAME\fR
-A template file or a name listed by 'imprint templates' (default: the configured one, else dublin\-core).
+A template to use besides the default ones (the configured ones, else dublin\-core): a template file or a name listed by 'imprint templates'; may be given several times.
+.TP
+\fB\-\-no\-default\fR
+Leave the default templates out and use only those named.
 .SS "imprint copy [\-\-backup] SOURCE TARGET"
 Copy metadata from one file to another.
 .PP
@@ -189,12 +195,15 @@ Output JSON.
 .TP
 \fB\-\-ucum\-licence\fR
 Print the full licence of the UCUM codes listed with the units.
-.SS "imprint gui [\-\-template NAME] [\-\-debug] [FILE]"
+.SS "imprint gui [\-\-template NAME] [\-\-no\-default] [\-\-debug] [FILE]"
 Open the metadata window.
 .PP
 .TP
 \fB\-\-template NAME\fR
-Show the fields of this template instead of the default; a template file or a name listed by 'imprint templates'.
+Show the fields of this template besides the default ones; a template file or a name listed by 'imprint templates'; may be given several times.
+.TP
+\fB\-\-no\-default\fR
+Leave the default templates out and use only those named.
 .TP
 \fB\-\-debug\fR
 Print step timings, to find out where the window is slow.
