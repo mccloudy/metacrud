@@ -61,8 +61,4 @@ if ($AddToPath) {
         Write-Host "Added $dir to your PATH (open a new terminal to use it)."
     }
 }
-Write-Host "Installed to $dir"
-Write-Host "Command:  `"$dir\imprint.cmd`" list <file>"
-Write-Host 'Right-click any file and choose "Show metadata".'
-Write-Host 'Tab completion in PowerShell: add this line to your profile (notepad $PROFILE):'
-Write-Host '  imprint completion powershell | Out-String | Invoke-Expression'
+Write-Host "imprint installed in $dir"

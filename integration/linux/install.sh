@@ -85,11 +85,6 @@ Exec=$BIN/imprint gui %f
 WRAP
 chmod +x "$DATA/kio/servicemenus/imprint.desktop"
 
-echo "Installed. Command: $BIN/imprint"
-case ":$PATH:" in *":$BIN:"*) ;; *) echo "Note: add $BIN to your PATH to type 'imprint' directly." ;; esac
-echo "Manual: man imprint (also: man imprint-guide, man imprint-examples)."
-case ":$PATH:" in *":$BIN:"*) ;; *) echo "  Until $BIN is on your PATH:  man -M $DATA/man imprint" ;; esac
-echo "Tab completion: bash picks it up in a new terminal (with the bash-completion package)."
-echo "  Without that package, add to ~/.bashrc:  eval \"\$(imprint completion bash)\""
-echo "  zsh: add to ~/.zshrc, before compinit:   fpath=($DATA/zsh/site-functions \$fpath)"
-python3 -c "import tkinter" 2>/dev/null || echo "Note: the window needs Tkinter (e.g. sudo apt install python3-tk). The command line works without it."
+echo "imprint installed in $BIN"
+case ":$PATH:" in *":$BIN:"*) ;; *) echo "note: $BIN is not on your PATH" >&2 ;; esac
+python3 -c "import tkinter" 2>/dev/null || echo "note: Tkinter not found; the window needs it" >&2

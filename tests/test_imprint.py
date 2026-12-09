@@ -3860,7 +3860,9 @@ class ManualPageTests(Base):
         result = subprocess.run(["sh", os.path.join(linux, "install.sh")], env=env,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Manual: man imprint", result.stdout.decode("utf-8"))
+        # It says that it is done and nothing more.
+        self.assertEqual(result.stdout.decode("utf-8"),
+                         "imprint installed in %s\n" % os.path.join(home, ".local", "bin"))
         manual = os.path.join(home, ".local", "share", "man")
         installed = [os.path.join(manual, "man" + name[-1], name) for name in self.PAGES]
         for path in installed:
