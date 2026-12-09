@@ -18,10 +18,15 @@ import os
 from dataclasses import dataclass
 from typing import Dict, Iterable, List, Optional, Tuple
 
+from .config import Config, load_config
 from .model import (ImprintError, KNOWN_PREFIXES, Metadata, Scope, format_key, parse_key,
                     parse_line)
 
 DEFAULT_TEMPLATE = "dublin-core"
+
+# A template in a library folder is a file NAME.template, used as NAME.
+TEMPLATE_EXTENSION = ".template"
+BUILT_IN = "built-in"
 
 # The 15 elements of the Dublin Core Metadata Element Set.  XMP and Office
 # store these natively, so other software shows them too.
@@ -154,27 +159,89 @@ def _split_field(text: str) -> Tuple[str, str]:
         return text, ""
 
 
-def template_names() -> List[str]:
-    """The names of the built-in templates."""
-    return sorted(_BUILT_IN)
+@dataclass(frozen=True)
+class TemplateSource:
+    """A template that can be used by name, and where it comes from.
+
+    `location` is its library folder, or "built-in".  `hidden_by` is the
+    location of an earlier template of the same name, which is the one used.
+    """
+
+    name: str
+    location: str
+    hidden_by: str = ""
 
 
-def load_template(name_or_path: Optional[str] = None) -> Template:
-    """Return a built-in template by name, or read one from a file.
+def available_templates(config: Optional[Config] = None) -> List[TemplateSource]:
+    """Every template that has a name, in the order the names are looked up.
 
-    With no argument, returns the default template: the 15 Dublin Core elements.
+    Those of the configured library folders come first, folder by folder,
+    then the built-in ones.  A folder that cannot be read holds nothing.
+    """
+    config = config or load_config()
+    found: List[TemplateSource] = []
+    used: Dict[str, str] = {}
+    places = [(folder, _library_names(folder)) for folder in config.libraries]
+    for location, names in places + [(BUILT_IN, sorted(_BUILT_IN))]:
+        for name in names:
+            found.append(TemplateSource(name, location, used.get(name, "")))
+            used.setdefault(name, location)
+    return found
+
+
+def template_names(config: Optional[Config] = None) -> List[str]:
+    """The names a template can be asked for by: the libraries' and the built-in ones."""
+    return sorted({source.name for source in available_templates(config)})
+
+
+def load_template(name_or_path: Optional[str] = None,
+                  config: Optional[Config] = None) -> Template:
+    """Return a template by name, or read one from a file.
+
+    A name is looked for in the configured library folders, in order, then
+    among the built-in templates; anything else is the path of a template
+    file.  With no argument, returns the default template: the one the
+    configuration names, else the 15 Dublin Core elements.  `config` is the
+    configuration to use; without it the current folder's is read.
     Raises ImprintError if the file cannot be read or is not a valid template.
     """
-    name = name_or_path or DEFAULT_TEMPLATE
+    config = config or load_config()
+    name = name_or_path or config.default_template or DEFAULT_TEMPLATE
+    in_library = _library_file(name, config)
+    if in_library:
+        return Template.from_lines(name, _template_lines(in_library, name, config))
     if name in _BUILT_IN:
         return Template.from_lines(name, _BUILT_IN[name])
+    return Template.from_lines(os.path.basename(name), _template_lines(name, name, config))
+
+
+def _template_lines(path: str, name: str, config: Config) -> List[str]:
     try:
-        with open(name, encoding="utf-8-sig") as handle:
-            lines = handle.read().splitlines()
+        with open(path, encoding="utf-8-sig") as handle:
+            return handle.read().splitlines()
     except FileNotFoundError:
         raise ImprintError(
-            "no template %r: give the path of a template file, or a built-in name (%s)"
-            % (name, ", ".join(template_names())))
+            "no template %r: give the path of a template file, or one of the names: %s"
+            % (name, ", ".join(template_names(config))))
     except (OSError, UnicodeDecodeError) as exc:
-        raise ImprintError("cannot read template %s: %s" % (name, exc))
-    return Template.from_lines(os.path.basename(name), lines)
+        raise ImprintError("cannot read template %s: %s" % (path, exc))
+
+
+def _library_file(name: str, config: Config) -> Optional[str]:
+    """The file of a template in the first library folder that has one of this name."""
+    if os.path.basename(name) != name:
+        return None
+    for folder in config.libraries:
+        path = os.path.join(folder, name + TEMPLATE_EXTENSION)
+        if os.path.isfile(path):
+            return path
+    return None
+
+
+def _library_names(folder: str) -> List[str]:
+    try:
+        files = os.listdir(folder)
+    except OSError:
+        return []
+    return sorted(file[:-len(TEMPLATE_EXTENSION)] for file in files
+                  if file.endswith(TEMPLATE_EXTENSION) and file != TEMPLATE_EXTENSION)

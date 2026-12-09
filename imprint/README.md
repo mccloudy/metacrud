@@ -9,6 +9,7 @@ The application code. Standard library only.
 | `xmp.py` | Reads, edits and writes XMP packets (used by the PNG, JPG and PDF handlers) |
 | `export.py` | Converts metadata to Turtle and JSON |
 | `template.py` | Templates: the fields a file is expected to have, and their suggested values |
+| `config.py` | Configuration: the `imprint.conf` files (user, project, system), the template library folders and the behaviour settings they hold |
 | `vocabulary.py` | The bundled vocabularies: what the terms of Dublin Core, the DCMI document types, CSV on the Web and QUDT are |
 | `guide.py` | The built-in help: reads the guide, the worked examples and the starter template, and turns their Markdown into plain text for the terminal |
 | `help/` | Those texts: `guide.md`, `examples.md`, `starter.template` |
@@ -85,6 +86,12 @@ Templates say which fields a file should have:
 ```python
 template = imprint.load_template()                 # the 15 Dublin Core elements
 template = imprint.load_template("team.template")  # or a template file
+template = imprint.load_template("team")           # or one in a configured library
+
+config = imprint.load_config("report.pdf")         # the imprint.conf files that apply to a file
+config.libraries, config.default_template          # also short_names, split, files
+imprint.available_templates(config)                # each name and the folder it comes from
+template = imprint.load_template(None, config)     # the configured default template
 
 md = imprint.read("report.pdf")
 for field in template.missing(md):                 # fields with no value in the file

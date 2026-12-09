@@ -1,0 +1,237 @@
+"""Configuration: the imprint.conf files that say how the tool behaves.
+
+This is configuration for the tool, not metadata about a file.  Up to three
+files are read, as pip reads its own: the user's, one for the project (the
+nearest imprint.conf in the folder of the file being worked on or a folder
+above it) and one for the whole system.  The user's file wins over the
+project's and the project's over the system's; an option on the command line
+wins over all of them.  The environment variable IMPRINT_CONFIG names one
+file to read in place of the three.
+
+A file is in INI form:
+
+    [templates]
+    library =
+        ~/templates
+        //server/share/imprint-templates
+    default = report
+
+    [window]
+    short names = yes
+
+    [values]
+    split = ;
+
+Nothing here is ever written by the tool, and nothing is read from a network
+address: a library is a folder.
+"""
+from __future__ import annotations
+
+import configparser
+import os
+from dataclasses import dataclass
+from typing import Dict, List, Mapping, Optional, Tuple
+
+from .model import ImprintError
+
+CONFIG_NAME = "imprint.conf"
+# Names one configuration file to read in place of the usual three.
+CONFIG_VARIABLE = "IMPRINT_CONFIG"
+# Template library folders searched before the configured ones.
+LIBRARY_VARIABLE = "IMPRINT_TEMPLATES"
+
+LEVEL_USER = "user"
+LEVEL_PROJECT = "project"
+LEVEL_SYSTEM = "system"
+LEVEL_NAMED = CONFIG_VARIABLE
+
+# Every setting there is, by section.  A name outside this table is a slip.
+_SETTINGS: Dict[str, Tuple[str, ...]] = {
+    "templates": ("library", "default"),
+    "window": ("short names",),
+    "values": ("split",),
+}
+
+
+@dataclass(frozen=True)
+class ConfigFile:
+    """One place a configuration file is looked for, and whether one is there."""
+
+    level: str
+    path: str
+    found: bool
+
+
+@dataclass(frozen=True)
+class Config:
+    """The settings in force, after every configuration file has had its say.
+
+    `libraries` are the template library folders in the order they are
+    searched.  `default_template` is None when no file names one, `split`
+    when values are not to be split.  `files` lists where configuration was
+    looked for, the one that wins first.
+    """
+
+    libraries: Tuple[str, ...] = ()
+    default_template: Optional[str] = None
+    short_names: bool = False
+    split: Optional[str] = None
+    files: Tuple[ConfigFile, ...] = ()
+
+
+def load_config(path: Optional[str] = None,
+                environ: Optional[Mapping[str, str]] = None) -> Config:
+    """Read the configuration that applies to a file, or to the current folder.
+
+    `path` is the file being worked on: the project's imprint.conf is looked
+    for from its folder upwards.  `environ` stands in for the environment
+    variables.  Raises ImprintError for a file that cannot be read, or that
+    holds a setting the tool does not have.
+    """
+    environ = os.environ if environ is None else environ
+    files = config_files(path, environ)
+    merged = _Merged(_library_variable(environ))
+    for file in files:
+        if file.found:
+            merged.take(file.path, _read(file.path))
+    return merged.config(tuple(files))
+
+
+def config_files(path: Optional[str] = None,
+                 environ: Optional[Mapping[str, str]] = None) -> List[ConfigFile]:
+    """Where configuration is looked for, the place that wins first.
+
+    Raises ImprintError when IMPRINT_CONFIG names a file that does not exist.
+    """
+    environ = os.environ if environ is None else environ
+    named = environ.get(CONFIG_VARIABLE)
+    if named:
+        if not os.path.exists(named):
+            raise ImprintError("%s names %s, which does not exist" % (CONFIG_VARIABLE, named))
+        return [ConfigFile(LEVEL_NAMED, named, True)]
+    user = _user_file(environ)
+    system = _system_file(environ)
+    project = _project_file(path, (user, system))
+    return [_looked_for(LEVEL_USER, user), project, _looked_for(LEVEL_SYSTEM, system)]
+
+
+class _Merged:
+    """Gathers settings file by file, the winning file first."""
+
+    def __init__(self, libraries: List[str]) -> None:
+        self.libraries = list(libraries)
+        self.single: Dict[Tuple[str, str], str] = {}
+        self.origin: Dict[Tuple[str, str], str] = {}
+
+    def take(self, path: str, parser: configparser.ConfigParser) -> None:
+        """Add one file's settings: its folders after those held, its values only where unset."""
+        folder = os.path.dirname(os.path.abspath(path))
+        for section in parser.sections():
+            for name, value in parser.items(section):
+                _check_known(path, section, name)
+                if (section, name) == ("templates", "library"):
+                    self.libraries.extend(_folders(value, folder))
+                elif (section, name) not in self.single:
+                    self.single[(section, name)] = value.strip()
+                    self.origin[(section, name)] = path
+
+    def config(self, files: Tuple[ConfigFile, ...]) -> Config:
+        return Config(
+            libraries=tuple(dict.fromkeys(self.libraries)),
+            default_template=self.single.get(("templates", "default")) or None,
+            short_names=self._switch(("window", "short names")),
+            split=_unquoted(self.single.get(("values", "split"), "")) or None,
+            files=files,
+        )
+
+    def _switch(self, setting: Tuple[str, str]) -> bool:
+        text = self.single.get(setting, "no").lower()
+        if text not in configparser.ConfigParser.BOOLEAN_STATES:
+            raise ImprintError("%s: %s in [%s] is %r; write yes or no"
+                               % (self.origin[setting], setting[1], setting[0], text))
+        return configparser.ConfigParser.BOOLEAN_STATES[text]
+
+
+def _read(path: str) -> configparser.ConfigParser:
+    parser = configparser.ConfigParser(interpolation=None)
+    try:
+        with open(path, encoding="utf-8-sig") as handle:
+            parser.read_file(handle, source=path)
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ImprintError("cannot read the configuration file %s: %s" % (path, exc))
+    except configparser.Error as exc:
+        raise ImprintError("configuration file %s: %s" % (path, str(exc).replace("\n", " ")))
+    for name in parser.defaults():
+        raise ImprintError("%s: %s is in [DEFAULT]; put it in one of the sections %s"
+                           % (path, name, _section_list()))
+    return parser
+
+
+def _check_known(path: str, section: str, name: str) -> None:
+    if section not in _SETTINGS:
+        raise ImprintError("%s: there is no section [%s]; the sections are %s"
+                           % (path, section, _section_list()))
+    if name not in _SETTINGS[section]:
+        raise ImprintError("%s: there is no setting %r in [%s]; it has: %s"
+                           % (path, name, section, ", ".join(_SETTINGS[section])))
+
+
+def _section_list() -> str:
+    return ", ".join("[%s]" % section for section in _SETTINGS)
+
+
+def _folders(value: str, relative_to: str) -> List[str]:
+    """The folders of a library setting, one to a line; a relative one is beside the file."""
+    lines = [line.strip() for line in value.splitlines()]
+    return [_folder(line, relative_to) for line in lines if line]
+
+
+def _folder(text: str, relative_to: str) -> str:
+    expanded = os.path.expanduser(os.path.expandvars(text))
+    return os.path.normpath(os.path.join(relative_to, expanded))
+
+
+def _library_variable(environ: Mapping[str, str]) -> List[str]:
+    folders = environ.get(LIBRARY_VARIABLE, "").split(os.pathsep)
+    return [_folder(folder, os.getcwd()) for folder in folders if folder.strip()]
+
+
+def _unquoted(text: str) -> str:
+    """A value without the double quotes that let it begin or end with a space."""
+    if len(text) >= 2 and text[0] == text[-1] == '"':
+        return text[1:-1]
+    return text
+
+
+def _looked_for(level: str, path: str) -> ConfigFile:
+    return ConfigFile(level, path, os.path.isfile(path))
+
+
+def _user_file(environ: Mapping[str, str]) -> str:
+    if os.name == "nt":
+        base = environ.get("APPDATA") or os.path.join(os.path.expanduser("~"), "AppData",
+                                                      "Roaming")
+    else:
+        base = environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    return os.path.join(base, "imprint", CONFIG_NAME)
+
+
+def _system_file(environ: Mapping[str, str]) -> str:
+    if os.name == "nt":
+        return os.path.join(environ.get("PROGRAMDATA") or r"C:\ProgramData", "imprint",
+                            CONFIG_NAME)
+    return os.path.join("/etc", "imprint", CONFIG_NAME)
+
+
+def _project_file(path: Optional[str], taken: Tuple[str, ...]) -> ConfigFile:
+    """The nearest imprint.conf at or above the file's folder that is not the user's or system's."""
+    start = os.path.dirname(os.path.abspath(path)) if path else os.getcwd()
+    folder = start
+    while True:
+        candidate = os.path.join(folder, CONFIG_NAME)
+        if os.path.isfile(candidate) and candidate not in taken:
+            return ConfigFile(LEVEL_PROJECT, candidate, True)
+        parent = os.path.dirname(folder)
+        if parent == folder:
+            return ConfigFile(LEVEL_PROJECT, os.path.join(start, CONFIG_NAME), False)
+        folder = parent

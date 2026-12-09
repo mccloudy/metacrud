@@ -1,7 +1,7 @@
 """Command-line interface.
 
     imprint list   FILE [--flat] [--json] [--template [NAME]]
-                                                      NAME: a template file or built-in name
+                                                      NAME: a template file or a template's name
     imprint get    FILE KEY
     imprint set    FILE KEY=VALUE [KEY=VALUE ...]     replace the key's values
     imprint add    FILE KEY=VALUE [KEY=VALUE ...]     append another value
@@ -14,6 +14,8 @@
     imprint apply  FILE [--template NAME]             write the template's suggested values
     imprint copy   SOURCE TARGET
     imprint export FILE [--format turtle|json|lines]
+    imprint templates [FILE] [--json]                 the templates that can be used by name
+    imprint config [FILE] [--json]                    the configuration files and settings in force
     imprint formats
     imprint terms  [PREFIX] [--json]                  the bundled vocabularies, or one's terms
     imprint terms  --ucum-licence                     the full licence of the units' UCUM codes
@@ -34,7 +36,9 @@ from . import __version__
 from .model import Entry, Metadata, ImprintError, parse_key, format_key, format_scope, \
     split_values
 from .registry import read, write, handler_for, supported_formats
-from .template import DEFAULT_TEMPLATE, Template, TemplateField, load_template
+from .config import Config, load_config
+from .template import (DEFAULT_TEMPLATE, Template, TemplateField, available_templates,
+                       load_template)
 from .vocabulary import (Term, Vocabulary, load_vocabulary, ucum_licence_text,
                          vocabulary_names)
 from .guide import help_text, help_topics
@@ -166,7 +170,7 @@ def cmd_list(args) -> int:
         else:
             _print_listing(md, sys.stdout, args.flat)
         return 0
-    template = load_template(args.template)
+    template = load_template(args.template or None, load_config(args.file))
     missing = template.missing(md)
     if args.json:
         doc = export.to_document(md)
@@ -193,10 +197,11 @@ def cmd_set(args) -> int:
     md = read(args.file)
     for name, iri in _pairs(args.prefix or []):
         md.declare_prefix(name, iri)
+    separator = _separator(args)
     grouped = {}
     for raw_key, value in _pairs(args.pairs):
         scope, key = parse_key(raw_key)
-        values = [value] if args.split is None else split_values(key, value, args.split)
+        values = [value] if separator is None else split_values(key, value, separator)
         grouped.setdefault((scope, key), []).extend(values)
     for (scope, key), values in grouped.items():
         if args.append:
@@ -209,6 +214,15 @@ def cmd_set(args) -> int:
     values = [value for values in grouped.values() for value in values]
     _print_notes([note for note in map(value_note, dict.fromkeys(values)) if note], sys.stderr)
     return 0
+
+
+def _separator(args) -> Optional[str]:
+    """Where values are split: as the command says, else as the configuration says."""
+    if args.no_split:
+        return None
+    if args.split is not None:
+        return args.split
+    return load_config(args.file).split
 
 
 def _print_notes(notes: List[str], stream) -> None:
@@ -349,7 +363,7 @@ def cmd_prefix(args) -> int:
 
 def cmd_apply(args) -> int:
     md = read(args.file)
-    template = load_template(args.template)
+    template = load_template(args.template, load_config(args.file))
     applied = template.apply_suggestions(md)
     if not applied:
         print("Nothing to apply: template %s suggests no value this file lacks."
@@ -386,6 +400,59 @@ def cmd_export(args) -> int:
     else:
         for line in md.lines():
             print(line)
+    return 0
+
+
+def cmd_templates(args) -> int:
+    sources = available_templates(load_config(args.file))
+    if args.json:
+        print(export.dump_json([
+            {"name": source.name, "location": source.location,
+             "hidden_by": source.hidden_by or None} for source in sources]))
+        return 0
+    width = max(len(source.name) for source in sources)
+    for source in sources:
+        hidden = "  (not used: %s has one of this name)" % source.hidden_by \
+            if source.hidden_by else ""
+        print("%-*s  %s%s" % (width, source.name, source.location, hidden))
+    return 0
+
+
+def _config_document(config: Config) -> dict:
+    return {
+        "files": [{"level": file.level, "path": file.path, "found": file.found}
+                  for file in config.files],
+        "template_libraries": list(config.libraries),
+        "default_template": config.default_template or DEFAULT_TEMPLATE,
+        "short_names": config.short_names,
+        "split": config.split,
+    }
+
+
+def _print_config(config: Config, stream) -> None:
+    print("Configuration files, the first to set a value wins:", file=stream)
+    for file in config.files:
+        print("  %-8s %s%s" % (file.level, file.path, "" if file.found else "  (missing)"),
+              file=stream)
+    print("", file=stream)
+    print("Settings in force:", file=stream)
+    folders = list(config.libraries) or ["(none)"]
+    for label, folder in zip(["template libraries"] + [""] * len(folders), folders):
+        print("  %-19s %s" % (label, folder), file=stream)
+    print("  %-19s %s" % ("default template", config.default_template or DEFAULT_TEMPLATE),
+          file=stream)
+    print("  %-19s %s" % ("short names", "yes" if config.short_names else "no"), file=stream)
+    print("  %-19s %s" % ("split values at",
+                          "(never)" if config.split is None else repr(config.split)),
+          file=stream)
+
+
+def cmd_config(args) -> int:
+    config = load_config(args.file)
+    if args.json:
+        print(export.dump_json(_config_document(config)))
+    else:
+        _print_config(config, sys.stdout)
     return 0
 
 
@@ -588,6 +655,8 @@ def _add_value_options(sp) -> None:
                     help="split each VALUE into several values at TEXT, so that "
                          "--split , stores keywords=sales,finance as two values; "
                          "a key that holds one value, such as title, is not split")
+    sp.add_argument("--no-split", action="store_true",
+                    help="store each VALUE whole, whatever separator the configuration sets")
 
 
 def _add_column_commands(sub) -> None:
@@ -616,9 +685,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--flat", action="store_true",
                     help="show each entry on one line, with its part written in front of the key")
     sp.add_argument("--json", action="store_true", help="output JSON")
-    sp.add_argument("--template", metavar="NAME", nargs="?", const=DEFAULT_TEMPLATE,
+    sp.add_argument("--template", metavar="NAME", nargs="?", const="",
                     help="also show the fields of a template that the file lacks; NAME is "
-                         "a template file or a built-in name (default: %s)" % DEFAULT_TEMPLATE)
+                         "a template file or a name listed by 'imprint templates' (default: "
+                         "the configured one, else %s)" % DEFAULT_TEMPLATE)
 
     sp = _add_file_command(sub, "get", cmd_get, "print the value(s) of one key")
     sp.add_argument("key", metavar="KEY")
@@ -649,7 +719,8 @@ def build_parser() -> argparse.ArgumentParser:
                            "write a template's suggested values for the fields a file lacks",
                            writes=True)
     sp.add_argument("--template", metavar="NAME",
-                    help="a template file or a built-in name (default: %s)" % DEFAULT_TEMPLATE)
+                    help="a template file or a name listed by 'imprint templates' (default: "
+                         "the configured one, else %s)" % DEFAULT_TEMPLATE)
 
     sp = sub.add_parser("copy", help="copy metadata from one file to another")
     sp.add_argument("source", metavar="SOURCE")
@@ -662,6 +733,19 @@ def build_parser() -> argparse.ArgumentParser:
                            "convert metadata to Turtle, JSON or plain lines")
     sp.add_argument("--format", choices=("turtle", "json", "lines"), default="turtle",
                     help="the form to write (default: turtle)")
+
+    sp = sub.add_parser("templates", help="list the templates that can be used by name, "
+                                          "and where each comes from")
+    sp.add_argument("file", metavar="FILE", nargs="?",
+                    help="list those available for this file (default: for the current folder)")
+    sp.add_argument("--json", action="store_true", help="output JSON")
+    sp.set_defaults(func=cmd_templates)
+
+    sp = sub.add_parser("config", help="show the configuration files and the settings in force")
+    sp.add_argument("file", metavar="FILE", nargs="?",
+                    help="show what applies to this file (default: to the current folder)")
+    sp.add_argument("--json", action="store_true", help="output JSON")
+    sp.set_defaults(func=cmd_config)
 
     sp = sub.add_parser("formats", help="list supported file formats")
     sp.set_defaults(func=cmd_formats)
@@ -683,8 +767,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("gui", help="open the metadata window")
     sp.add_argument("file", metavar="FILE", nargs="?")
     sp.add_argument("--template", metavar="NAME",
-                    help="show the fields of this template instead of the built-in %s; "
-                         "a template file or a built-in name" % DEFAULT_TEMPLATE)
+                    help="show the fields of this template instead of the default; a "
+                         "template file or a name listed by 'imprint templates'")
     sp.add_argument("--debug", action="store_true",
                     help="print step timings, to find out where the window is slow")
     sp.set_defaults(func=cmd_gui)

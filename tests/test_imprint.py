@@ -21,11 +21,16 @@ import tarfile
 import tempfile
 import unittest
 import zipfile
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 FIXTURES = os.path.join(ROOT, "tests", "fixtures")
 EXAMPLES = os.path.join(ROOT, "docs", "examples")
+
+# The suite must not depend on the configuration of the machine it runs on.
+os.environ["IMPRINT_CONFIG"] = os.devnull
+os.environ.pop("IMPRINT_TEMPLATES", None)
 
 import imprint                                    # noqa: E402
 from imprint import Metadata, ImprintError, format_key, parse_key   # noqa: E402
@@ -853,7 +858,10 @@ class CliTests(Base):
         parser = build_parser()
         for argv, expected in [
             (["list", "f", "--json"], {"command": "list", "json": True, "template": None}),
-            (["list", "f", "--template"], {"template": "dublin-core"}),
+            (["list", "f", "--template"], {"template": ""}),
+            (["templates"], {"file": None, "json": False}),
+            (["config", "f", "--json"], {"file": "f", "json": True}),
+            (["set", "f", "a=1", "--no-split"], {"no_split": True, "split": None}),
             (["list", "f", "--template", "team.txt"], {"template": "team.txt"}),
             (["apply", "f"], {"template": None, "backup": False}),
             (["apply", "f", "--template", "team.txt", "--backup"],
@@ -1342,6 +1350,255 @@ class ColumnTests(Base):
             "dc:title                       Station 12\n"
             "column[air_temp].qudt:hasUnit  unit:DEG_C\n\nNot set (template dublin-core):\n"))
         self.assertEqual(grouped.split("Not set")[1], flat.split("Not set")[1])
+
+
+class ConfigTests(Base):
+    """imprint.conf: where it is read from, which file wins, and what it changes."""
+
+    def write(self, *parts, text=""):
+        path = os.path.join(self.dir, *parts)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8", newline="") as handle:
+            handle.write(text)
+        return path
+
+    def environ(self, **more):
+        """An environment whose user file is under the test folder."""
+        home = os.path.join(self.dir, "home")
+        values = {"XDG_CONFIG_HOME": home, "APPDATA": home,
+                  "PROGRAMDATA": os.path.join(self.dir, "system")}
+        values.update(more)
+        return values
+
+    def user_file(self, text):
+        return self.write("home", "imprint", "imprint.conf", text=text)
+
+    def project_file(self, text):
+        return self.write("project", "imprint.conf", text=text)
+
+    def data_file(self):
+        return self.write("project", "data", "deep", "a.txt", text="hello\n")
+
+    def test_nothing_configured_gives_the_built_in_behaviour(self):
+        config = imprint.load_config(self.data_file(), self.environ())
+        self.assertEqual(config.libraries, ())
+        self.assertIsNone(config.default_template)
+        self.assertFalse(config.short_names)
+        self.assertIsNone(config.split)
+        self.assertEqual([file.level for file in config.files], ["user", "project", "system"])
+        self.assertEqual([file.found for file in config.files], [False, False, False])
+        self.assertEqual(config.files[0].path,
+                         os.path.join(self.dir, "home", "imprint", "imprint.conf"))
+
+    def test_project_file_is_the_nearest_one_above_the_file(self):
+        project = self.project_file("[templates]\ndefault = report\n[window]\n"
+                                    "short names = yes\n[values]\nsplit = ;\n")
+        config = imprint.load_config(self.data_file(), self.environ())
+        self.assertEqual(config.default_template, "report")
+        self.assertTrue(config.short_names)
+        self.assertEqual(config.split, ";")
+        self.assertEqual(config.files[1], imprint.ConfigFile("project", project, True))
+        nearer = self.write("project", "data", "imprint.conf",
+                            text="[templates]\ndefault = nearer\n")
+        config = imprint.load_config(self.data_file(), self.environ())
+        self.assertEqual(config.default_template, "nearer")
+        self.assertEqual(config.files[1].path, nearer)
+        # The nearest file is the project's; one further up is not read as well.
+        self.assertFalse(config.short_names)
+
+    def test_user_wins_over_project(self):
+        self.project_file("[templates]\ndefault = report\n[values]\nsplit = ;\n")
+        self.user_file("[templates]\ndefault = mine\n")
+        config = imprint.load_config(self.data_file(), self.environ())
+        self.assertEqual(config.default_template, "mine")
+        self.assertEqual(config.split, ";")
+
+    @unittest.skipIf(os.name == "nt", "the system file is under PROGRAMDATA on Windows")
+    def test_system_file_is_in_etc(self):
+        files = imprint.config.config_files(self.data_file(), self.environ())
+        self.assertEqual(files[2].path, "/etc/imprint/imprint.conf")
+
+    def test_libraries_of_every_level_are_searched_the_users_first(self):
+        self.project_file("[templates]\nlibrary =\n    shared\n    other one\n")
+        self.user_file("[templates]\nlibrary = mine\n")
+        config = imprint.load_config(self.data_file(), self.environ())
+        self.assertEqual(config.libraries, (
+            os.path.join(self.dir, "home", "imprint", "mine"),
+            os.path.join(self.dir, "project", "shared"),
+            os.path.join(self.dir, "project", "other one")))
+
+    def test_environment_names_one_file_and_extra_libraries(self):
+        self.project_file("[templates]\ndefault = report\n")
+        named = self.write("named.conf", text="[values]\nsplit = \" \"\n")
+        first = os.path.join(self.dir, "first")
+        environ = self.environ(IMPRINT_CONFIG=named, IMPRINT_TEMPLATES=first)
+        config = imprint.load_config(self.data_file(), environ)
+        self.assertEqual(config.files, (imprint.ConfigFile("IMPRINT_CONFIG", named, True),))
+        self.assertIsNone(config.default_template)
+        self.assertEqual(config.split, " ")
+        self.assertEqual(config.libraries, (first,))
+        with self.assertRaises(ImprintError) as caught:
+            imprint.load_config(None, self.environ(IMPRINT_CONFIG=named + ".gone"))
+        self.assertIn("does not exist", str(caught.exception))
+
+    def test_slips_in_a_file_are_errors_that_name_it(self):
+        for text, expected in [
+            ("[template]\ndefault = x\n", "there is no section [template]"),
+            ("[templates]\nlibary = x\n", "there is no setting 'libary' in [templates]"),
+            ("[window]\nshort names = perhaps\n", "write yes or no"),
+            ("default = x\n", "configuration file"),
+            ("[DEFAULT]\ndefault = x\n", "[DEFAULT]"),
+        ]:
+            with self.subTest(text=text):
+                path = self.project_file(text)
+                with self.assertRaises(ImprintError) as caught:
+                    imprint.load_config(self.data_file(), self.environ())
+                self.assertIn(expected, str(caught.exception))
+                self.assertIn(path, str(caught.exception))
+
+    def library(self):
+        """A configuration with one library holding two templates, one named as the built-in."""
+        folder = os.path.join(self.dir, "library")
+        self.write("library", "report.template", text="dc:title\ndc:publisher = Acme\n")
+        self.write("library", "dublin-core.template", text="dc:title\n")
+        self.write("library", "notes.txt", text="not a template\n")
+        return folder, imprint.Config(libraries=(folder, os.path.join(self.dir, "absent")))
+
+    def test_library_templates_are_used_by_name_and_hide_a_built_in(self):
+        folder, config = self.library()
+        self.assertEqual(imprint.available_templates(config), [
+            imprint.TemplateSource("dublin-core", folder),
+            imprint.TemplateSource("report", folder),
+            imprint.TemplateSource("dublin-core", "built-in", hidden_by=folder),
+        ])
+        self.assertEqual(imprint.template_names(config), ["dublin-core", "report"])
+        report = load_template("report", config)
+        self.assertEqual(report.name, "report")
+        self.assertEqual([field.key for field in report.fields], ["dc:title", "dc:publisher"])
+        self.assertEqual(len(load_template("dublin-core", config).fields), 1)
+        self.assertEqual(len(load_template(None, config).fields), 1)
+        self.assertEqual(len(load_template("dublin-core", imprint.Config()).fields), 15)
+        # A path is still a path.
+        by_path = load_template(os.path.join(folder, "report.template"), config)
+        self.assertEqual(by_path.name, "report.template")
+        with self.assertRaises(ImprintError) as caught:
+            load_template("nosuch", config)
+        self.assertIn("dublin-core, report", str(caught.exception))
+
+    def test_default_template_comes_from_the_configuration(self):
+        folder, config = self.library()
+        config = imprint.Config(libraries=config.libraries, default_template="report")
+        self.assertEqual(load_template(None, config).name, "report")
+        self.assertEqual(load_template("dublin-core", config).name, "dublin-core")
+
+    def configured(self, text):
+        """Make the test folder a project with this configuration and a library; patch the
+        environment so the commands read it."""
+        self.library()
+        named = self.write("imprint.conf", text=text)
+        patch = mock.patch.dict(os.environ, {"IMPRINT_CONFIG": named})
+        patch.start()
+        self.addCleanup(patch.stop)
+        return named
+
+    def test_commands_use_the_library_and_the_default_template(self):
+        self.configured("[templates]\nlibrary = library\ndefault = report\n")
+        path = self.copy("sample.txt")
+        code, out, _ = self.run_cli("list", path, "--template")
+        self.assertEqual(code, 0)
+        self.assertIn("Not set (template report):", out)
+        code, out, _ = self.run_cli("list", path, "--template", "dublin-core")
+        self.assertIn("Not set (template dublin-core):\n  dc:title\n", out)
+        self.assertNotIn("dc:creator", out)
+        code, out, _ = self.run_cli("apply", path)
+        self.assertEqual((code, out), (0, "dc:publisher = Acme\n"))
+        self.assertEqual(completion.complete_words(["apply", path, "--template", ""],
+                                                   build_parser()), ["dublin-core", "report"])
+
+    def test_templates_command_lists_names_and_where_they_come_from(self):
+        self.configured("[templates]\nlibrary = library\n")
+        folder = os.path.join(self.dir, "library")
+        code, out, _ = self.run_cli("templates")
+        self.assertEqual(code, 0)
+        self.assertEqual(out.splitlines(), [
+            "dublin-core  " + folder,
+            "report       " + folder,
+            "dublin-core  built-in  (not used: %s has one of this name)" % folder,
+        ])
+        code, out, _ = self.run_cli("templates", "--json")
+        self.assertEqual(json.loads(out)[2], {"name": "dublin-core", "location": "built-in",
+                                              "hidden_by": folder})
+
+    def test_templates_command_with_nothing_configured(self):
+        code, out, _ = self.run_cli("templates")
+        self.assertEqual((code, out), (0, "dublin-core  built-in\n"))
+
+    def test_config_command_shows_files_and_settings(self):
+        named = self.configured("[templates]\nlibrary = library\n[values]\nsplit = ;\n")
+        code, out, _ = self.run_cli("config")
+        self.assertEqual(code, 0)
+        self.assertEqual(out.splitlines(), [
+            "Configuration files, the first to set a value wins:",
+            "  IMPRINT_CONFIG " + named,
+            "",
+            "Settings in force:",
+            "  template libraries  " + os.path.join(self.dir, "library"),
+            "  default template    dublin-core",
+            "  short names         no",
+            "  split values at     ';'",
+        ])
+        code, out, _ = self.run_cli("config", "--json")
+        doc = json.loads(out)
+        self.assertEqual(doc["split"], ";")
+        self.assertEqual(doc["files"], [{"level": "IMPRINT_CONFIG", "path": named,
+                                         "found": True}])
+
+    def test_config_command_with_nothing_configured(self):
+        code, out, _ = self.run_cli("config", "--json")
+        doc = json.loads(out)
+        self.assertEqual((doc["template_libraries"], doc["default_template"],
+                          doc["short_names"], doc["split"]), ([], "dublin-core", False, None))
+        code, out, _ = self.run_cli("config")
+        self.assertIn("  template libraries  (none)\n", out)
+        self.assertIn("  split values at     (never)\n", out)
+
+    def test_configured_separator_splits_unless_the_command_says_otherwise(self):
+        self.configured("[values]\nsplit = ;\n")
+        path = self.copy("sample.txt")
+        self.run_cli("set", path, "keywords=a; b", "title=One; whole")
+        md = imprint.read(path)
+        self.assertEqual(md.get("dc:subject"), ["a", "b"])
+        self.assertEqual(md.get("dc:title"), ["One; whole"])
+        self.run_cli("set", "--no-split", path, "keywords=a; b")
+        self.assertEqual(imprint.read(path).get("dc:subject"), ["a; b"])
+        self.run_cli("set", "--split", ",", path, "keywords=a; b,c")
+        self.assertEqual(imprint.read(path).get("dc:subject"), ["a; b", "c"])
+
+    def test_a_broken_configuration_is_reported_not_raised(self):
+        named = self.configured("[nosuch]\nx = 1\n")
+        path = self.copy("sample.txt")
+        code, _, err = self.run_cli("list", path, "--template")
+        self.assertEqual(code, 2)
+        self.assertIn(named, err)
+        # Completion stays quiet for someone in the middle of typing.
+        self.assertEqual(completion.complete_words(["apply", path, "--template", ""],
+                                                   build_parser()), [])
+
+    def test_window_starts_with_short_names_as_configured(self):
+        try:
+            from imprint import gui_window
+            import tkinter
+        except ImportError:
+            self.skipTest("Tkinter is not installed")
+        path = self.copy("sample.csv")
+        for wanted in (True, False):
+            with self.subTest(short_names=wanted):
+                try:
+                    app = gui_window.App(path, gui.StepTimer(False), load_template(), wanted)
+                except tkinter.TclError as exc:
+                    self.skipTest("no display: %s" % exc)
+                self.addCleanup(app.destroy)
+                self.assertEqual(app.short.get(), wanted)
 
 
 class TemplateTests(Base):
@@ -2334,7 +2591,8 @@ class ManualPageTests(Base):
                         self.assertTrue(action.help, "%s %s has no description"
                                         % (name, action.option_strings))
         for usage in ("\\fBimprint set\\fR [\\-\\-backup] [\\-\\-prefix NAME=IRI] "
-                      "[\\-\\-split TEXT] FILE KEY=VALUE ...",
+                      "[\\-\\-split TEXT] [\\-\\-no\\-split] "
+                      "FILE KEY=VALUE ...",
                       "\\fBimprint list\\fR [\\-\\-flat] [\\-\\-json] [\\-\\-template [NAME]] FILE",
                       "\\fBimprint column\\fR [\\-\\-backup] FILE NAME [FIELD=VALUE ...]",
                       "\\fBimprint columns\\fR [\\-\\-json] FILE",
@@ -2737,7 +2995,7 @@ class KeyTests(Base):
             (["set", path, "dc:format="], []),
             (["set", path, "nosuch:key=x"], []),
             (["columns", path, "--"], ["--help", "--json"]),
-            (["set", path, "--"], ["--backup", "--help", "--prefix", "--split"]),
+            (["set", path, "--"], ["--backup", "--help", "--no-split", "--prefix", "--split"]),
             (["add", "--split", ",", path, "auth"], ["author="]),
             (["add", "--split", ""], []),
             (["list", path, "--template", ""], ["dublin-core"]),
