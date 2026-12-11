@@ -12,6 +12,7 @@ import sys
 import time
 from typing import Dict, List, NamedTuple, Optional, Sequence, Tuple
 
+from .checks import ERROR, WARNING, Finding, find_problems
 from .columns import (COLUMN_FIELDS, COLUMN_SCOPE, ColumnDescription, ColumnField,
                       ColumnProperty, column_fields, column_names, column_notes,
                       describe_columns, field_for_key, is_table, set_column_fields)
@@ -47,6 +48,10 @@ VIEWS: Tuple[Tuple[str, str], ...] = (
 # their index, as in the table of all entries.
 COLUMN_ROW = "column:"
 UNSET_ROW = "unset:"
+
+
+# What is written at the start of a row that a check has a finding about.
+ROW_MARKS: Dict[str, str] = {WARNING: "!", ERROR: "!!"}
 
 
 class OutlineRow(NamedTuple):
@@ -424,6 +429,44 @@ class MetadataEditor:
         """
         known = describe_key(self._row_key(row_id), self.config)
         return known.description() if known is not None else ""
+
+    def findings(self) -> List[Finding]:
+        """What looks like a slip in the metadata as it stands.  Never stored in the file.
+
+        Template fields that are not set are left out: they have rows of
+        their own that say so.
+        """
+        if not self.path:
+            return []
+        return find_problems(self.md, None, self.header if self.tabular else None, self.config)
+
+    def row_findings(self) -> Dict[str, List[Finding]]:
+        """The findings about each row that has any, by row id.
+
+        The rows are stored entries and, for a column the header row does
+        not have, its heading in the outline and each of its entries.
+        """
+        findings = self.findings()
+        by_row: Dict[str, List[Finding]] = {}
+        for index, entry in enumerate(self.md.entries):
+            by_row[str(index)] = [finding for finding in findings if finding.is_about(entry)]
+        for number, column in enumerate(self.columns()):
+            by_row[COLUMN_ROW + str(number)] = [
+                finding for finding in findings
+                if not finding.key and finding.scope == (COLUMN_SCOPE, column.name)]
+        return {row: about for row, about in by_row.items() if about}
+
+    def row_severities(self) -> Dict[str, str]:
+        """How each row with a finding is to be marked: ERROR if any is one, else WARNING."""
+        return {row: ERROR if any(finding.severity == ERROR for finding in about) else WARNING
+                for row, about in self.row_findings().items()}
+
+    def row_note(self, row_id: str) -> str:
+        """What to say about a row: the findings about it, then what its key means."""
+        said = ["%s: %s" % (finding.severity, finding.message)
+                for finding in self.row_findings().get(row_id, ())]
+        described = self.row_description(row_id)
+        return "  ".join(said + ([described] if described else []))
 
     def _row_key(self, row_id: str) -> str:
         """The key shown in a table row, or "" if there is no such row."""

@@ -15,8 +15,9 @@ from __future__ import annotations
 
 import tkinter as tk
 from tkinter import ttk
-from typing import Callable, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
+from .checks import ERROR, WARNING
 from .columns import ColumnDescription, ColumnProperty
 from .gui import (COLUMN_ROW, MetadataEditor, OutlineRow, line_value, listed_values,
                   value_line)
@@ -28,11 +29,19 @@ NO_HEADER = "This table has no header row."
 _NOTE_COLOUR = "#8a5a00"
 _QUIET_COLOUR = "#666"
 _UNSET_COLOUR = "#888"
+# The tint of a row a check has a finding about, by the finding's severity.
+_MARK_COLOURS = {WARNING: "#fff1c2", ERROR: "#f9d4d4"}
 
 # Called with one of the editor's changes and its arguments; shows any error.
 Apply = Callable[..., None]
 # Given a key, the values to offer for it on the column the form shows.
 ValuesOf = Callable[[str], List[ValueChoice]]
+
+
+def tint_marked_rows(tree: ttk.Treeview) -> None:
+    """Give a table the tags that tint its marked rows; a row's tag is its severity."""
+    for severity, colour in _MARK_COLOURS.items():
+        tree.tag_configure(severity, background=colour)
 
 
 def column_label(column: ColumnDescription) -> str:
@@ -72,6 +81,7 @@ class ColumnOutline(ttk.Frame):
         self.tree.column("#0", width=280, stretch=False)
         self.tree.column("value", width=440)
         self.tree.tag_configure("unset", foreground=_UNSET_COLOUR)
+        tint_marked_rows(self.tree)
         scroll = ttk.Scrollbar(self, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=scroll.set)
         scroll.pack(side="right", fill="y")
@@ -82,17 +92,18 @@ class ColumnOutline(ttk.Frame):
         selected = self.selected_row()
         folded = [row for row in self.tree.get_children() if not self.tree.item(row, "open")]
         self.tree.delete(*self.tree.get_children())
+        marked = self.editor.row_severities()
         for number, (column, rows) in enumerate(self.editor.outline()):
             heading = COLUMN_ROW + str(number)
             self.tree.insert("", "end", iid=heading, text=column_label(column),
-                             open=heading not in folded)
+                             open=heading not in folded, tags=_mark_tags(marked, heading))
             for row in rows:
-                self._insert(heading, row)
+                self._insert(heading, row, _mark_tags(marked, row.row_id))
         if selected and self.tree.exists(selected):
             self.tree.selection_set(selected)
         self.notes.show(self.editor.column_notes())
 
-    def _insert(self, heading: str, row: OutlineRow) -> None:
+    def _insert(self, heading: str, row: OutlineRow, mark: Tuple[str, ...]) -> None:
         short = self.short.get()
         if row.value is None:
             self.tree.insert(heading, "end", iid=row.row_id, text=row.prop.name(short),
@@ -100,7 +111,7 @@ class ColumnOutline(ttk.Frame):
             return
         value = row.prop.shown(row.value, short).replace("\n", " / ")
         self.tree.insert(heading, "end", iid=row.row_id, text=row.prop.name(short),
-                         values=(value,))
+                         values=(value,), tags=mark)
 
     def commit(self) -> None:
         """Nothing is typed into the outline itself, so nothing waits to be applied."""
@@ -293,6 +304,11 @@ class ColumnForm(ttk.Frame):
                       for prop in properties]
         for row, box in enumerate(self.boxes):
             box.place(row + 1)
+
+
+def _mark_tags(marked: Dict[str, str], row_id: str) -> Tuple[str, ...]:
+    """The tags that tint a row: its severity when a check has a finding about it."""
+    return (marked[row_id],) if row_id in marked else ()
 
 
 def _table_row(column: ColumnDescription, short: bool) -> List[str]:

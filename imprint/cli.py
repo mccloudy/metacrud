@@ -14,6 +14,8 @@
     imprint prefix FILE [NAME=IRI ...] [--remove NAME]
     imprint apply  FILE [--template NAME] [--no-default]
                                                       write the templates' suggested values
+    imprint check  FILE [FILE ...] [--template NAME] [--no-default] [--strict]
+                                                      report likely slips; changes nothing
     imprint copy   SOURCE TARGET
     imprint export FILE [--format turtle|json|lines]
     imprint templates [FILE] [--json]                 the templates that can be used by name
@@ -50,6 +52,7 @@ from .keys import closest_name, near_miss_note, value_note
 from .values import matching_terms, units_of_kind
 from .columns import (COLUMN_FIELDS, COLUMN_SCOPE, ColumnDescription, ColumnField, column_fields,
                       column_names, column_note, describe_columns, set_column_fields)
+from .checks import ERROR, Finding, check
 from .completion import complete_bash_line, complete_words, completion_script, shell_names
 from . import export
 
@@ -715,6 +718,30 @@ def cmd_complete(argv: List[str]) -> int:
     return 0
 
 
+def cmd_check(args) -> int:
+    """Print what looks like a slip in each file; the status is the worst of the files'."""
+    return max(_check_file(path, args) for path in args.files)
+
+
+def _check_file(path: str, args) -> int:
+    """Check one file: 0 for nothing that counts, 1 for a finding that does, 2 if unreadable."""
+    try:
+        findings = check(path, args.template or (), not args.no_default)
+    except _FAILURES as exc:
+        _print_failure(exc)
+        return 2
+    for finding in findings:
+        print(finding.line(path))
+    return 1 if _counts(findings, args.strict) else 0
+
+
+def _counts(findings: List[Finding], strict: bool) -> bool:
+    """Whether the findings make a check fail: any error, or anything at all when strict."""
+    if strict:
+        return bool(findings)
+    return any(finding.severity == ERROR for finding in findings)
+
+
 def cmd_gui(args) -> int:
     from . import gui
     return gui.main(args.file, debug=args.debug, templates=args.template or (),
@@ -817,6 +844,15 @@ def build_parser() -> argparse.ArgumentParser:
                          "templates'; may be given several times" % DEFAULT_TEMPLATE)
     _add_no_default(sp)
 
+    sp = sub.add_parser("check", help="report likely slips in files' metadata")
+    sp.add_argument("files", metavar="FILE", nargs="+")
+    sp.add_argument("--template", metavar="NAME", action="append",
+                    help="a template whose fields must be set, besides the default ones; "
+                         "may be given several times")
+    _add_no_default(sp)
+    sp.add_argument("--strict", action="store_true", help="count a warning as a failure")
+    sp.set_defaults(func=cmd_check)
+
     sp = sub.add_parser("copy", help="copy metadata from one file to another")
     sp.add_argument("source", metavar="SOURCE")
     sp.add_argument("target", metavar="TARGET")
@@ -886,6 +922,21 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+# What stops a command, each reported in one line with exit status 2.
+_FAILURES = (ImprintError, FileNotFoundError, PermissionError)
+
+
+def _print_failure(exc: Exception) -> None:
+    """Say on stderr why a command, or its work on one file, could not be done."""
+    if isinstance(exc, FileNotFoundError):
+        reason = "%s: no such file" % exc.filename
+    elif isinstance(exc, PermissionError):
+        reason = "%s: permission denied" % exc.filename
+    else:
+        reason = str(exc)
+    print("imprint: %s" % reason, file=sys.stderr)
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         try:
@@ -905,14 +956,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 2
     try:
         return args.func(args)
-    except ImprintError as exc:
-        print("imprint: %s" % exc, file=sys.stderr)
-        return 2
-    except FileNotFoundError as exc:
-        print("imprint: %s: no such file" % exc.filename, file=sys.stderr)
-        return 2
-    except PermissionError as exc:
-        print("imprint: %s: permission denied" % exc.filename, file=sys.stderr)
+    except _FAILURES as exc:
+        _print_failure(exc)
         return 2
     except BrokenPipeError:
         return 0

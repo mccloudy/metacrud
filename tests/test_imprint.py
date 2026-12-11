@@ -874,6 +874,11 @@ class CliTests(Base):
              {"template": ["team.txt"], "backup": True}),
             (["gui", "f", "--template", "team.txt"], {"template": ["team.txt"]}),
             (["ls", "f"], {"file": "f", "json": False}),
+            (["check", "f"], {"files": ["f"], "template": None, "no_default": False,
+                              "strict": False}),
+            (["check", "f", "g", "--template", "a", "--template", "b", "--no-default",
+              "--strict"],
+             {"files": ["f", "g"], "template": ["a", "b"], "no_default": True, "strict": True}),
             (["get", "f", "title"], {"key": "title"}),
             (["set", "f", "a=1", "--prefix", "ex=http://example.org/", "--backup"],
              {"pairs": ["a=1"], "prefix": ["ex=http://example.org/"], "append": False,
@@ -958,7 +963,8 @@ class CliTests(Base):
 
     def test_read_only_commands_have_no_backup_option(self):
         parser = build_parser()
-        for argv in (["list", "f"], ["get", "f", "key"], ["export", "f"], ["columns", "f"]):
+        for argv in (["list", "f"], ["get", "f", "key"], ["export", "f"], ["columns", "f"],
+                     ["check", "f"]):
             with self.subTest(command=argv[0]):
                 self.assertNotIn("backup", vars(parser.parse_args(argv)))
 
@@ -4269,6 +4275,246 @@ class KeyTests(Base):
         self.assertEqual(result.stdout.decode("utf-8"), "_imprint\n")
 
 
+class CheckTests(Base):
+    """Checking a file: what counts as a slip, how it is printed and the exit status."""
+
+    HEADER = ["timestamp", "air_temp", "wind_speed", "pressure"]
+    COLUMN = ("column", "air_temp")
+    UNIT = "qudt:hasUnit"
+    KIND = "qudt:hasQuantityKind"
+
+    def metadata(self, entries):
+        """Metadata holding (key, values, scope) entries, with the prefix ex declared."""
+        md = Metadata()
+        md.declare_prefix("ex", "http://example.org/ns#")
+        for key, values, scope in entries:
+            md.set(key, values, scope)
+        return md
+
+    def found(self, md, template=None, header=None, config=None):
+        return [(finding.severity, finding.subject(), finding.message)
+                for finding in imprint.find_problems(md, template, header, config)]
+
+    def tagged(self, name="sample.csv"):
+        """A file with every Dublin Core field set and one column described correctly."""
+        path = self.copy(name)
+        md = Metadata()
+        for field in load_template().fields:
+            md.set(field.key, ["dcmitype:Dataset" if field.key == "dc:type" else "Something"])
+        md.set(self.UNIT, ["unit:DEG_C"], self.COLUMN)
+        md.set(self.KIND, ["quantitykind:Temperature"], self.COLUMN)
+        md.set("csvw:datatype", ["decimal"], self.COLUMN)
+        md.set("imprint:project", ["Apollo"])
+        imprint.write(path, md)
+        return path
+
+    def test_each_kind_of_finding(self):
+        for label, entries, expected in [
+            ("key its vocabulary lacks", [("dc:titel", ["A"], None)],
+             [("warning", "dc:titel", "not a dc term; did you mean dc:title?")]),
+            ("key like nothing", [("dc:zzzzqq", ["A"], None)],
+             [("warning", "dc:zzzzqq", "not a dc term")]),
+            ("key close to a well-known one", [("qudt:hasUnitt", ["A"], None)],
+             [("warning", "qudt:hasUnitt", "did you mean qudt:hasUnit?")]),
+            ("key of a column", [("dc:creater", ["A"], self.COLUMN)],
+             [("warning", "column[air_temp].dc:creater",
+               "not a dc term; did you mean column[air_temp].dc:creator?")]),
+            ("key with two values is said once", [("dc:creater", ["A", "B"], None)],
+             [("warning", "dc:creater", "not a dc term; did you mean dc:creator?")]),
+            ("value not on the list", [("dc:type", ["Datset"], None)],
+             [("warning", "dc:type",
+               "Datset not a dcmitype term; did you mean dcmitype:Dataset?")]),
+            ("data type not on the list", [("csvw:datatype", ["strng"], self.COLUMN)],
+             [("warning", "column[air_temp].csvw:datatype",
+               "strng not a listed value; did you mean string?")]),
+            ("unit that is not a term", [(self.UNIT, ["unit:DEGC"], self.COLUMN)],
+             [("error", "column[air_temp].qudt:hasUnit",
+               "unit:DEGC not a unit term; did you mean unit:DEG_C?")]),
+            ("unit without its prefix", [(self.UNIT, ["DEG_C"], None)],
+             [("error", "qudt:hasUnit", "DEG_C not a unit term; did you mean unit:DEG_C?")]),
+            ("kind that is not a term", [(self.KIND, ["quantitykind:Temprature"], None)],
+             [("error", "qudt:hasQuantityKind", "quantitykind:Temprature not a quantitykind "
+               "term; did you mean quantitykind:Temperature?")]),
+            ("unit of another kind",
+             [(self.UNIT, ["unit:M"], self.COLUMN), (self.KIND, ["quantitykind:Mass"], self.COLUMN)],
+             [("error", "column[air_temp].qudt:hasUnit",
+               "unit:M not a unit of quantitykind:Mass")]),
+            ("unit and kind of different parts are not compared",
+             [(self.UNIT, ["unit:M"], self.COLUMN), (self.KIND, ["quantitykind:Mass"], None)],
+             []),
+            ("unit of one of two kinds",
+             [(self.UNIT, ["unit:M"], None),
+              (self.KIND, ["quantitykind:Mass", "quantitykind:Length"], None)], []),
+            ("kind no unit names", [(self.UNIT, ["unit:PA"], None),
+                                    (self.KIND, ["quantitykind:Pressure"], None)], []),
+            ("keys and values nothing is known about",
+             [("imprint:project", ["Apollo"], None), ("ex:custom", ["x"], None),
+              ("schema:name", ["x"], None), ("dc:title", ["Any text"], None),
+              ("dc:type", ["dcmitype:Dataset"], None), ("csvw:datatype", ["decimal"], None),
+              (self.UNIT, ["unit:DEG_C"], self.COLUMN),
+              (self.KIND, ["quantitykind:Temperature"], self.COLUMN)], []),
+        ]:
+            with self.subTest(label):
+                self.assertEqual(self.found(self.metadata(entries)), expected)
+
+    def test_unit_fits_kind(self):
+        for unit, kind, expected in [
+            ("unit:DEG_C", "quantitykind:Temperature", True),
+            ("unit:DEG_C", "Temperature", True),
+            ("unit:M", "quantitykind:Mass", False),
+            # QUDT gives this unit Velocity, not Speed; units of speed share Velocity.
+            ("unit:KiloM-PER-HR", "quantitykind:Speed", True),
+            ("unit:HectoPA", "quantitykind:Temperature", False),
+            ("unit:PA", "quantitykind:Pressure", None),
+            ("unit:M", "quantitykind:Depth", None),
+            ("unit:NoSuchUnit", "quantitykind:Mass", None),
+            ("unit:M", "quantitykind:NoSuchKind", None),
+            ("M", "quantitykind:Mass", None),
+        ]:
+            with self.subTest(unit=unit, kind=kind):
+                self.assertIs(imprint.unit_fits_kind(unit, kind), expected)
+
+    def test_columns_are_checked_against_the_header(self):
+        md = self.metadata([("dc:description", ["A slip"], ("column", "air_tmp")),
+                            ("dc:description", ["Another"], ("column", "depth")),
+                            ("dc:description", ["Fine"], self.COLUMN)])
+        self.assertEqual(self.found(md, header=self.HEADER), [
+            ("error", "column[air_tmp]", "not a column in the header; did you mean air_temp?"),
+            ("error", "column[depth]", "not a column in the header"),
+        ])
+        # Without a header row to compare with, nothing is said.
+        self.assertEqual(self.found(md), [])
+
+    def test_template_fields_that_are_not_set(self):
+        md = self.metadata([("dc:title", ["A title"], None)])
+        team = Template.from_lines("team.template", [
+            "@title Team", "dc:title", "dc:publisher", "column[air_temp].csvw:datatype"])
+        self.assertEqual(self.found(md, team), [
+            ("error", "dc:publisher", "not set (template Team)"),
+            ("error", "column[air_temp].csvw:datatype", "not set (template Team)"),
+        ])
+        both = imprint.combine_templates([load_template(), team])
+        found = self.found(md, both)
+        self.assertEqual(len(found), 15)
+        self.assertEqual(found[0], ("error", "dc:creator", "not set (template dublin-core)"))
+        # A field of both templates is under the first that lists it.
+        self.assertIn(("error", "dc:publisher", "not set (template dublin-core)"), found)
+        self.assertEqual(found[-1], ("error", "column[air_temp].csvw:datatype",
+                                     "not set (template Team)"))
+
+    def test_local_vocabulary_is_checked_too(self):
+        folder = os.path.join(self.dir, "vocabularies", "lab")
+        os.makedirs(folder)
+        with open(os.path.join(folder, "lab.json"), "w", encoding="utf-8", newline="") as handle:
+            json.dump({"namespace": "http://example.org/lab/",
+                       "terms": [{"name": "batch"}, {"name": "method"},
+                                 {"name": "Titration"}, {"name": "Assay"}],
+                       "keys": ["batch", "method"],
+                       "values": {"lab:method": ["Titration", "Assay"]}}, handle)
+        config = imprint.Config(vocabulary_folders=(os.path.dirname(folder),))
+        md = Metadata()
+        md.declare_prefix("lab", "http://example.org/lab/")
+        md.set("lab:batc", ["7"])
+        md.set("lab:method", ["lab:Titratoin"])
+        md.set("lab:batch", ["8"])
+        self.assertEqual(self.found(md, config=config), [
+            ("warning", "lab:batc", "not a lab term; did you mean lab:batch?"),
+            ("warning", "lab:method",
+             "lab:Titratoin not a lab term; did you mean lab:Titration?"),
+        ])
+        # Without that vocabulary nothing is known about the prefix.
+        self.assertEqual(self.found(md), [])
+
+    def test_finding_knows_which_entries_it_is_about(self):
+        md = self.metadata([("dc:type", ["Datset", "dcmitype:Image"], None),
+                            ("dc:description", ["x"], ("column", "depth"))])
+        value, column = imprint.find_problems(md, header=self.HEADER)
+        self.assertEqual([value.is_about(entry) for entry in md.entries], [True, False, False])
+        self.assertEqual([column.is_about(entry) for entry in md.entries], [False, False, True])
+        self.assertEqual(column.line("a.csv"),
+                         "a.csv: column[depth]: error: not a column in the header")
+
+    def test_check_says_nothing_about_a_correctly_tagged_file(self):
+        path = self.tagged()
+        before = sha(path)
+        self.assertEqual(imprint.check(path), [])
+        self.assertEqual(self.run_cli("check", path), (0, "", ""))
+        self.assertEqual(self.run_cli("check", "--strict", path), (0, "", ""))
+        self.assertEqual(sha(path), before)
+
+    def test_check_prints_a_line_for_each_finding(self):
+        path = self.tagged()
+        self.run_cli("set", path, "dc:creater=Jane", "column[air_temp].qudt:hasUnit=unit:M",
+                     "column[depth].dc:description=Depth")
+        self.run_cli("delete", path, "dc:rights")
+        before = sha(path)
+        code, out, err = self.run_cli("check", path)
+        self.assertEqual((code, err), (1, ""))
+        self.assertEqual(out.splitlines(), [line % path for line in (
+            "%s: dc:creater: warning: not a dc term; did you mean dc:creator?",
+            "%s: column[air_temp].qudt:hasUnit: error: unit:M not a unit of "
+            "quantitykind:Temperature",
+            "%s: column[depth]: error: not a column in the header",
+            "%s: dc:rights: error: not set (template dublin-core)",
+        )])
+        self.assertEqual([finding.line(path) for finding in imprint.check(path)],
+                         out.splitlines())
+        self.assertEqual(sha(path), before)
+
+    def test_check_exit_status(self):
+        path = self.tagged()
+        self.run_cli("set", path, "dc:creater=Jane")
+        warning = "%s: dc:creater: warning: not a dc term; did you mean dc:creator?\n" % path
+        self.assertEqual(self.run_cli("check", path), (0, warning, ""))
+        self.assertEqual(self.run_cli("check", "--strict", path), (1, warning, ""))
+        self.run_cli("delete", path, "dc:rights")
+        self.assertEqual(self.run_cli("check", path)[0], 1)
+        # No template at all: only the keys, values and columns are checked.
+        self.assertEqual(self.run_cli("check", "--no-default", path), (0, warning, ""))
+
+    def test_check_uses_the_templates_named(self):
+        path = self.tagged()
+        team = os.path.join(self.dir, "team.template")
+        with open(team, "w", encoding="utf-8", newline="") as handle:
+            handle.write("@title Team\ndc:title\ndcterms:license\n")
+        wanted = "%s: dcterms:license: error: not set (template Team)\n" % path
+        self.assertEqual(self.run_cli("check", path, "--template", team), (1, wanted, ""))
+        self.assertEqual(self.run_cli("check", path, "--template", team, "--no-default"),
+                         (1, wanted, ""))
+        self.assertEqual(imprint.check(path, [team], include_default=False)[0].line(path) + "\n",
+                         wanted)
+        code, out, err = self.run_cli("check", path, "--template", "no-such-template")
+        self.assertEqual((code, out), (2, ""))
+        self.assertTrue(err.startswith("imprint: "))
+
+    def test_check_goes_on_past_a_file_it_cannot_read(self):
+        good = self.tagged()
+        self.run_cli("set", good, "dc:creater=Jane")
+        gone = os.path.join(self.dir, "gone.csv")
+        odd = os.path.join(self.dir, "data.zzz")
+        wb(odd, b"\x00\x01\x02")
+        code, out, err = self.run_cli("check", gone, odd, good)
+        self.assertEqual(code, 2)
+        self.assertEqual(out, "%s: dc:creater: warning: not a dc term; did you mean "
+                              "dc:creator?\n" % good)
+        lines = err.splitlines()
+        self.assertEqual(lines[0], "imprint: %s: no such file" % gone)
+        self.assertEqual(len(lines), 2)
+        self.assertIn(odd, lines[1])
+
+    def test_check_reads_other_kinds_of_file(self):
+        for name in ("sample.txt", "sample.md", "sample.py"):
+            path = self.copy(name)
+            with self.subTest(name=name):
+                self.run_cli("set", path, "dc:creater=Jane",
+                             "column[depth].dc:description=Depth")
+                code, out, _ = self.run_cli("check", "--no-default", path)
+                # Only a table has a header row to compare columns with.
+                self.assertEqual((code, out), (
+                    0, "%s: dc:creater: warning: not a dc term; did you mean "
+                       "dc:creator?\n" % path))
+
+
 class WindowLogicTests(Base):
     """The window's editing logic, which needs neither Tkinter nor a display."""
 
@@ -5542,6 +5788,91 @@ class WindowLogicTests(Base):
         self.assertIsNone(app._selected())
         self.assertIsNone(app._selected_missing())
         self.assertEqual(app.editor.row_description(headings[0]), "")
+
+
+    def row_of(self, editor, key):
+        """The row id of the first stored entry with this key as it is shown."""
+        return str([shown for shown, _ in editor.rows()].index(key))
+
+    def slips(self, editor):
+        """Give the open sample a mistyped key, a wrong unit and a column the table lacks."""
+        editor.add("dc:creater", "Jane")
+        editor.add("column[air_temp].qudt:hasQuantityKind", "quantitykind:Mass")
+        editor.add("column[air_tmp].dc:description", "A slip")
+
+    def test_rows_with_findings_are_marked_and_explained(self):
+        path, editor = self.open()
+        self.assertEqual(editor.findings(), [])
+        self.assertEqual(editor.row_severities(), {})
+        self.slips(editor)
+        key, unit = self.row_of(editor, "dc:creater"), self.row_of(
+            editor, "column[air_temp].qudt:hasUnit")
+        column = self.row_of(editor, "column[air_tmp].dc:description")
+        heading = gui.COLUMN_ROW + str(len(editor.header))
+        self.assertEqual(editor.row_severities(),
+                         {key: "warning", unit: "error", column: "error", heading: "error"})
+        self.assertEqual(editor.row_note(key),
+                         "warning: not a dc term; did you mean dc:creator?")
+        self.assertEqual(editor.row_note(unit),
+                         "error: unit:DEG_C not a unit of quantitykind:Mass  "
+                         + editor.row_description(unit))
+        self.assertTrue(editor.row_note(column).startswith(
+            "error: not a column in the header; did you mean air_temp?  "))
+        # A row with no finding says what it always said.
+        title = self.row_of(editor, "dc:title")
+        self.assertEqual(editor.row_note(title), editor.row_description(title))
+        self.assertEqual(editor.row_note("nonsense"), "")
+        # Fields that are not set have rows of their own and are not findings.
+        self.assertTrue(editor.missing_fields())
+        self.assertEqual({finding.message.split()[0] for finding in editor.findings()},
+                         {"not", "unit:DEG_C"})
+        editor.save()
+        with open(path, encoding="utf-8", newline="") as handle:
+            text = handle.read()
+        self.assertNotIn("did you mean", text)
+        self.assertNotIn("not a", text)
+
+    def test_findings_of_a_file_that_is_not_a_table(self):
+        _, editor = self.open("sample.txt")
+        editor.add("column[depth].dc:creater", "Jane")
+        self.assertEqual(editor.row_severities(),
+                         {self.row_of(editor, "column[depth].dc:creater"): "warning"})
+
+    def test_window_marks_and_tints_rows_with_findings(self):
+        path, editor = self.open()
+        app = self.open_window(path)
+        self.assertEqual([app.tree.item(row, "text") for row in self.stored_rows(app)],
+                         [""] * 4)
+        self.slips(app.editor)
+        app._refresh()
+        app.update()
+        key = self.row_of(app.editor, "dc:creater")
+        unit = self.row_of(app.editor, "column[air_temp].qudt:hasUnit")
+        title = self.row_of(app.editor, "dc:title")
+        self.assertEqual((app.tree.item(key, "text"), app.tree.item(key, "tags")),
+                         ("!", ("warning",)))
+        self.assertEqual((app.tree.item(unit, "text"), app.tree.item(unit, "tags")),
+                         ("!!", ("error",)))
+        self.assertEqual((app.tree.item(title, "text"), app.tree.item(title, "tags")),
+                         ("", ""))
+        self.assertEqual(app.tree.item("missing:0", "tags"), ("missing",))
+        self.assertEqual(tuple(app.tree.item(key, "values")), ("dc:creater", "Jane"))
+        app.tree.selection_set(key)
+        app.update()
+        self.assertEqual(app.described.get(),
+                         "warning: not a dc term; did you mean dc:creator?")
+        self.assertEqual(app.tooltip.describe(unit), app.editor.row_note(unit))
+        outline = self.choose_view(app, gui.VIEW_OUTLINE)
+        heading = gui.COLUMN_ROW + str(len(app.editor.header))
+        self.assertEqual(outline.tree.item(unit, "tags"), ("error",))
+        self.assertEqual(outline.tree.item(heading, "tags"), ("error",))
+        self.assertEqual(outline.tree.item(gui.COLUMN_ROW + "0", "tags"), "")
+        # Putting the slip right takes the mark away.
+        app.editor.delete(int(key))
+        app._refresh()
+        app.update()
+        self.assertNotIn("warning", [tag for row in self.stored_rows(app)
+                                     for tag in app.tree.item(row, "tags")])
 
 
 class IndependentParserTests(Base):

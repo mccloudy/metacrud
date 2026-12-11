@@ -23,7 +23,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 from .config import Config, load_config
 from .model import Metadata, Scope
-from .vocabulary import Term, load_vocabulary, value_terms
+from .vocabulary import Term, find_term, load_vocabulary, value_terms
 
 UNIT_KEY = "qudt:hasUnit"
 KIND_KEY = "qudt:hasQuantityKind"
@@ -120,6 +120,23 @@ def units_of_kind(kind: str, config: Optional[Config] = None) -> List[Term]:
     name = kind.partition(":")[2] or kind
     units = load_vocabulary("unit", config or load_config()).terms
     return [term for term in units if name in term.quantity_kinds]
+
+
+def unit_fits_kind(unit: str, kind: str, config: Optional[Config] = None) -> Optional[bool]:
+    """Whether a unit such as 'unit:M' measures a quantity kind; None when it cannot be told.
+
+    A unit fits a kind it names, and one it shares a kind with some unit that
+    names it: QUDT gives 'unit:KiloM-PER-HR' Velocity but not Speed, and it
+    is a unit of speed all the same.  Nothing can be told for a unit or kind
+    that is not a term, or a kind no unit names, such as Depth.
+    """
+    config = config or load_config()
+    term = find_term(unit, config)
+    of_kind = units_of_kind(kind, config)
+    if term is None or not term.quantity_kinds or not of_kind:
+        return None
+    measured = {name for other in of_kind for name in other.quantity_kinds}
+    return not measured.isdisjoint(term.quantity_kinds)
 
 
 def matching_values(text: str, choices: Sequence[ValueChoice]) -> List[ValueChoice]:
