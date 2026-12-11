@@ -33,7 +33,7 @@ import io
 import re
 import zipfile
 import xml.etree.ElementTree as ET
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 from ..model import Metadata, Entry, ImprintError, format_key, parse_key
 from ..registry import Handler, register
@@ -209,11 +209,29 @@ def _build_core(existing: Optional[bytes], core_values: Dict[str, List[str]]) ->
     return ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n' + body).encode("utf-8")
 
 
+class _CustomProperties:
+    """Appends custom properties to `parts`, giving each a property id not yet in `used`."""
+
+    def __init__(self, parts: List[str], used: Set[int]) -> None:
+        self.parts = parts
+        self.used = used
+        self.next_pid = 2
+
+    def add(self, name: str, value: str) -> None:
+        """Append one text property under the next free id."""
+        while self.next_pid in self.used:
+            self.next_pid += 1
+        self.used.add(self.next_pid)
+        self.parts.append(
+            '<property fmtid="%s" pid="%d" name="%s"><vt:lpwstr>%s</vt:lpwstr></property>'
+            % (FMTID, self.next_pid, _xml_attr(name), _xml_text(value)))
+
+
 def _build_custom(md_entries: List[Entry], prefixes: Dict[str, str],
                   foreign: List[ET.Element]) -> Optional[bytes]:
     if not md_entries and not prefixes and not foreign:
         return None
-    used = set()
+    used: Set[int] = set()
     for prop in foreign:
         try:
             used.add(int(prop.get("pid", "0")))
@@ -225,23 +243,14 @@ def _build_custom(md_entries: List[Entry], prefixes: Dict[str, str],
     for prop in foreign:
         prop.tail = None
         parts.append(ET.tostring(prop, encoding="unicode"))
-    next_pid = 2
-
-    def add(name: str, value: str) -> None:
-        nonlocal next_pid
-        while next_pid in used:
-            next_pid += 1
-        used.add(next_pid)
-        parts.append('<property fmtid="%s" pid="%d" name="%s"><vt:lpwstr>%s</vt:lpwstr></property>'
-                     % (FMTID, next_pid, _xml_attr(name), _xml_text(value)))
-
+    properties = _CustomProperties(parts, used)
     for prefix, iri in prefixes.items():
-        add(_PREFIX_NAME + prefix, iri)
+        properties.add(_PREFIX_NAME + prefix, iri)
     counts: Dict[str, int] = {}
     for e in md_entries:
         name = format_key(e.scope, e.key)
         counts[name] = counts.get(name, 0) + 1
-        add(name if counts[name] == 1 else "%s#%d" % (name, counts[name]), e.value)
+        properties.add(name if counts[name] == 1 else "%s#%d" % (name, counts[name]), e.value)
     parts.append("</Properties>")
     return "".join(parts).encode("utf-8")
 
@@ -262,6 +271,32 @@ def _insert_before_close(xml: bytes, root_local: str, fragment: str) -> bytes:
                 + text[m2.end():]).encode("utf-8")
     frag = fragment.replace("<@", "<" + m.group(1))
     return (text[:m.start()] + frag + text[m.start():]).encode("utf-8")
+
+
+class _PackageLinks:
+    """The content types and relationships of a package, as parts are linked into it."""
+
+    def __init__(self, content_types: bytes, rels: bytes) -> None:
+        self.content_types = content_types
+        self.rels = rels
+        self.used_ids = set(re.findall(r'\bId="([^"]+)"', rels.decode("utf-8", "replace")))
+
+    def _new_id(self) -> str:
+        n = 1
+        while "rId%d" % n in self.used_ids:
+            n += 1
+        self.used_ids.add("rId%d" % n)
+        return "rId%d" % n
+
+    def link(self, path: str, content_type: str, rel_type: str) -> None:
+        """Declare a new part's content type and relate it to the package."""
+        if ('PartName="/%s"' % path) not in self.content_types.decode("utf-8", "replace"):
+            self.content_types = _insert_before_close(
+                self.content_types, "Types",
+                '<@Override PartName="/%s" ContentType="%s"/>' % (path, content_type))
+        self.rels = _insert_before_close(
+            self.rels, "Relationships",
+            '<@Relationship Id="%s" Type="%s" Target="%s"/>' % (self._new_id(), rel_type, path))
 
 
 @register
@@ -305,48 +340,29 @@ class OoxmlHandler(Handler):
         replace: Dict[str, bytes] = {}
         add: List[Tuple[str, bytes]] = []
         remove = set()
-        content_types = pkg.zip.read("[Content_Types].xml")
-        rels = pkg.rels
-        used_ids = set(re.findall(r'\bId="([^"]+)"', rels.decode("utf-8", "replace")))
-
-        def new_id() -> str:
-            n = 1
-            while "rId%d" % n in used_ids:
-                n += 1
-            used_ids.add("rId%d" % n)
-            return "rId%d" % n
-
-        def link(path: str, content_type: str, rel_type: str) -> None:
-            nonlocal content_types, rels
-            if ('PartName="/%s"' % path) not in content_types.decode("utf-8", "replace"):
-                content_types = _insert_before_close(
-                    content_types, "Types",
-                    '<@Override PartName="/%s" ContentType="%s"/>' % (path, content_type))
-            rels = _insert_before_close(
-                rels, "Relationships",
-                '<@Relationship Id="%s" Type="%s" Target="%s"/>' % (new_id(), rel_type, path))
+        links = _PackageLinks(pkg.zip.read("[Content_Types].xml"), pkg.rels)
 
         if new_core is not None:
             if pkg.core_path:
                 replace[pkg.core_path] = new_core
             else:
                 add.append(("docProps/core.xml", new_core))
-                link("docProps/core.xml", CORE_CT, CORE_REL)
+                links.link("docProps/core.xml", CORE_CT, CORE_REL)
         if new_custom is not None:
             if pkg.custom_path:
                 replace[pkg.custom_path] = new_custom
             else:
                 add.append(("docProps/custom.xml", new_custom))
-                link("docProps/custom.xml", CUSTOM_CT, CUSTOM_REL)
+                links.link("docProps/custom.xml", CUSTOM_CT, CUSTOM_REL)
         elif pkg.custom_path:
             # No custom properties left: keep an empty, valid part rather than unlinking it.
             replace[pkg.custom_path] = (
                 '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n'
                 '<Properties xmlns="%s" xmlns:vt="%s"/>' % (CUSTOM, VT)).encode("utf-8")
-        if content_types != pkg.zip.read("[Content_Types].xml"):
-            replace["[Content_Types].xml"] = content_types
-        if rels != pkg.rels:
-            replace["_rels/.rels"] = rels
+        if links.content_types != pkg.zip.read("[Content_Types].xml"):
+            replace["[Content_Types].xml"] = links.content_types
+        if links.rels != pkg.rels:
+            replace["_rels/.rels"] = links.rels
 
         unchanged = all(pkg.zip.read(n) == b for n, b in replace.items()) and not add
         if unchanged:

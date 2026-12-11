@@ -22,6 +22,9 @@ A handler subclasses `registry.Handler` and provides:
 - `read_bytes(data) -> Metadata`
 - `write_bytes(data, metadata) -> bytes`: the complete new file content.
 
+One handler object serves every file of its format, so a handler keeps
+nothing about a file between calls.
+
 Rules every handler follows:
 
 1. Change only the metadata slot. Everything else is copied byte for byte.

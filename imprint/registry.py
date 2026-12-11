@@ -58,17 +58,30 @@ class Handler:
         raise NotImplementedError
 
 
-_HANDLERS: List[Type[Handler]] = []
-_BY_EXT: Dict[str, Type[Handler]] = {}
-_BY_NAME: Dict[str, Type[Handler]] = {}
+# A script named by no known extension is handled as this one is: with '#' comments.
+_SCRIPT_EXTENSION = ".sh"
+
+_HANDLERS: List[Handler] = []
+_BY_EXT: Dict[str, Handler] = {}
+_BY_NAME: Dict[str, Handler] = {}
+
+
+def register_handler(handler: Handler) -> None:
+    """Add a handler; the first one registered for an extension or file name keeps it.
+
+    One handler serves every file of its format, so it must keep nothing
+    about a file between calls.
+    """
+    _HANDLERS.append(handler)
+    for ext in handler.extensions:
+        _BY_EXT.setdefault(ext.lower(), handler)
+    for filename in handler.filenames:
+        _BY_NAME.setdefault(filename, handler)
 
 
 def register(cls: Type[Handler]) -> Type[Handler]:
-    _HANDLERS.append(cls)
-    for ext in cls.extensions:
-        _BY_EXT.setdefault(ext.lower(), cls)
-    for filename in cls.filenames:
-        _BY_NAME.setdefault(filename, cls)
+    """Class decorator: register one handler of this class."""
+    register_handler(cls())
     return cls
 
 
@@ -76,7 +89,7 @@ def _load_handlers() -> None:
     from . import handlers  # noqa: F401  (imports register the handlers)
 
 
-def supported_formats() -> List[Type[Handler]]:
+def supported_formats() -> List[Handler]:
     _load_handlers()
     return list(_HANDLERS)
 
@@ -95,24 +108,23 @@ def handler_for(path: str, data: Optional[bytes] = None) -> Handler:
     ext = os.path.splitext(path)[1].lower()
     by_ext = _BY_EXT.get(ext) or _BY_NAME.get(os.path.basename(path))
     # A binary signature wins over the extension (a .txt that is really a PNG).
-    for cls in _HANDLERS:
-        if cls.sniff(head):
+    for handler in _HANDLERS:
+        if handler.sniff(head):
             # ZIP-based formats share a signature; let the extension decide among them.
             if by_ext is not None and by_ext.sniff(head):
-                return by_ext()
-            return cls()
+                return by_ext
+            return handler
     if by_ext is not None:
         if getattr(by_ext, "binary", False):
             raise ImprintError(
                 "%s has extension %s but does not look like a %s file"
                 % (path, ext, by_ext.name)
             )
-        return by_ext()
+        return by_ext
     if head.startswith(b"#!"):
         # A script with no recognized extension: '#' starts a comment in every
         # language that honors a #! line.
-        from .handlers.text import HASH_HANDLER
-        return HASH_HANDLER()
+        return _BY_EXT[_SCRIPT_EXTENSION]
     raise ImprintError(
         "unsupported format: %s (run 'imprint formats' for the supported list)" % path
     )

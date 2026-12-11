@@ -66,6 +66,72 @@ def _split(tag: str) -> Tuple[str, str]:
     return "", tag
 
 
+def _escape_text(s: str) -> str:
+    """Element text as it is written in a packet."""
+    return (_strip_invalid(s).replace("&", "&amp;").replace("<", "&lt;")
+            .replace(">", "&gt;").replace("\r", "&#13;"))
+
+
+def _escape_attr(s: str) -> str:
+    """An attribute value as it is written in a packet."""
+    return (_escape_text(s).replace('"', "&quot;").replace("\n", "&#10;")
+            .replace("\r", "&#13;").replace("\t", "&#9;"))
+
+
+class _PacketWriter:
+    """Writes a packet's elements as lines, keeping the prefix chosen for each namespace.
+
+    `extra` ends up holding every namespace to declare on the description
+    element, including those met only while writing.
+    """
+
+    def __init__(self, nsmap: Dict[str, str]) -> None:
+        self.uri_to_prefix: Dict[str, str] = {RDF_NS: "rdf", X_NS: "x", XML_NS: "xml"}
+        for p, u in nsmap.items():
+            if u not in self.uri_to_prefix:
+                self.uri_to_prefix[u] = p
+        self.extra: Dict[str, str] = {p: u for p, u in nsmap.items()
+                                      if u not in (RDF_NS, X_NS, XML_NS)}
+
+    def name(self, tag: str) -> str:
+        """The prefixed name of a tag, inventing a prefix for a namespace that has none."""
+        ns, local = _split(tag)
+        if not ns:
+            return local
+        if ns not in self.uri_to_prefix:
+            n = 1
+            while "ns%d" % n in self.extra:
+                n += 1
+            self.uri_to_prefix[ns] = "ns%d" % n
+            self.extra["ns%d" % n] = ns
+        return "%s:%s" % (self.uri_to_prefix[ns], local)
+
+    def emit(self, el: ET.Element, depth: int, out: List[str]) -> None:
+        """Append the lines of an element and everything inside it."""
+        pad = " " * depth
+        ns, local = _split(el.tag)
+        attrs = ['%s="%s"' % (self.name(k), _escape_attr(v)) for k, v in el.attrib.items()]
+        tag = self.name(el.tag)
+        decl: List[str] = []
+        if ns == X_NS and local == "xmpmeta":
+            decl.append('xmlns:x="%s"' % X_NS)
+        elif ns == RDF_NS and local == "RDF":
+            decl.append('xmlns:rdf="%s"' % RDF_NS)
+        elif ns == RDF_NS and local == "Description" and depth == 2:
+            decl.append("@NS@")  # filled in once every namespace is known
+        head = " ".join([tag] + attrs + decl)
+        children = list(el)
+        if children:
+            out.append("%s<%s>" % (pad, head))
+            for c in children:
+                self.emit(c, depth + 1, out)
+            out.append("%s</%s>" % (pad, tag))
+        elif el.text:
+            out.append("%s<%s>%s</%s>" % (pad, head, _escape_text(el.text), tag))
+        else:
+            out.append("%s<%s/>" % (pad, head))
+
+
 class Packet:
     """A parsed XMP packet: an element tree plus its namespace table."""
 
@@ -287,58 +353,11 @@ class Packet:
 
     # -- serialization ------------------------------------------------------
     def serialize(self) -> bytes:
-        uri_to_prefix = {RDF_NS: "rdf", X_NS: "x", XML_NS: "xml"}
-        for p, u in self.nsmap.items():
-            if u not in uri_to_prefix:
-                uri_to_prefix[u] = p
-        extra = {p: u for p, u in self.nsmap.items() if u not in (RDF_NS, X_NS, XML_NS)}
-
-        def name(tag: str) -> str:
-            ns, local = _split(tag)
-            if not ns:
-                return local
-            if ns not in uri_to_prefix:
-                n = 1
-                while "ns%d" % n in extra:
-                    n += 1
-                uri_to_prefix[ns] = "ns%d" % n
-                extra["ns%d" % n] = ns
-            return "%s:%s" % (uri_to_prefix[ns], local)
-
-        def text(s: str) -> str:
-            return (_strip_invalid(s).replace("&", "&amp;").replace("<", "&lt;")
-                    .replace(">", "&gt;").replace("\r", "&#13;"))
-
-        def attr(s: str) -> str:
-            return text(s).replace('"', "&quot;").replace("\n", "&#10;").replace("\r", "&#13;").replace("\t", "&#9;")
-
-        def emit(el: ET.Element, depth: int, out: List[str]) -> None:
-            pad = " " * depth
-            ns, local = _split(el.tag)
-            attrs = ['%s="%s"' % (name(k), attr(v)) for k, v in el.attrib.items()]
-            tag = name(el.tag)
-            decl: List[str] = []
-            if ns == X_NS and local == "xmpmeta":
-                decl.append('xmlns:x="%s"' % X_NS)
-            elif ns == RDF_NS and local == "RDF":
-                decl.append('xmlns:rdf="%s"' % RDF_NS)
-            elif ns == RDF_NS and local == "Description" and depth == 2:
-                decl.append("@NS@")  # filled in once every namespace is known
-            head = " ".join([tag] + attrs + decl)
-            children = list(el)
-            if children:
-                out.append("%s<%s>" % (pad, head))
-                for c in children:
-                    emit(c, depth + 1, out)
-                out.append("%s</%s>" % (pad, tag))
-            elif el.text:
-                out.append("%s<%s>%s</%s>" % (pad, head, text(el.text), tag))
-            else:
-                out.append("%s<%s/>" % (pad, head))
-
+        writer = _PacketWriter(self.nsmap)
         lines: List[str] = []
-        emit(self.root, 0, lines)
-        ns_decl = " ".join('xmlns:%s="%s"' % (p, attr(u)) for p, u in extra.items())
+        writer.emit(self.root, 0, lines)
+        ns_decl = " ".join('xmlns:%s="%s"' % (p, _escape_attr(u))
+                           for p, u in writer.extra.items())
         body = "\n".join(lines).replace(" @NS@", (" " + ns_decl) if ns_decl else "")
         return ("%s\n%s\n%s" % (PACKET_BEGIN, body, PACKET_END)).encode("utf-8")
 
