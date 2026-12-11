@@ -37,24 +37,32 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
         python: ["3.8", "3.14"]
+        exclude:
+          - os: ubuntu-latest
+            python: "3.8"
+        include:
+          # The newest Ubuntu no longer offers Python 3.8.
+          - os: ubuntu-22.04
+            python: "3.8"
     defaults:
       run:
         shell: bash
     env:
       # Ubuntu's machines have no display; the window tests get a virtual one.
-      ON_DISPLAY: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }}
+      ON_DISPLAY: ${{ startsWith(matrix.os, 'ubuntu') && 'xvfb-run -a' || '' }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
       - name: Check that a window can be opened
         # Without this the window tests would be skipped and the run still pass.
         run: $ON_DISPLAY python -c "import tkinter; tkinter.Tk().destroy()"
       - name: Run every test once
+        id: suite
         run: $ON_DISPLAY python -m unittest discover -s tests
       - name: Repeat the window tests
-        if: always()
+        if: ${{ !cancelled() && steps.suite.conclusion != 'skipped' }}
         env:
           WINDOW_RUNS: ${{ inputs.window_runs }}
         run: |

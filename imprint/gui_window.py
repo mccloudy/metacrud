@@ -190,7 +190,7 @@ class EntryDialog(Dialog):
         scroll.grid(row=0, column=1, sticky="ns")
         self.key_list.bind("<<TreeviewSelect>>", lambda e: self._describe_selected())
         self.key_list.bind("<Return>", lambda e: self._pick())
-        self.key_list.bind("<ButtonRelease-1>", lambda e: self._clicked(e.y))
+        self.key_list.bind("<ButtonRelease-1>", lambda e: self._clicked(self.key_list.identify_row(e.y)))
         self.key_list.bind("<Double-1>", lambda e: self._double_clicked())
 
     def _build_value_rows(self, value: str) -> None:
@@ -298,9 +298,9 @@ class EntryDialog(Dialog):
             self.key_list.see(first)
         return "break"
 
-    def _clicked(self, y: int) -> None:
-        """One click on a key puts it in the key box; the cursor goes nowhere else."""
-        choice = self.listed.get(self.key_list.identify_row(y))
+    def _clicked(self, row: str) -> None:
+        """One click on a key's row puts it in the key box; the cursor goes nowhere else."""
+        choice = self.listed.get(row)
         if choice is not None:
             self._take(choice)
 
@@ -447,6 +447,7 @@ class Tooltip:
         self.pending: Optional[str] = None
         self.window: Optional[tk.Toplevel] = None
         self.text = tk.StringVar()
+        widget.bind("<Destroy>", lambda e: self._stop_waiting(), add="+")
 
     def show_soon(self) -> None:
         """Call `show` once the pointer has rested for a moment."""
@@ -458,7 +459,7 @@ class Tooltip:
 
     def show_text(self, text: str) -> None:
         """Put the window by the pointer with this text; empty text shows nothing."""
-        self.pending = None
+        self._stop_waiting()
         if not text:
             return
         if self.window is None:
@@ -471,11 +472,15 @@ class Tooltip:
 
     def hide(self) -> None:
         """Take the window away and stop waiting to show it."""
+        self._stop_waiting()
+        if self.window is not None:
+            self.window.withdraw()
+
+    def _stop_waiting(self) -> None:
+        """Drop the wait to show the window; a widget that is gone must not be called."""
         if self.pending is not None:
             self.widget.after_cancel(self.pending)
             self.pending = None
-        if self.window is not None:
-            self.window.withdraw()
 
     def visible(self) -> bool:
         """Whether the window is on screen."""
@@ -509,8 +514,11 @@ class RowTooltip(Tooltip):
             tree.bind(event, lambda e: self.hide(), add="+")
 
     def pointer_moved(self, event) -> None:
-        """Follow the pointer: start waiting when it enters a row."""
-        row = self.tree.identify_row(event.y)
+        """Follow the pointer to the row it is on."""
+        self.over_row(self.tree.identify_row(event.y))
+
+    def over_row(self, row: str) -> None:
+        """Start waiting when the pointer enters a row; "" is no row at all."""
         if row == self.row:
             return
         self.hide()

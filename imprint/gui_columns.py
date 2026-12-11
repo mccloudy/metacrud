@@ -198,9 +198,13 @@ class FieldBox:
     def _left(self) -> None:
         """The box lost the focus: apply its text, unless its own list was just opened."""
         # The open list is a child window of the box; half-typed text is not final yet.
-        if str(self.entry.tk.call("focus")).startswith(str(self.entry) + "."):
+        if self._focused().startswith(str(self.entry) + "."):
             return
         self.apply(self)
+
+    def _focused(self) -> str:
+        """Tk's name for the widget the keyboard is in; empty when it is in none of ours."""
+        return str(self.entry.tk.call("focus"))
 
     def _picked(self) -> None:
         """A line was picked from the list: keep its value, drop its description, apply."""
