@@ -62,7 +62,7 @@ jobs:
         id: suite
         run: $ON_DISPLAY python -m unittest discover -s tests
       - name: Repeat the window tests
-        if: steps.suite.conclusion == 'success' || steps.suite.conclusion == 'failure'
+        if: ${{ !cancelled() && steps.suite.conclusion != 'skipped' }}
         env:
           WINDOW_RUNS: ${{ inputs.window_runs }}
         run: |

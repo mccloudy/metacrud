@@ -2725,10 +2725,12 @@ class VocabularyTests(Base):
                                (["complete", "--", "set", "f.csv", "dcterms:lic"],
                                 "dcterms:license=\n")):
             with self.subTest(argv=argv):
+                # Read as text: on Windows a program's lines end as Windows ends them.
                 result = subprocess.run([sys.executable, target] + argv, cwd=self.dir,
-                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                        universal_newlines=True, encoding="utf-8")
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn(expected, result.stdout.decode("utf-8"))
+                self.assertIn(expected, result.stdout)
 
     @unittest.skipUnless(have("rdflib"), "rdflib not installed")
     def test_generator_reads_dublin_core(self):
@@ -3890,7 +3892,8 @@ class ManualPageTests(Base):
                 result = subprocess.run(["groff", "-k", "-man", "-Tutf8", "-ww", path],
                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
                 self.assertEqual((result.returncode, result.stderr.decode("utf-8")), (0, ""))
-                self.assertIn("NAME", result.stdout.decode("utf-8"))
+                # An older groff makes a heading bold by printing each letter twice.
+                self.assertIn("NAME", re.sub(".\x08", "", result.stdout.decode("utf-8")))
 
     @unittest.skipUnless(shutil.which("lexgrog"), "lexgrog not available")
     def test_page_names_are_readable_by_whatis(self):
@@ -4796,6 +4799,14 @@ class WindowLogicTests(Base):
         app.update()
         self.assertFalse(tooltip.visible())
         self.assertIsNone(tooltip.pending)
+        # A dialog that closes while a note is waiting leaves nothing to be called.
+        dialog = gui_window.EntryDialog(app, app.timer, "Add metadata",
+                                        choices=app.editor.key_choices())
+        note = dialog.description_note
+        note.show_soon()
+        self.assertIsNotNone(note.pending)
+        dialog.destroy()
+        self.assertIsNone(note.pending)
 
     def test_tab_completes_then_steps_through_the_matches(self):
         _, editor = self.open()
@@ -5658,7 +5669,7 @@ class WindowLogicTests(Base):
         unit.fill_list()
         self.assertEqual(unit.entry.cget("values")[0], "unit:DEG_F   Degree Fahrenheit  (°F)")
         # Opening the list does not apply what is half typed.
-        unit.entry.focus_set()
+        unit.entry.focus_force()
         app.update()
         app.tk.call("ttk::combobox::Post", unit.entry)
         app.update()

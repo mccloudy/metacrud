@@ -447,6 +447,7 @@ class Tooltip:
         self.pending: Optional[str] = None
         self.window: Optional[tk.Toplevel] = None
         self.text = tk.StringVar()
+        widget.bind("<Destroy>", lambda e: self._stop_waiting(), add="+")
 
     def show_soon(self) -> None:
         """Call `show` once the pointer has rested for a moment."""
@@ -471,11 +472,15 @@ class Tooltip:
 
     def hide(self) -> None:
         """Take the window away and stop waiting to show it."""
+        self._stop_waiting()
+        if self.window is not None:
+            self.window.withdraw()
+
+    def _stop_waiting(self) -> None:
+        """Drop the wait to show the window; a widget that is gone must not be called."""
         if self.pending is not None:
             self.widget.after_cancel(self.pending)
             self.pending = None
-        if self.window is not None:
-            self.window.withdraw()
 
     def visible(self) -> bool:
         """Whether the window is on screen."""
