@@ -129,8 +129,11 @@ about it, and marks a described column the header row no longer has.
 Workbooks are not covered: this works on `.csv`, `.tsv` and `.tab` files, read
 as comma-separated or, for the last two, tab-separated.
 
-In the window, a table has three views, chosen in the View bar. "All entries"
-is the list of keys and values that every file has. "Column outline" shows
+In the window, a table has four views, chosen in the View bar. "Sectioned" and
+"All entries" are the lists of keys and values that every file has: the first
+under a heading per template and vocabulary, with the fields not yet set, the
+second only what is stored. Both list keys in alphabetical order; under a
+heading, the fields that are set come before those that are not. "Column outline" shows
 each column of the table as a heading with its keys listed beneath it, changed
 with Add, Edit and Delete as in "All entries". "Column form" lists the columns
 and shows the selected one as a form with a box for each key; a box is applied
@@ -163,8 +166,8 @@ imprint list report.pdf --template
 ```
 
 prints the file's metadata, then the template fields it has no value for. The
-window shows the same fields as gray rows below the stored ones; double-click a
-gray row to fill it in.
+window's "Sectioned" view shows the same fields as gray rows below the stored
+ones; double-click a gray row to fill it in.
 
 ### Writing your own template
 
@@ -230,8 +233,9 @@ imprint list notes.md --template ttrpg --no-default
 - When two templates suggest a value for the same key, the last one wins.
 - Two templates that give one prefix different addresses cannot be combined.
 - In the window, the Templates button lists the templates with check boxes.
-  The entries are shown under a heading per template ("Template dublin-core"),
-  and those in no template under the name of their key's vocabulary. The Add
+  The "Sectioned" view shows the entries under a heading per template
+  ("Template dublin-core"), and those in no template under the name of their
+  key's vocabulary; "All entries" lists them with no headings. The Add
   dialog groups the keys it offers by vocabulary only.
 
 Nothing about the templates used is stored in the file.
@@ -269,6 +273,8 @@ type =
 - `default`: the template used on every file, in the window too, in place of
   `dublin-core`. For several, write one on each line.
 - `short names`: whether the window's column views start with "Short names" checked.
+- `view`: the view the window opens with: `sectioned` (the default), `all entries`,
+  `column outline` or `column form`.
 - `split`: a separator `set` and `add` split values at, as if `--split` were
   typed each time; `--no-split` turns it off for one command.
 - `[column fields]`: the fields every column of a table is described by, in

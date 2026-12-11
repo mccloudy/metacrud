@@ -500,12 +500,13 @@ $ imprint export weather.csv
 `imprint list weather.csv --flat` prints one entry on each line with the full
 key, `column[air_temp].qudt:hasUnit`, which is easier for a script to read.
 
-**In the window.** `imprint gui weather.csv` shows a table in three ways,
-chosen in the View bar at the top:
+**In the window.** `imprint gui weather.csv` shows a table in four ways,
+chosen in the View bar at the top. The first two are there for any file:
 
 | View | Shows |
 |---|---|
-| All entries | every key and value, with full keys, as for any file |
+| Sectioned | every key and value, under headings, with the fields not set |
+| All entries | every key and value stored, in key order, and no more |
 | Column outline | each column as a heading, with its keys listed beneath it |
 | Column form | the list of columns, and the selected one as a form of boxes |
 
@@ -681,7 +682,8 @@ Not set (template dublin-core):
 ```
 
 In the window (`imprint gui weather.csv --template team.template`) the missing
-fields appear as gray rows; double-click one to fill it in.
+fields appear as gray rows in the "Sectioned" view; double-click one to fill
+it in.
 
 ### Several templates at once
 
@@ -721,9 +723,15 @@ Not set (template team):
 ```
 
 In the window the Templates button lists the templates there are, each with a
-check box. The entries are shown under a heading for each template that is
-checked, such as "Template dublin-core". Entries that no template lists come
-after those, under the name of the vocabulary their key is from.
+check box. The "Sectioned" view shows the entries under a heading for each
+template that is checked, such as "Template dublin-core". Entries that no
+template lists come after those, under the name of the vocabulary their key
+is from. The "All entries" view has no headings and no fields that are not
+set: it lists what the file holds. Both views list keys in alphabetical
+order, those about the whole file before those about a column, and the
+values of one key in the order they are stored. Under a heading of the
+"Sectioned" view the fields that are set come first and those not set
+after them, each run in alphabetical order.
 
 A template says which keys a file is expected to have; a vocabulary says
 where a key comes from and what it means. So the Add dialog lists every
@@ -819,6 +827,7 @@ one file to read in place of the three, and `IMPRINT_TEMPLATES` and
 ```text
 [window]
 short names = yes
+view = all entries
 
 [values]
 split = ;
@@ -829,8 +838,11 @@ type =
 ```
 
 `short names` says whether the window's column views start with "Short
-names" checked. `split` gives `set` and `add` a separator to split values at,
-as if `--split ;` were typed each time; `--no-split` stores one value whole.
+names" checked. `view` names the view the window opens with: `sectioned`
+unless you say otherwise, `all entries`, `column outline` or `column form`. A
+file that is not a table opens sectioned when a column view is named. `split`
+gives `set` and `add` a separator to split values at, as if `--split ;` were
+typed each time; `--no-split` stores one value whole.
 
 `column fields` changes the fields every column of a table is described by,
 which are `unit`, `kind`, `type` and `desc` unless you say otherwise. Each
@@ -892,7 +904,8 @@ cannot be checked, and nothing is said about it.
 
 The window marks the same rows as you work: `!` and an amber row for a
 warning, `!!` and a red row for an error. Select the row, or rest the mouse
-on it, to read why. Fields that are not set keep their gray rows.
+on it, to read why. Fields that are not set keep their gray rows in the
+"Sectioned" view.
 
 ## 9. Where the information is kept
 

@@ -38,6 +38,7 @@ A file is in INI form:
 
     [window]
     short names = yes
+    view = all entries
 
     [values]
     split = ;
@@ -83,9 +84,13 @@ LEVEL_NAMED = CONFIG_VARIABLE
 _SETTINGS: Dict[str, Tuple[str, ...]] = {
     "templates": ("library", "default"),
     "vocabularies": ("library",),
-    "window": ("short names",),
+    "window": ("short names", "view"),
     "values": ("split",),
 }
+
+# The views the window can open with, as its buttons name them; the first
+# is the one it opens with when nothing is said.
+WINDOW_VIEWS = ("sectioned", "all entries", "column outline", "column form")
 
 # The section whose names are the user's own: a short name for a column's
 # field, then the key it is stored under.  A blank key takes the name away.
@@ -123,6 +128,7 @@ class Config:
     default_templates: Tuple[str, ...] = ()
     default_template_file: Optional[str] = None
     short_names: bool = False
+    view: str = WINDOW_VIEWS[0]
     split: Optional[str] = None
     column_fields: Tuple[Tuple[str, str], ...] = ()
     files: Tuple[ConfigFile, ...] = ()
@@ -218,10 +224,19 @@ class _Merged:
             default_templates=tuple(setting_lines(self.single.get(("templates", "default"), ""))),
             default_template_file=self.origin.get(("templates", "default")),
             short_names=self._switch(("window", "short names")),
+            view=self._view(),
             split=_unquoted(self.single.get(("values", "split"), "")) or None,
             column_fields=tuple(self.column_fields.items()),
             files=files,
         )
+
+    def _view(self) -> str:
+        text = " ".join(self.single.get(("window", "view"), WINDOW_VIEWS[0]).lower().split())
+        if text not in WINDOW_VIEWS:
+            raise ImprintError("%s: view in [window] is %r; write one of: %s"
+                               % (self.origin[("window", "view")], text,
+                                  ", ".join(WINDOW_VIEWS)))
+        return text
 
     def _switch(self, setting: Tuple[str, str]) -> bool:
         text = self.single.get(setting, "no").lower()
