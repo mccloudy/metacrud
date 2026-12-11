@@ -52,6 +52,17 @@ of `test_imprint.py`. The CRUD, idempotence, transfer and command-line tests
 then cover it. Add one test of its own showing the file's real content is
 untouched.
 
+## On GitHub's machines
+
+`.github/workflows/tests.yml` runs the suite on Ubuntu and on Windows, with
+Python 3.8 and 3.14, and then repeats the window tests to show any that fail
+only now and then. It is started by hand and by nothing else:
+
+```
+gh workflow run tests.yml --ref BRANCH
+gh workflow run tests.yml --ref BRANCH -f window_runs=30
+```
+
 ## Not covered here
 
 The suite opens the window only where Tkinter and a display are present, and

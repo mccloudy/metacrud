@@ -1,0 +1,70 @@
+# Copyright 2026 John A. McCloud
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Runs the tests on GitHub's Linux and Windows machines. Started by hand only
+# (the Actions tab, or `gh workflow run tests.yml --ref BRANCH`): nothing
+# runs on a push or a pull request.
+
+name: Tests
+
+on:
+  workflow_dispatch:
+    inputs:
+      window_runs:
+        description: How many times to repeat the window tests
+        default: "10"
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: ${{ matrix.os }}, Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.8", "3.14"]
+    defaults:
+      run:
+        shell: bash
+    env:
+      # Ubuntu's machines have no display; the window tests get a virtual one.
+      ON_DISPLAY: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Check that a window can be opened
+        # Without this the window tests would be skipped and the run still pass.
+        run: $ON_DISPLAY python -c "import tkinter; tkinter.Tk().destroy()"
+      - name: Run every test once
+        run: $ON_DISPLAY python -m unittest discover -s tests
+      - name: Repeat the window tests
+        if: always()
+        env:
+          WINDOW_RUNS: ${{ inputs.window_runs }}
+        run: |
+          failed=0
+          for run in $(seq "$WINDOW_RUNS"); do
+            if ! $ON_DISPLAY python -m unittest discover -s tests -k Window 2> run.log; then
+              failed=$((failed + 1))
+              echo "run $run:"
+              grep -E "^(FAIL|ERROR):" run.log || tail -n 20 run.log
+            fi
+          done
+          echo "$failed of $WINDOW_RUNS runs failed"
+          test "$failed" -eq 0

@@ -6031,8 +6031,8 @@ limitations under the License.
 class SourceNoticeTests(unittest.TestCase):
     """Every source file begins with the copyright and license notice."""
 
-    FOLDERS = ("imprint", "integration", "tests", "tools")
-    SUFFIXES = (".py", ".sh", ".ps1", ".bash")
+    FOLDERS = ("imprint", "integration", "tests", "tools", ".github")
+    SUFFIXES = (".py", ".sh", ".ps1", ".bash", ".yml")
     # Files that are source whatever their name: the zsh completion script.
     NAMES = ("_imprint",)
     # Folders of sample files, which are data, and of compiled files.
