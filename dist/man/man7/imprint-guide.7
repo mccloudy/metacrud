@@ -631,12 +631,15 @@ $ imprint export weather.csv
 \fBimprint list weather.csv \-\-flat\fR prints one entry on each line with the full
 key, \fBcolumn[air_temp].qudt:hasUnit\fR, which is easier for a script to read.
 .PP
-\fBIn the window.\fR \fBimprint gui weather.csv\fR shows a table in three ways,
-chosen in the View bar at the top:
+\fBIn the window.\fR \fBimprint gui weather.csv\fR shows a table in four ways,
+chosen in the View bar at the top. The first two are there for any file:
 .PP
 .TP
+Sectioned
+every key and value, under headings, with the fields not set
+.TP
 All entries
-every key and value, with full keys, as for any file
+every key and value stored, in key order, and no more
 .TP
 Column outline
 each column as a heading, with its keys listed beneath it
@@ -836,7 +839,8 @@ Not set (template dublin\-core):
 .RE
 .PP
 In the window (\fBimprint gui weather.csv \-\-template team.template\fR) the missing
-fields appear as gray rows; double\-click one to fill it in.
+fields appear as gray rows in the "Sectioned" view; double\-click one to fill
+it in.
 .PP
 .SS "Several templates at once"
 .PP
@@ -882,9 +886,15 @@ Not set (template team):
 .RE
 .PP
 In the window the Templates button lists the templates there are, each with a
-check box. The entries are shown under a heading for each template that is
-checked, such as "Template dublin\-core". Entries that no template lists come
-after those, under the name of the vocabulary their key is from.
+check box. The "Sectioned" view shows the entries under a heading for each
+template that is checked, such as "Template dublin\-core". Entries that no
+template lists come after those, under the name of the vocabulary their key
+is from. The "All entries" view has no headings and no fields that are not
+set: it lists what the file holds. Both views list keys in alphabetical
+order, those about the whole file before those about a column, and the
+values of one key in the order they are stored. Under a heading of the
+"Sectioned" view the fields that are set come first and those not set
+after them, each run in alphabetical order.
 .PP
 A template says which keys a file is expected to have; a vocabulary says
 where a key comes from and what it means. So the Add dialog lists every
@@ -1005,6 +1015,7 @@ one file to read in place of the three, and \fBIMPRINT_TEMPLATES\fR and
 .nf
 [window]
 short names = yes
+view = all entries
 \&
 [values]
 split = ;
@@ -1016,8 +1027,11 @@ type =
 .RE
 .PP
 \fBshort names\fR says whether the window's column views start with "Short
-names" checked. \fBsplit\fR gives \fBset\fR and \fBadd\fR a separator to split values at,
-as if \fB\-\-split ;\fR were typed each time; \fB\-\-no\-split\fR stores one value whole.
+names" checked. \fBview\fR names the view the window opens with: \fBsectioned\fR
+unless you say otherwise, \fBall entries\fR, \fBcolumn outline\fR or \fBcolumn form\fR. A
+file that is not a table opens sectioned when a column view is named. \fBsplit\fR
+gives \fBset\fR and \fBadd\fR a separator to split values at, as if \fB\-\-split ;\fR were
+typed each time; \fB\-\-no\-split\fR stores one value whole.
 .PP
 \fBcolumn fields\fR changes the fields every column of a table is described by,
 which are \fBunit\fR, \fBkind\fR, \fBtype\fR and \fBdesc\fR unless you say otherwise. Each
@@ -1096,7 +1110,8 @@ cannot be checked, and nothing is said about it.
 .PP
 The window marks the same rows as you work: \fB!\fR and an amber row for a
 warning, \fB!!\fR and a red row for an error. Select the row, or rest the mouse
-on it, to read why. Fields that are not set keep their gray rows.
+on it, to read why. Fields that are not set keep their gray rows in the
+"Sectioned" view.
 .PP
 .SH "9. WHERE THE INFORMATION IS KEPT"
 .PP

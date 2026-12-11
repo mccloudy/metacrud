@@ -482,6 +482,7 @@ def _config_document(config: Config) -> dict:
         "vocabulary_folders": list(config.vocabulary_folders),
         "default_templates": list(config.default_templates or (DEFAULT_TEMPLATE,)),
         "short_names": config.short_names,
+        "view": config.view,
         "split": config.split,
         "column_fields": [{"name": field.name, "key": field.key}
                           for field in column_fields(config)],
@@ -500,6 +501,7 @@ def _print_config(config: Config, stream) -> None:
     _print_setting("default templates", list(config.default_templates or (DEFAULT_TEMPLATE,)),
                    stream)
     print("  %-19s %s" % ("short names", "yes" if config.short_names else "no"), file=stream)
+    print("  %-19s %s" % ("view", config.view), file=stream)
     print("  %-19s %s" % ("split values at",
                           "(never)" if config.split is None else repr(config.split)),
           file=stream)

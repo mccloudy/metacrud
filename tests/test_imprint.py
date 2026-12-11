@@ -1417,6 +1417,7 @@ class ConfigTests(Base):
                          self.standard_folders(config, "vocabularies"))
         self.assertEqual(config.default_templates, ())
         self.assertFalse(config.short_names)
+        self.assertEqual(config.view, "sectioned")
         self.assertIsNone(config.split)
         self.assertEqual([file.level for file in config.files], ["user", "project", "system"])
         self.assertEqual([file.found for file in config.files], [False, False, False])
@@ -1438,6 +1439,15 @@ class ConfigTests(Base):
         self.assertEqual(config.files[1].path, nearer)
         # The nearest file is the project's; one further up is not read as well.
         self.assertFalse(config.short_names)
+
+    def test_the_view_the_window_opens_with_is_a_setting(self):
+        for written, expected in [("all entries", "all entries"), ("Column  Outline", "column outline"),
+                                  ("sectioned", "sectioned")]:
+            with self.subTest(written=written):
+                self.project_file("[window]\nview = %s\n" % written)
+                config = imprint.load_config(self.data_file(), self.environ())
+                self.assertEqual(config.view, expected)
+                self.assertIn(gui.view_named(config.view), [name for name, _ in gui.VIEWS])
 
     def test_user_wins_over_project(self):
         self.project_file("[templates]\ndefault = report\n[values]\nsplit = ;\n")
@@ -1516,6 +1526,8 @@ class ConfigTests(Base):
             ("[template]\ndefault = x\n", "there is no section [template]"),
             ("[templates]\nlibary = x\n", "there is no setting 'libary' in [templates]"),
             ("[window]\nshort names = perhaps\n", "write yes or no"),
+            ("[window]\nview = grid\n", "view in [window] is 'grid'; write one of: sectioned, "
+                                        "all entries, column outline, column form"),
             ("default = x\n", "configuration file"),
             ("[DEFAULT]\ndefault = x\n", "[DEFAULT]"),
         ]:
@@ -1673,6 +1685,7 @@ class ConfigTests(Base):
             "  vocabulary folders  (none)",
             "  default templates   dublin-core",
             "  short names         no",
+            "  view                sectioned",
             "  split values at     ';'",
             "  column fields       unit = qudt:hasUnit",
             "                      kind = qudt:hasQuantityKind",
@@ -4748,6 +4761,8 @@ class WindowLogicTests(Base):
         # Resting the pointer on a row shows the same words in a tooltip, after a pause.
         tooltip = app.tooltip
         self.assertFalse(tooltip.visible())
+        app.tree.see("0")
+        app.update()
         x, y, _, height = app.tree.bbox("0")
         app.tree.event_generate("<Motion>", x=x + 20, y=y + height // 2)
         app.update()
@@ -4991,8 +5006,8 @@ class WindowLogicTests(Base):
         self.addCleanup(app.destroy)
         app.update()
         self.assertEqual(app.title(), "sample.csv - File metadata")
-        self.assertEqual([tuple(app.tree.item(row, "values")) for row in self.stored_rows(app)],
-                         app.editor.rows())
+        self.assertEqual(sorted(self.shown(app, self.stored_rows(app))),
+                         sorted(app.editor.rows()))
         self.assertTrue(app.save_button.instate(["disabled"]))
         app.tree.selection_set("1")
         app.delete()
@@ -5007,10 +5022,19 @@ class WindowLogicTests(Base):
     def stored_rows(self, app):
         return [row for row in app.tree.get_children() if row.isdigit()]
 
+    def by_key(self, editor, rows):
+        """Rows as the window orders them: whole-file keys first, then by key, any case."""
+        keys = {row: editor._row_key(row) for row in rows}
+        return sorted(rows, key=lambda row: ("[" in keys[row].split(":")[0], keys[row].lower()))
+
+    def shown(self, app, rows):
+        return [tuple(app.tree.item(row, "values")) for row in rows]
+
     def test_views_offered_depend_on_the_file(self):
-        self.assertEqual([name for name, _ in gui.VIEWS], ["entries", "outline", "form"])
+        self.assertEqual([name for name, _ in gui.VIEWS],
+                         ["sectioned", "entries", "outline", "form"])
         editor = gui.MetadataEditor()
-        self.assertEqual(editor.views(), gui.VIEWS[:1])
+        self.assertEqual(editor.views(), gui.VIEWS[:2])
         self.assertEqual((editor.tabular, editor.header, editor.columns()), (False, [], []))
         self.assertEqual((editor.column_notes(), editor.outline()), ([], []))
         _, editor = self.open()
@@ -5019,8 +5043,43 @@ class WindowLogicTests(Base):
         self.assertEqual(editor.header, ["timestamp", "air_temp", "wind_speed", "pressure"])
         self.assertEqual([column.name for column in editor.columns()], editor.header)
         editor.load(self.copy("sample.txt"))
-        self.assertEqual(editor.views(), gui.VIEWS[:1])
+        self.assertEqual(editor.views(), gui.VIEWS[:2])
         self.assertEqual((editor.tabular, editor.header, editor.columns()), (False, [], []))
+
+    def test_all_entries_lists_what_is_stored_and_sectioned_puts_it_under_headings(self):
+        _, editor = self.open()
+        stored = [str(index) for index in range(len(editor.md.entries))]
+        self.assertTrue(stored)
+        flat = editor.table_sections("entries")
+        self.assertEqual(flat, [("", self.by_key(editor, stored))])
+        keys = [editor._row_key(row) for row in flat[0][1]]
+        # Whole-file keys come first, then those of columns; each run is in key order.
+        whole = [key for key in keys if not key.startswith("column[")]
+        self.assertEqual(keys, sorted(whole, key=str.lower)
+                         + sorted((key for key in keys if key not in whole), key=str.lower))
+        self.assertTrue(whole and len(whole) < len(keys))
+        sectioned = editor.table_sections("sectioned")
+        self.assertEqual(sectioned, editor.sections())
+        self.assertTrue(all(heading for heading, _ in sectioned))
+        rows = [row for _, rows in sectioned for row in rows]
+        self.assertEqual(sorted(row for row in rows if row.isdigit()), sorted(stored))
+        self.assertTrue(any(row.startswith(gui.MISSING_ROW) for row in rows))
+        # The values of one key stay in the order they are stored.
+        editor.add("dc:creator", "Zed, added last")
+        editor.add("dc:creator", "Abe, added after Zed")
+        creators = [editor.md.entries[int(row)].value
+                    for row in editor.table_sections("entries")[0][1]
+                    if editor.md.entries[int(row)].key == "dc:creator"]
+        self.assertEqual(creators[-2:], ["Zed, added last", "Abe, added after Zed"])
+
+    def test_a_view_is_named_by_the_words_on_its_button(self):
+        from imprint.config import WINDOW_VIEWS
+        self.assertEqual(tuple(label.lower() for _, label in gui.VIEWS), WINDOW_VIEWS)
+        self.assertEqual([gui.view_named(words) for words in WINDOW_VIEWS],
+                         [name for name, _ in gui.VIEWS])
+        self.assertEqual(gui.view_named("All Entries"), "entries")
+        with self.assertRaises(ImprintError):
+            gui.view_named("grid")
 
     def test_column_boxes_change_the_metadata(self):
         path, editor = self.open()
@@ -5156,7 +5215,7 @@ class WindowLogicTests(Base):
         self.assertEqual(self.outline_lines(editor, "air_temp")[-1],
                          ("5", "dcterms:source", "Sensor 6"))
 
-    def open_window(self, path):
+    def open_window(self, path, view="sectioned"):
         """The window on a file, or a skipped test where there is no Tkinter or display."""
         try:
             from imprint import gui_window
@@ -5164,7 +5223,7 @@ class WindowLogicTests(Base):
         except ImportError:
             self.skipTest("Tkinter is not installed")
         try:
-            app = gui_window.App(path, gui.StepTimer(False), load_template())
+            app = gui_window.App(path, gui.StepTimer(False), load_template(), view=view)
         except tkinter.TclError as exc:
             self.skipTest("no display: %s" % exc)
         self.addCleanup(app.destroy)
@@ -5177,6 +5236,9 @@ class WindowLogicTests(Base):
         app.update()
         return app.views[name]
 
+    def view_buttons_enabled(self, app):
+        return [app.view_buttons[name].instate(["!disabled"]) for name, _ in gui.VIEWS]
+
     def row_buttons_enabled(self, app):
         return [button.instate(["!disabled"]) for button in app.row_buttons]
 
@@ -5184,10 +5246,12 @@ class WindowLogicTests(Base):
         path, _ = self.open()
         app = self.open_window(path)
         self.assertTrue(app.view_bar.winfo_ismapped())
-        self.assertEqual(app.shown_view, "entries")
+        self.assertEqual(app.shown_view, "sectioned")
+        self.assertEqual(self.view_buttons_enabled(app), [True, True, True, True])
         self.assertEqual(self.row_buttons_enabled(app), [True, True])
-        flat = [tuple(app.tree.item(row, "values")) for row in self.stored_rows(app)]
-        self.assertEqual(flat, app.editor.rows())
+        self.choose_view(app, "entries")
+        self.assertEqual(sorted(self.shown(app, app.tree.get_children())),
+                         sorted(app.editor.rows()))
         self.choose_view(app, "outline")
         self.assertEqual(self.row_buttons_enabled(app), [True, True])
         self.assertTrue(app.views["outline"].winfo_ismapped())
@@ -5197,10 +5261,39 @@ class WindowLogicTests(Base):
         self.assertEqual(self.row_buttons_enabled(app), [False, False])
         app.load(self.copy("sample.txt"))
         app.update()
-        self.assertFalse(app.view_bar.winfo_ismapped())
-        self.assertEqual((app.shown_view, app.view.get()), ("entries", "entries"))
-        self.assertTrue(app.views["entries"].winfo_ismapped())
+        self.assertTrue(app.view_bar.winfo_ismapped())
+        self.assertEqual(self.view_buttons_enabled(app), [True, True, False, False])
+        self.assertEqual((app.shown_view, app.view.get()), ("sectioned", "sectioned"))
+        self.assertTrue(app.views["sectioned"].winfo_ismapped())
         self.assertEqual(self.row_buttons_enabled(app), [True, True])
+
+    def test_window_shows_the_entries_sectioned_or_alone(self):
+        path, _ = self.open()
+        app = self.open_window(path)
+        sectioned = app.tree.get_children()
+        self.assertTrue(any(row.startswith(gui.HEADING_ROW) for row in sectioned))
+        self.assertTrue(any(row.startswith(gui.MISSING_ROW) for row in sectioned))
+        self.choose_view(app, "entries")
+        stored = [str(index) for index in range(len(app.editor.md.entries))]
+        self.assertEqual(list(app.tree.get_children()), self.by_key(app.editor, stored))
+        # A row is changed in either view as in the other.
+        app.editor.add("dc:subject", "added in the flat view")
+        app._refresh()
+        self.assertEqual(len(app.tree.get_children()), len(stored) + 1)
+        self.choose_view(app, "sectioned")
+        self.assertEqual(len(self.stored_rows(app)), len(stored) + 1)
+
+    def test_window_opens_with_the_view_it_is_given(self):
+        path, _ = self.open()
+        for view in ("entries", "outline"):
+            with self.subTest(view=view):
+                app = self.open_window(path, view)
+                self.assertEqual((app.shown_view, app.view.get()), (view, view))
+                self.assertTrue(app.views[view].winfo_ismapped())
+        # A column view cannot show a file that is not a table.
+        app = self.open_window(self.copy("sample.txt"), "form")
+        self.assertEqual((app.shown_view, app.view.get()), ("sectioned", "sectioned"))
+        self.assertTrue(app.views["sectioned"].winfo_ismapped())
 
     def outline_shown(self, outline):
         """What the outline shows: each column's heading, then (key, value) of its lines."""
@@ -5731,12 +5824,19 @@ class WindowLogicTests(Base):
         path, editor = self.open()
         count = len(editor.md.entries)
         missing = len(editor.missing_fields())
-        # One template has its heading too: its entries and what is not set, then
-        # the entry it does not list, under the vocabulary of its key.
+        # One template has its heading too: its entries in key order, then what is
+        # not set in key order; then the entry it does not list, under the
+        # vocabulary of its key.
+        stored = [str(index) for index in range(count - 1)]
+        unset = ["missing:%d" % number for number in range(missing)]
         self.assertEqual(editor.sections(), [
-            ("Template dublin-core", [str(index) for index in range(count - 1)]
-             + ["missing:%d" % number for number in range(missing)]),
+            ("Template dublin-core",
+             self.by_key(editor, stored) + self.by_key(editor, unset)),
             ("QUDT", [str(count - 1)])])
+        keys = [editor._row_key(row).lower() for row in editor.sections()[0][1]]
+        self.assertEqual(keys, sorted(keys[:len(stored)]) + sorted(keys[len(stored):]))
+        self.assertNotEqual(keys, sorted(keys))
+        self.assertNotEqual(editor.sections()[0][1], stored + unset)
         editor.use_templates(["dublin-core"])
         self.assertEqual(len(editor.sections()), 2)
         editor = gui.MetadataEditor(self.two_templates())
@@ -5748,14 +5848,15 @@ class WindowLogicTests(Base):
         editor.add("dcterms:created", "2026-01-01")
         sections = editor.sections()
         self.assertEqual([heading for heading, _ in sections],
-                         ["Template dublin-core", "Template Weather team", "Your own keys",
-                          imprint.load_vocabulary("dcterms").title])
+                         ["Template dublin-core", "Template Weather team",
+                          imprint.load_vocabulary("dcterms").title, "Your own keys"])
         keys = [[editor._row_key(row) for row in rows] for _, rows in sections]
         self.assertTrue(all(key.startswith("dc:") for key in keys[0]))
         self.assertIn("dc:title", keys[0])
         self.assertIn("dc:publisher", keys[0])
+        # What is stored comes before what is not set.
         self.assertEqual(keys[1], ["column[air_temp].qudt:hasUnit", "dcterms:license"])
-        self.assertEqual(keys[2:], [["imprint:project"], ["dcterms:created"]])
+        self.assertEqual(keys[2:], [["dcterms:created"], ["imprint:project"]])
         # Every row is under exactly one heading.
         rows = [row for _, found in sections for row in found]
         self.assertEqual(sorted(rows), sorted(

@@ -22,7 +22,8 @@ from tkinter import ttk, messagebox, filedialog
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from .gui import (HEADING_ROW, HELP_BUTTONS, HELP_TITLE, MISSING_ROW, MetadataEditor, StepTimer, WINDOW_TITLE,
-                  ROW_MARKS, UNSET_ROW, VALUE_LIST_LIMIT, VIEW_ENTRIES, VIEW_FORM, VIEW_OUTLINE, VIEWS,
+                  ROW_MARKS, UNSET_ROW, VALUE_LIST_LIMIT, COLUMN_VIEWS, ENTRY_VIEWS,
+                  VIEW_FORM, VIEW_OUTLINE, VIEW_SECTIONED, VIEWS,
                   KeyCompleter, filter_choices, grouped_choices, groups_start_open, key_description, listed_values,
                   picked_key, shortened)
 from .columns import COLUMN_FIELDS, ColumnField
@@ -545,16 +546,18 @@ class HoverNote(Tooltip):
 class App(tk.Tk):
     """The main window: a table of keys and values with buttons to change them.
 
-    For a table there are two more views, of its columns, chosen in the view bar:
-    an outline of the columns with their keys beneath, and a form of boxes.
+    The table is shown under headings or as the entries alone, chosen in the
+    view bar.  For a table there are two more views, of its columns: an
+    outline of the columns with their keys beneath, and a form of boxes.
     """
 
     def __init__(self, path: Optional[str], timer: StepTimer, template: Template,
                  short_names: bool = False, usual: Sequence[ColumnField] = COLUMN_FIELDS,
-                 config: Optional[Config] = None):
+                 config: Optional[Config] = None, view: str = VIEW_SECTIONED):
         super().__init__()
-        # Where the "Short names" switch starts; the configuration says.
+        # Where the "Short names" switch and the view start; the configuration says.
         self.short_names = short_names
+        self.start_view = view
         self.title(WINDOW_TITLE)
         self.geometry("760x460")
         self.minsize(520, 300)
@@ -583,32 +586,38 @@ class App(tk.Tk):
 
     def _build_views(self) -> None:
         """The view bar, and the views it chooses between; one of them is shown at a time."""
-        self.view = tk.StringVar(value=VIEW_ENTRIES)
-        self.shown_view = VIEW_ENTRIES
+        self.view = tk.StringVar(value=self.start_view)
+        self.shown_view = self.start_view
         # Off: the column views show keys and values as stored.  On: by label, without prefixes.
         self.short = tk.BooleanVar(value=self.short_names)
         self.view_bar = ttk.Frame(self)
         ttk.Label(self.view_bar, text="View:").pack(side="left")
+        self.view_buttons: Dict[str, ttk.Radiobutton] = {}
         for name, label in VIEWS:
-            ttk.Radiobutton(self.view_bar, text=label, value=name, variable=self.view,
-                            command=self.show_view).pack(side="left", padx=(8, 0))
+            self.view_buttons[name] = ttk.Radiobutton(
+                self.view_bar, text=label, value=name, variable=self.view,
+                command=self.show_view)
+            self.view_buttons[name].pack(side="left", padx=(8, 0))
         self.short_button = ttk.Checkbutton(self.view_bar, text="Short names",
                                             variable=self.short, command=self._short_changed)
         self.short_button.pack(side="right")
+        self.view_bar.pack(fill="x", padx=8)
         self.body = ttk.Frame(self)
         self.body.pack(fill="both", expand=True, padx=8, pady=4)
         self.outline = ColumnOutline(self.body, self.editor, self.short)
+        table = self._build_table()
+        # The table of entries serves both of its views; they differ in the rows it is given.
         self.views: Dict[str, ttk.Frame] = {
-            VIEW_ENTRIES: self._build_table(),
             VIEW_OUTLINE: self.outline,
             VIEW_FORM: ColumnForm(self.body, self.editor, self.short, self._apply),
         }
+        self.views.update((name, table) for name in ENTRY_VIEWS)
         # The tables whose rows are entries, by view; the selected row is asked of these.
-        self.trees: Dict[str, ttk.Treeview] = {VIEW_ENTRIES: self.tree,
-                                               VIEW_OUTLINE: self.outline.tree}
+        self.trees: Dict[str, ttk.Treeview] = {VIEW_OUTLINE: self.outline.tree}
+        self.trees.update((name, self.tree) for name in ENTRY_VIEWS)
         self.tooltip = self._describe_rows(self.tree)
         self.tooltips = [self.tooltip, self._describe_rows(self.outline.tree)]
-        self.views[VIEW_ENTRIES].pack(fill="both", expand=True)
+        self.views[self.shown_view].pack(fill="both", expand=True)
 
     def _describe_rows(self, tree: ttk.Treeview) -> RowTooltip:
         """Make a table of entries act on its rows: describe, edit and delete them."""
@@ -632,7 +641,7 @@ class App(tk.Tk):
 
     def _commit_view(self) -> None:
         """Apply text typed in a column view that has not been applied yet."""
-        if self.shown_view != VIEW_ENTRIES:
+        if self.shown_view in COLUMN_VIEWS:
             self.views[self.shown_view].commit()
 
     def _build_table(self) -> ttk.Frame:
@@ -772,12 +781,12 @@ class App(tk.Tk):
         self._describe_selected()
 
     def _fill_table(self) -> None:
-        """Show the entries and the fields not yet set, under headings where there are any."""
+        """Show the entries as the view chosen has them: under headings, or alone."""
         self.tree.delete(*self.tree.get_children())
         stored = self.editor.rows()
         missing = self.editor.missing_fields()
         marked = self.editor.row_severities()
-        for number, (heading, rows) in enumerate(self.editor.sections()):
+        for number, (heading, rows) in enumerate(self.editor.table_sections(self.shown_view)):
             if heading:
                 self.tree.insert("", "end", iid=HEADING_ROW + str(number), tags=("heading",),
                                  values=(heading, ""))
@@ -800,15 +809,14 @@ class App(tk.Tk):
         """Offer the views that suit the open file, and bring the one shown up to date."""
         offered = [name for name, _ in self.editor.views()]
         if self.shown_view not in offered:
-            self.view.set(VIEW_ENTRIES)
+            self.view.set(VIEW_SECTIONED)
             self.views[self.shown_view].pack_forget()
-            self.shown_view = VIEW_ENTRIES
-            self.views[VIEW_ENTRIES].pack(fill="both", expand=True)
-        if len(offered) > 1:
-            self.view_bar.pack(fill="x", padx=8, before=self.body)
-        else:
-            self.view_bar.pack_forget()
-        if self.shown_view != VIEW_ENTRIES:
+            self.shown_view = VIEW_SECTIONED
+            self.views[VIEW_SECTIONED].pack(fill="both", expand=True)
+        for name, button in self.view_buttons.items():
+            button.state(["!disabled"] if name in offered else ["disabled"])
+        self.short_button.state(["!disabled"] if self.editor.tabular else ["disabled"])
+        if self.shown_view in COLUMN_VIEWS:
             self.views[self.shown_view].refresh()
         for button in self.row_buttons:
             button.state(["!disabled"] if self.shown_view in self.trees else ["disabled"])
@@ -833,7 +841,7 @@ class App(tk.Tk):
 
     def _in_columns(self) -> bool:
         """Whether a column view is shown, where a usual field's value may be typed short."""
-        return self.shown_view != VIEW_ENTRIES
+        return self.shown_view in COLUMN_VIEWS
 
     def _apply(self, change, *args):
         """Run one of the editor's changes; show the error if the input is refused.
@@ -927,10 +935,10 @@ def _missing_hint(field: TemplateField) -> str:
 
 def run(path: Optional[str], timer: StepTimer, template: Template,
         short_names: bool = False, usual: Sequence[ColumnField] = COLUMN_FIELDS,
-        config: Optional[Config] = None) -> int:
+        config: Optional[Config] = None, view: str = VIEW_SECTIONED) -> int:
     """Show the window and wait until it is closed. Returns the exit status."""
     try:
-        app = App(path, timer, template, short_names, usual, config)
+        app = App(path, timer, template, short_names, usual, config, view)
     except tk.TclError as exc:
         print("imprint: cannot open a window (%s)" % exc, file=sys.stderr)
         return 3

@@ -48,20 +48,35 @@ HEADING_ROW = "heading:"
 # The heading over a template's rows; other rows are headed by their vocabulary.
 TEMPLATE_HEADING = "Template %s"
 # The ways the window shows a file: a name and the words on its button.  The
-# first suits every file; the others are for the columns of a table.
+# first two suit every file: the entries under headings, and the entries
+# alone.  The others are for the columns of a table.
+VIEW_SECTIONED = "sectioned"
 VIEW_ENTRIES = "entries"
 VIEW_OUTLINE = "outline"
 VIEW_FORM = "form"
 VIEWS: Tuple[Tuple[str, str], ...] = (
+    (VIEW_SECTIONED, "Sectioned"),
     (VIEW_ENTRIES, "All entries"),
     (VIEW_OUTLINE, "Column outline"),
     (VIEW_FORM, "Column form"),
 )
+VIEW_LABELS: Dict[str, str] = dict(VIEWS)
+# The views that are the table of entries, and those of a table's columns.
+ENTRY_VIEWS = (VIEW_SECTIONED, VIEW_ENTRIES)
+COLUMN_VIEWS = (VIEW_OUTLINE, VIEW_FORM)
 # Row ids of the column outline: a column's heading, and a usual field it has
 # no value for.  Each is followed by the column's number; stored entries use
 # their index, as in the table of all entries.
 COLUMN_ROW = "column:"
 UNSET_ROW = "unset:"
+
+
+def view_named(words: str) -> str:
+    """The view the configuration names by the words on its button, in any case."""
+    for name, label in VIEWS:
+        if label.lower() == words.lower():
+            return name
+    raise ImprintError("there is no view %r" % words)
 
 
 # What is written at the start of a row that a check has a finding about.
@@ -370,8 +385,10 @@ class MetadataEditor:
 
         Each pair is a heading and the ids of the rows beneath it.  First a
         pair per template, headed TEMPLATE_HEADING with its title: the stored
-        entries it lists, then its fields the file lacks.  Entries no template
-        lists follow, headed by the vocabulary their key comes from.
+        entries it lists and its fields the file lacks.  Entries no template
+        lists follow, headed by the vocabulary their key comes from, the
+        vocabularies in name order.  A section's stored rows are in key order,
+        and after them its fields not set, in key order too.
         """
         missing = self.missing_fields()
         found = [(TEMPLATE_HEADING % title, self._section_rows(fields, missing))
@@ -379,22 +396,57 @@ class MetadataEditor:
         placed = [row for _, rows in found for row in rows]
         return found + self._vocabulary_sections(placed)
 
+    def table_sections(self, view: str) -> List[Tuple[str, List[str]]]:
+        """The rows of the table of entries as a view shows them.
+
+        VIEW_SECTIONED gives `sections()`.  VIEW_ENTRIES gives the stored
+        entries alone, in key order, under no heading.
+        """
+        if view == VIEW_ENTRIES:
+            stored = [str(index) for index in range(len(self.md.entries))]
+            return [("", self._in_key_order(stored, []))]
+        return self.sections()
+
+    def _in_key_order(self, rows: List[str], missing: List[TemplateField]) -> List[str]:
+        """Rows sorted by the key they show, whatever its case.
+
+        Keys about the file as a whole come before those about a part of it.
+        Rows with the same key stay as they were given: the values of a key
+        are kept in the order they are stored.
+        """
+        ordered = sorted((self._row_order(row, missing), position)
+                         for position, row in enumerate(rows))
+        return [rows[position] for _, position in ordered]
+
+    def _row_order(self, row: str, missing: List[TemplateField]) -> Tuple[bool, str]:
+        """Where a row sorts: whether its key is about a part, then the key in lower case."""
+        if row.startswith(MISSING_ROW):
+            field = missing[int(row[len(MISSING_ROW):])]
+            return field.scope is not None, field.label().lower()
+        entry = self.md.entries[int(row)]
+        return entry.scope is not None, format_key(entry.scope, entry.key).lower()
+
     def _vocabulary_sections(self, placed: List[str]) -> List[Tuple[str, List[str]]]:
         """The entries not among the placed rows, under the names of their vocabularies."""
         groups: Dict[str, List[str]] = {}
         for index, entry in enumerate(self.md.entries):
             if str(index) not in placed:
                 groups.setdefault(key_group(entry.key, self.config), []).append(str(index))
-        return list(groups.items())
+        return [(heading, self._in_key_order(groups[heading], []))
+                for heading in sorted(groups, key=str.lower)]
 
     def _section_rows(self, fields: List[TemplateField],
                       missing: List[TemplateField]) -> List[str]:
-        """The row ids of one template's fields: its stored entries, then those not set."""
+        """The row ids of one template's fields: those stored, then those not set.
+
+        Each of the two runs is in key order.
+        """
         listed = [(field.scope, field.key) for field in fields]
         stored = [str(index) for index, entry in enumerate(self.md.entries)
                   if (entry.scope, entry.key) in listed]
-        return stored + [MISSING_ROW + str(number) for number, field in enumerate(missing)
-                         if field in fields]
+        unset = [MISSING_ROW + str(number) for number, field in enumerate(missing)
+                 if field in fields]
+        return self._in_key_order(stored, missing) + self._in_key_order(unset, missing)
 
     def key_choices(self) -> List[KeyChoice]:
         """The keys to offer when one is added: the template's, the known ones, the file's."""
@@ -496,7 +548,7 @@ class MetadataEditor:
 
     def views(self) -> Tuple[Tuple[str, str], ...]:
         """The views that suit the open file: the column views are for tables only."""
-        return VIEWS if self.tabular else VIEWS[:1]
+        return VIEWS if self.tabular else VIEWS[:len(ENTRY_VIEWS)]
 
     def columns(self) -> List[ColumnDescription]:
         """The columns of the open table: the header row's, then any other described."""
@@ -548,7 +600,7 @@ class MetadataEditor:
             return
         if len(values) > 1:
             raise ImprintError("%s of %s holds several values; change them in %s or %s"
-                               % (key, name, VIEWS[1][1], VIEWS[0][1]))
+                               % (key, name, VIEW_LABELS[VIEW_OUTLINE], VIEW_LABELS[VIEW_ENTRIES]))
         set_column_fields(self.md, name, {key: text}, usual=self.usual, config=self.config)
         self.dirty = True
 
@@ -606,4 +658,4 @@ def main(path: Optional[str] = None, debug: bool = False,
         return 3
     timer.log("tkinter imported")
     return gui_window.run(path, timer, fields, config.short_names, column_fields(config),
-                          config)
+                          config, view_named(config.view))
