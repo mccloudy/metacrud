@@ -4,8 +4,8 @@
  "title": "DCMI Metadata Terms",
  "version": "2020-01-20",
  "source": "https://www.dublincore.org/specifications/dublin-core/dcmi-terms/dublin_core_terms.ttl",
- "licence": "CC BY 4.0",
- "licence_url": "https://creativecommons.org/licenses/by/4.0/",
+ "license": "CC BY 4.0",
+ "license_url": "https://creativecommons.org/licenses/by/4.0/",
  "attribution": "Dublin Core - Portions of this software may use RDF schemas Copyright © 2011 DCMI, the Dublin Core™ Metadata Initiative (http://dublincore.org/). These are licensed under the Creative Commons 4.0 Attribution license (https://creativecommons.org/licenses/by/4.0/). This index is derived from them: it keeps each term's name, label and definition and, for a property, the kind of value it expects.",
  "terms": [
   {"name": "abstract", "label": "Abstract", "definition": "A summary of the resource."},

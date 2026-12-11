@@ -37,7 +37,7 @@
     imprint config --example DIR                      write the example set into DIR
     imprint formats
     imprint terms  [PREFIX] [--json]                  the vocabularies, or one's terms
-    imprint terms  --ucum-licence                     the full licence of the units' UCUM codes
+    imprint terms  --ucum-license                     the full license of the units' UCUM codes
     imprint gui    [FILE] [--template NAME] [--no-default] [--debug]
     imprint help   [TOPIC] [--markdown]               the guide, examples, a starter template,
                                                       an example configuration
@@ -60,7 +60,7 @@ from .config import Config, load_config
 from .template import (DEFAULT_TEMPLATE, Template, TemplateField, available_templates,
                        load_templates)
 from .vocabulary import (Term, Vocabulary, load_vocabulary, local_prefixes,
-                         ucum_licence_text, vocabulary_names)
+                         ucum_license_text, vocabulary_names)
 from .guide import help_text, help_topics, write_examples
 from .keys import closest_name, near_miss_note, value_note
 from .values import matching_terms, units_of_kind
@@ -540,11 +540,11 @@ def _vocabulary_document(vocabulary: Vocabulary) -> dict:
         "title": vocabulary.title,
         "version": vocabulary.version,
         "source": vocabulary.source,
-        "licence": vocabulary.licence,
-        "licence_url": vocabulary.licence_url,
-        "other_licences": [{"covers": part.covers, "licence": part.licence,
-                            "licence_url": part.licence_url}
-                           for part in vocabulary.other_licences],
+        "license": vocabulary.license,
+        "license_url": vocabulary.license_url,
+        "other_licenses": [{"covers": part.covers, "license": part.license,
+                            "license_url": part.license_url}
+                           for part in vocabulary.other_licenses],
         "attribution": vocabulary.attribution,
         "path": vocabulary.path,
         "term_count": len(vocabulary.terms),
@@ -579,13 +579,13 @@ def _term_summary(term: Term) -> str:
     return text
 
 
-def _licence_names(vocabulary: Vocabulary) -> str:
-    """The vocabulary's licence by name, then the licence of any part under another.
-    For a local vocabulary that names no licence, its file."""
-    if vocabulary.path and not vocabulary.licence:
+def _license_names(vocabulary: Vocabulary) -> str:
+    """The vocabulary's license by name, then the license of any part under another.
+    For a local vocabulary that names no license, its file."""
+    if vocabulary.path and not vocabulary.license:
         return vocabulary.path
-    names = [vocabulary.licence]
-    names.extend("%s: %s" % (part.covers, part.licence) for part in vocabulary.other_licences)
+    names = [vocabulary.license]
+    names.extend("%s: %s" % (part.covers, part.license) for part in vocabulary.other_licenses)
     return "; ".join(names)
 
 
@@ -593,7 +593,7 @@ def _print_vocabularies(vocabularies: List[Vocabulary], stream) -> None:
     for vocabulary in vocabularies:
         print("%-13s %-46s %-11s %5d terms  %s"
               % (vocabulary.prefix, vocabulary.title, vocabulary.version,
-                 len(vocabulary.terms), _licence_names(vocabulary)), file=stream)
+                 len(vocabulary.terms), _license_names(vocabulary)), file=stream)
     # Vocabularies from one publisher share a notice; show each notice once.
     notices = []
     for vocabulary in vocabularies:
@@ -629,9 +629,9 @@ def _print_terms(vocabulary: Vocabulary, stream) -> None:
     print("%s (%s: = %s)" % (vocabulary.title, vocabulary.prefix, vocabulary.namespace),
           file=stream)
     print("Version %s, from %s" % (vocabulary.version, vocabulary.source), file=stream)
-    print("Licence: %s (%s)" % (vocabulary.licence, vocabulary.licence_url), file=stream)
-    for part in vocabulary.other_licences:
-        print("Licence of the %s: %s (%s)" % (part.covers, part.licence, part.licence_url),
+    print("License: %s (%s)" % (vocabulary.license, vocabulary.license_url), file=stream)
+    for part in vocabulary.other_licenses:
+        print("License of the %s: %s (%s)" % (part.covers, part.license, part.license_url),
               file=stream)
     print(vocabulary.attribution, file=stream)
     print("", file=stream)
@@ -667,8 +667,8 @@ def _found_terms(args, vocabulary: Vocabulary, config: Config) -> List[Term]:
 
 
 def cmd_terms(args) -> int:
-    if args.ucum_licence:
-        sys.stdout.write(ucum_licence_text())
+    if args.ucum_license:
+        sys.stdout.write(ucum_license_text())
         return 0
     config = load_config()
     if args.prefix is None:
@@ -907,8 +907,8 @@ def build_parser() -> argparse.ArgumentParser:
                     help="with PREFIX unit: show only the units of this quantity kind, "
                          "such as Temperature")
     sp.add_argument("--json", action="store_true", help="output JSON")
-    sp.add_argument("--ucum-licence", action="store_true",
-                    help="print the full licence of the UCUM codes listed with the units")
+    sp.add_argument("--ucum-license", action="store_true",
+                    help="print the full license of the UCUM codes listed with the units")
     sp.set_defaults(func=cmd_terms)
 
     sp = sub.add_parser("gui", help="open the metadata window")

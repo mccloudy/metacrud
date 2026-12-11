@@ -61,7 +61,7 @@ import re
 from dataclasses import dataclass
 from typing import Dict, List, Mapping, Optional, Tuple
 
-from .model import ImprintError, normalise_key
+from .model import ImprintError, normalize_key
 
 CONFIG_NAME = "imprint.conf"
 # Names one configuration file to read in place of the usual three.
@@ -285,7 +285,7 @@ def _column_key(path: str, name: str, text: str) -> str:
     if not text:
         return ""
     try:
-        return normalise_key(text)
+        return normalize_key(text)
     except ImprintError as exc:
         raise ImprintError("%s: %s in [%s]: %s" % (path, name, COLUMN_FIELDS_SECTION, exc))
 

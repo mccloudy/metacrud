@@ -1,7 +1,7 @@
 # weather.ttl - example vocabulary for imprint, in Turtle.
 #
 # An invented vocabulary for a weather team, to show how a vocabulary of
-# your own is laid out.  Replace it with your organisation's file.
+# your own is laid out.  Replace it with your organization's file.
 # vocabulary.conf beside it says which of these terms imprint offers.
 
 @prefix wx:   <http://example.org/weather/> .
@@ -26,7 +26,7 @@ wx:sensorType a rdf:Property ;
 
 wx:elevation a rdf:Property ;
     rdfs:label "elevation" ;
-    rdfs:comment "The height of the station above sea level, in metres." .
+    rdfs:comment "The height of the station above sea level, in meters." .
 
 wx:calibrationCode a rdf:Property ;
     rdfs:label "calibration code" ;

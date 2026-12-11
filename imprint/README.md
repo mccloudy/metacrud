@@ -9,7 +9,7 @@ The application code. Standard library only.
 | `xmp.py` | Reads, edits and writes XMP packets (used by the PNG, JPG and PDF handlers) |
 | `export.py` | Converts metadata to Turtle and JSON |
 | `template.py` | Templates: the fields a file is expected to have, and their suggested values |
-| `config.py` | Configuration: the `imprint.conf` files (user, project, system), the template library folders and the behaviour settings they hold |
+| `config.py` | Configuration: the `imprint.conf` files (user, project, system), the template library folders and the behavior settings they hold |
 | `vocabulary.py` | The vocabularies, bundled and local: what their terms are, which are keys, and which key takes which as values |
 | `localvocab.py` | Local vocabularies: a folder per vocabulary holding a Turtle, JSON-LD, JSON index or hand-written file, and the optional `vocabulary.conf` that says which terms are offered |
 | `turtle.py`, `jsonld.py` | Readers for the two RDF formats a local vocabulary can be in |
@@ -24,7 +24,7 @@ The application code. Standard library only.
 | `manpage.py` | The Linux manual pages `imprint(1)`, `imprint-guide(7)` and `imprint-examples(7)`, generated from the command-line parser and the help documents |
 | `completion.py` | Shell completion: what Tab offers for a half-typed command (`imprint complete`), and the scripts for bash, zsh and PowerShell |
 | `shell/` | Those scripts: `imprint.bash`, `_imprint`, `imprint.ps1` |
-| `vocabularies/` | The bundled indexes, one JSON file per prefix; generated, not edited by hand. Also `UCUM-LICENSE.md`, the licence of the units' UCUM codes |
+| `vocabularies/` | The bundled indexes, one JSON file per prefix; generated, not edited by hand. Also `UCUM-LICENSE.md`, the license of the units' UCUM codes |
 | `cli.py` | The `imprint` command |
 | `gui.py` | The window's entry point (`imprint gui`) and its editing logic, which needs no Tkinter |
 | `gui_columns.py` | The window's two views of a table's columns: the outline and the form, whose unit, kind and type boxes are drop-down lists |
@@ -135,7 +135,7 @@ print(unit.label, unit.symbol, unit.quantity_kinds)
 
 for prefix in imprint.vocabulary_names():          # csvw, dc, dcmitype, dcterms, quantitykind, unit
     vocabulary = imprint.load_vocabulary(prefix)
-    print(vocabulary.title, vocabulary.version, vocabulary.licence, len(vocabulary.terms))
+    print(vocabulary.title, vocabulary.version, vocabulary.license, len(vocabulary.terms))
 
 config = imprint.load_config("weather.csv")        # local vocabularies come from its folders
 for source in imprint.local_vocabularies(config):  # prefix, folder, hidden_by
@@ -213,16 +213,16 @@ help, edit the Markdown; never keep a separate terminal version.
 
 `value` is what the vocabulary says a property expects: `text`, a `date`, a
 `resource` (something described in its own right, such as a person or a
-licence, given by name or IRI), or empty where the vocabulary does not say.
+license, given by name or IRI), or empty where the vocabulary does not say.
 Whether a key holds one value or several is decided by the file format, not by
 this index.
 
 A unit also has `ucum_codes`, its UCUM codes exactly as QUDT gives them
 (`imprint.find_term("unit:DEG_C").ucum_codes` is `("Cel",)`). They are under
 the UCUM License, not QUDT's: the notices are in the unit index's attribution,
-`load_vocabulary("unit").other_licences` names the licence and its address,
-and the full licence is `vocabularies/UCUM-LICENSE.md`, returned by
-`imprint.ucum_licence_text()`. Never edit a code or that file.
+`load_vocabulary("unit").other_licenses` names the license and its address,
+and the full license is `vocabularies/UCUM-LICENSE.md`, returned by
+`imprint.ucum_license_text()`. Never edit a code or that file.
 
 ### Updating a bundled vocabulary
 
@@ -236,7 +236,7 @@ python tools/build_vocabularies.py
 ```
 
 To move to a newer release, change the version and address in the script's
-`SOURCES` table, run it, check the licence terms are unchanged, update the
+`SOURCES` table, run it, check the license terms are unchanged, update the
 table in the top-level README, and commit the JSON files.
 
 ## Key syntax

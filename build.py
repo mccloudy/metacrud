@@ -26,8 +26,8 @@ from imprint.manpage import manual_pages
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_TARGET = os.path.join(HERE, "dist", "imprint.pyz")
 DEFAULT_MANUAL = os.path.join(HERE, "dist", "man")
-# The licence and the credit it requires to be passed on, which go wherever the program goes.
-LICENCE_FILES = ("LICENSE", "NOTICE")
+# The license and the credit it requires to be passed on, which go wherever the program goes.
+LICENSE_FILES = ("LICENSE", "NOTICE")
 
 
 def build(target: str = DEFAULT_TARGET) -> str:
@@ -36,7 +36,7 @@ def build(target: str = DEFAULT_TARGET) -> str:
     try:
         shutil.copytree(os.path.join(HERE, "imprint"), os.path.join(stage, "imprint"),
                         ignore=shutil.ignore_patterns("__pycache__"))
-        for name in LICENCE_FILES:
+        for name in LICENSE_FILES:
             shutil.copyfile(os.path.join(HERE, name), os.path.join(stage, name))
         with open(os.path.join(stage, "__main__.py"), "w") as fh:
             fh.write("import sys\nfrom imprint.cli import main\nsys.exit(main())\n")

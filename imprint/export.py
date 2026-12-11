@@ -31,7 +31,7 @@ _IRI = re.compile(r"^[A-Za-z][A-Za-z0-9+.\-]*://[^\s<>\"{}|\\^`]+$")
 
 
 def to_document(md: Metadata) -> dict:
-    """The metadata as plain dictionaries and lists, ready to serialise as JSON."""
+    """The metadata as plain dictionaries and lists, ready to serialize as JSON."""
     return {
         "prefixes": md.used_prefixes(),
         "entries": [
@@ -46,7 +46,7 @@ def to_document(md: Metadata) -> dict:
 
 
 def dump_json(doc: dict) -> str:
-    """Serialise a document from to_document in the layout the tool prints."""
+    """Serialize a document from to_document in the layout the tool prints."""
     return json.dumps(doc, indent=2, ensure_ascii=False)
 
 

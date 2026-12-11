@@ -71,31 +71,31 @@ QUDT_ATTRIBUTION = (
     "each term's name, English label, %s; deprecated terms are left out."
 )
 # QUDT gives each unit its UCUM codes, which are not QUDT's to license: they are
-# under the UCUM licence.  That licence asks for a copyright notice, a reference
-# to the licence and to its disclaimer of warranties, and its text or address;
-# the notice below follows the one the licence's own appendix gives for that
+# under the UCUM license.  That license asks for a copyright notice, a reference
+# to the license and to its disclaimer of warranties, and its text or address;
+# the notice below follows the one the license's own appendix gives for that
 # purpose, in the wording the project's owner settled.  It is a paragraph of its
-# own after the QUDT credit.  The licence forbids changing UCUM's content, so the codes are
+# own after the QUDT credit.  The license forbids changing UCUM's content, so the codes are
 # copied exactly as QUDT gives them.  A program that only communicates and
 # interoperates with unmodified UCUM is not a derivative work (section 1.3).
-# The licence's full text is imprint/vocabularies/UCUM-LICENSE.md.
-UCUM_LICENCE = "UCUM License 1.1"
-# The address the licence gives for itself; it leads to https://ucum.org/license.
-UCUM_LICENCE_URL = "https://unitsofmeasure.org/license"
-# Recorded in the unit index beside QUDT's own licence, so that both are shown.
-UCUM_OTHER_LICENCE = {"covers": "UCUM codes", "licence": UCUM_LICENCE,
-                      "licence_url": UCUM_LICENCE_URL}
+# The license's full text is imprint/vocabularies/UCUM-LICENSE.md.
+UCUM_LICENSE = "UCUM License 1.1"
+# The address the license gives for itself; it leads to https://ucum.org/license.
+UCUM_LICENSE_URL = "https://unitsofmeasure.org/license"
+# Recorded in the unit index beside QUDT's own license, so that both are shown.
+UCUM_OTHER_LICENSE = {"covers": "UCUM codes", "license": UCUM_LICENSE,
+                      "license_url": UCUM_LICENSE_URL}
 UCUM_ATTRIBUTION = (
     "\n\nUCUM - The UCUM code of each unit is given exactly as QUDT gives it. UCUM "
     "Copyright 1999-2024 Regenstrief Institute, Inc. All rights reserved. Licensed "
     "under the UCUM License, Version 1.1; you may not use this file except in "
     "compliance with the License. You may obtain a copy of the License at "
-    + UCUM_LICENCE_URL + ". Unless required by applicable law or agreed to in "
+    + UCUM_LICENSE_URL + ". Unless required by applicable law or agreed to in "
     "writing, software distributed under the License is distributed on an “AS IS” "
     "BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. "
     "See the License for the specific language governing permissions and limitations "
     "under the License. (The long form of the UCUM License is printed, as stored, by "
-    "running \"imprint terms --ucum-licence\".)"
+    "running \"imprint terms --ucum-license\".)"
 )
 QUDT_RELEASE = "3.5.4"
 # DCMI's files carry no version of their own. This is the issue date of the
@@ -104,15 +104,15 @@ DCMI_ISSUED = "2020-01-20"
 DCMI_FILES = "https://www.dublincore.org/specifications/dublin-core/dcmi-terms/"
 # The CSV on the Web namespace document is published under the W3C Document
 # License, which allows portions of a document in software when they carry the
-# document's link, copyright notice and status, and the licence's own notice.
-W3C_DOCUMENT_LICENCE = "W3C Document License (2023)"
-W3C_DOCUMENT_LICENCE_URL = "https://www.w3.org/copyright/document-license-2023/"
+# document's link, copyright notice and status, and the license's own notice.
+W3C_DOCUMENT_LICENSE = "W3C Document License (2023)"
+W3C_DOCUMENT_LICENSE_URL = "https://www.w3.org/copyright/document-license-2023/"
 CSVW_DOCUMENT = "https://www.w3.org/ns/csvw"
 # The date the namespace document declares for itself.
 CSVW_ISSUED = "2017-06-06"
 CSVW_ATTRIBUTION = (
     "CSVW - Copyright © 2017 W3C® (MIT, ERCIM, Keio, Beihang). W3C liability, trademark and "
-    "permissive document license rules apply (" + W3C_DOCUMENT_LICENCE_URL + "). "
+    "permissive document license rules apply (" + W3C_DOCUMENT_LICENSE_URL + "). "
     "Copyright © 2023 W3C®. This software or document includes material copied from "
     "or derived from CSVW Namespace Vocabulary Terms (" + CSVW_DOCUMENT + "). "
     "Status of that document: This document is merely a W3C-internal document. It has "
@@ -134,12 +134,12 @@ class Source:
     version: str
     url: str
     filename: str
-    licence: str
-    licence_url: str
+    license: str
+    license_url: str
     attribution: str
     read_terms: Callable[[Graph, "Source"], List[dict]]
-    # Licences of parts of the index that are not under the vocabulary's own.
-    other_licences: Tuple[dict, ...] = ()
+    # Licenses of parts of the index that are not under the vocabulary's own.
+    other_licenses: Tuple[dict, ...] = ()
 
 
 def english(graph: Graph, subject: URIRef, predicate: URIRef) -> str:
@@ -266,8 +266,8 @@ def qudt_quantity_kinds(graph: Graph, source: Source) -> List[dict]:
 
 SOURCES = (
     Source("csvw", str(CSVW), "CSVW Namespace Vocabulary Terms", CSVW_ISSUED,
-           CSVW_DOCUMENT + ".ttl", "csvw.ttl", W3C_DOCUMENT_LICENCE,
-           W3C_DOCUMENT_LICENCE_URL, CSVW_ATTRIBUTION, csvw_terms),
+           CSVW_DOCUMENT + ".ttl", "csvw.ttl", W3C_DOCUMENT_LICENSE,
+           W3C_DOCUMENT_LICENSE_URL, CSVW_ATTRIBUTION, csvw_terms),
     Source("dc", str(DC), "Dublin Core Metadata Element Set, Version 1.1", DCMI_ISSUED,
            DCMI_FILES + "dublin_core_elements.ttl", "dublin_core_elements.ttl",
            CC_BY, CC_BY_URL, DCMI_ATTRIBUTION, dublin_core_terms),
@@ -286,7 +286,7 @@ SOURCES = (
            QUDT_RELEASE, "https://qudt.org/%s/vocab/unit" % QUDT_RELEASE,
            "unit.ttl", CC_BY, CC_BY_URL,
            QUDT_ATTRIBUTION % (QUDT_RELEASE, "symbol, quantity kinds and UCUM codes")
-           + UCUM_ATTRIBUTION, qudt_units, (UCUM_OTHER_LICENCE,)),
+           + UCUM_ATTRIBUTION, qudt_units, (UCUM_OTHER_LICENSE,)),
 )
 
 
@@ -306,11 +306,11 @@ def build_document(source: Source, graph: Graph) -> dict:
         "title": source.title,
         "version": source.version,
         "source": source.url,
-        "licence": source.licence,
-        "licence_url": source.licence_url,
+        "license": source.license,
+        "license_url": source.license_url,
     }
-    if source.other_licences:
-        document["other_licences"] = list(source.other_licences)
+    if source.other_licenses:
+        document["other_licenses"] = list(source.other_licenses)
     document["attribution"] = source.attribution
     document["terms"] = source.read_terms(graph, source)
     return document

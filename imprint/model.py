@@ -149,7 +149,7 @@ def _unesc_scope(name: str) -> str:
     return "".join(out)
 
 
-def normalise_key(key: str) -> str:
+def normalize_key(key: str) -> str:
     """Resolve aliases and bare names: 'title' -> 'dc:title', 'project' -> 'imprint:project'."""
     key = key.strip()
     if ":" not in key:
@@ -170,15 +170,15 @@ def parse_key(text: str) -> Tuple[Scope, str]:
     m = _SCOPED_RE.match(text)
     if m:
         scope = (m.group("stype"), _unesc_scope(m.group("sname")))
-        return scope, normalise_key(m.group("rest"))
-    return None, normalise_key(text)
+        return scope, normalize_key(m.group("rest"))
+    return None, normalize_key(text)
 
 
 def split_scope(text: str) -> Tuple[str, str]:
     """Split a key as typed into its scope text and the rest.
 
     'column[air_temp].dc:de' gives ('column[air_temp].', 'dc:de'); a key with
-    no scope gives ('', text).  Nothing is checked or normalised.
+    no scope gives ('', text).  Nothing is checked or normalized.
     """
     m = _SCOPED_RE.match(text)
     if not m:

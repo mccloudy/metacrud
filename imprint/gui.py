@@ -249,7 +249,7 @@ def _missing_tk_message() -> str:
                 "  Arch:           sudo pacman -S tk\n"
                 "The command line (imprint list/set/delete) works without it.")
     return ("The metadata window needs Tkinter, which this Python installation lacks.\n"
-            "Reinstall Python from python.org with the 'tcl/tk' option ticked.\n"
+            "Reinstall Python from python.org with the 'tcl/tk' option checked.\n"
             "The command line (imprint list/set/delete) works without it.")
 
 

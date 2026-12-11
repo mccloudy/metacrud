@@ -265,7 +265,7 @@ class ValueTests(Base):
         choices = imprint.value_choices("qudt:hasUnit", ("column", "air_temp"), md)
         self.assertEqual([choice.suggested for choice in choices],
                          [True] * len(of_kind) + [False] * (len(offered) - len(of_kind)))
-        # A search keeps them first: a kelvin unit before the metre, for "m".
+        # A search keeps them first: a kelvin unit before the meter, for "m".
         found = [choice.value for choice in imprint.matching_values("m", choices)]
         self.assertLess(found.index("unit:MegaK"), found.index("unit:M"))
         self.assertEqual(sorted(offered), sorted(self.values("qudt:hasUnit")))
@@ -636,13 +636,13 @@ class SourceAndMarkdownTests(Base):
     def test_block_found_after_lines_are_added_above_it(self):
         path = self.copy("sample.c")
         expected = self.fill(path)
-        wb(path, b"/* licence header added later */\n// another line\n" + rb(path))
+        wb(path, b"/* license header added later */\n// another line\n" + rb(path))
         self.assertEqual(imprint.read(path), expected)
         md = imprint.read(path)
         md.set("dc:title", ["Moved"])
         imprint.write(path, md)
         data = rb(path)
-        self.assertTrue(data.startswith(b"/* licence header added later */\n// another line\n// ---imprint"))
+        self.assertTrue(data.startswith(b"/* license header added later */\n// another line\n// ---imprint"))
         self.assertEqual(data.count(b"---imprint 1.0---"), 1)
 
     def test_batch_block_never_echoes(self):
@@ -1410,7 +1410,7 @@ class ConfigTests(Base):
         return tuple(os.path.join(os.path.dirname(file.path), name)
                      for file in config.files if file.level in levels)
 
-    def test_nothing_configured_gives_the_built_in_behaviour(self):
+    def test_nothing_configured_gives_the_built_in_behavior(self):
         config = imprint.load_config(self.data_file(), self.environ())
         self.assertEqual(config.libraries, self.standard_folders(config, "templates"))
         self.assertEqual(config.vocabulary_folders,
@@ -2353,7 +2353,7 @@ csvw:url a rdf:Property ;
 For a Transformation: the file the script is held in.\"\"\"@en .
 """
 
-LICENCES = {
+LICENSES = {
     "csvw": ("W3C Document License (2023)", "https://www.w3.org/copyright/document-license-2023/"),
     "dc": ("CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/"),
     "dcmitype": ("CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/"),
@@ -2364,8 +2364,8 @@ LICENCES = {
 
 
 class VocabularyTests(Base):
-    def test_every_bundled_vocabulary_records_its_source_and_licence(self):
-        self.assertEqual(imprint.vocabulary_names(), sorted(LICENCES))
+    def test_every_bundled_vocabulary_records_its_source_and_license(self):
+        self.assertEqual(imprint.vocabulary_names(), sorted(LICENSES))
         for prefix in imprint.vocabulary_names():
             with self.subTest(prefix=prefix):
                 vocabulary = imprint.load_vocabulary(prefix)
@@ -2374,8 +2374,8 @@ class VocabularyTests(Base):
                 self.assertTrue(vocabulary.source.startswith("https://"))
                 self.assertTrue(vocabulary.version)
                 self.assertTrue(vocabulary.title)
-                self.assertEqual((vocabulary.licence, vocabulary.licence_url), LICENCES[prefix])
-                self.assertIn(vocabulary.licence_url, vocabulary.attribution)
+                self.assertEqual((vocabulary.license, vocabulary.license_url), LICENSES[prefix])
+                self.assertIn(vocabulary.license_url, vocabulary.attribution)
                 names = [term.name for term in vocabulary.terms]
                 self.assertEqual(names, sorted(names))
                 self.assertEqual(len(names), len(set(names)))
@@ -2405,7 +2405,7 @@ class VocabularyTests(Base):
                 self.assertIn("release " + vocabulary.version, vocabulary.attribution)
                 self.assertIn("/%s/" % vocabulary.version, vocabulary.source)
 
-    def test_csv_on_the_web_carries_the_notices_its_licence_requires(self):
+    def test_csv_on_the_web_carries_the_notices_its_license_requires(self):
         vocabulary = imprint.load_vocabulary("csvw")
         for required in (
                 "https://www.w3.org/ns/csvw",
@@ -2490,7 +2490,7 @@ class VocabularyTests(Base):
         path = os.path.join(ROOT, "imprint", "vocabularies", "quantitykind.json")
         self.assertNotIn(b"ucum", rb(path).lower())
 
-    def test_ucum_codes_carry_the_notices_their_licence_requires(self):
+    def test_ucum_codes_carry_the_notices_their_license_requires(self):
         attribution = imprint.load_vocabulary("unit").attribution
         for required in (
                 "\n\nUCUM - The UCUM code of each unit is given exactly as QUDT gives it. UCUM "
@@ -2500,39 +2500,51 @@ class VocabularyTests(Base):
                 "You may obtain a copy of the License at https://unitsofmeasure.org/license.",
                 "distributed on an “AS IS” BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND",
                 '(The long form of the UCUM License is printed, as stored, by running '
-                '"imprint terms --ucum-licence".)'):
+                '"imprint terms --ucum-license".)'):
             with self.subTest(required=required):
                 self.assertIn(required, attribution)
         self.assertNotIn("UCUM", imprint.load_vocabulary("quantitykind").attribution)
 
-    def test_ucum_licence_is_named_wherever_licences_are_shown(self):
-        ucum = imprint.PartLicence("UCUM codes", "UCUM License 1.1", "https://unitsofmeasure.org/license")
+    def test_an_index_with_the_older_spelling_of_license_is_still_read(self):
+        document = {"prefix": "old", "namespace": "http://example.org/old/", "title": "Old",
+                    "licence": "CC BY 4.0", "licence_url": "http://example.org/by",
+                    "other_licences": [{"covers": "codes", "licence": "Codes License",
+                                        "licence_url": "http://example.org/codes"}],
+                    "terms": []}
+        vocabulary = imprint.Vocabulary(document)
+        self.assertEqual((vocabulary.license, vocabulary.license_url),
+                         ("CC BY 4.0", "http://example.org/by"))
+        self.assertEqual(vocabulary.other_licenses, [imprint.PartLicense(
+            "codes", "Codes License", "http://example.org/codes")])
+
+    def test_ucum_license_is_named_wherever_licenses_are_shown(self):
+        ucum = imprint.PartLicense("UCUM codes", "UCUM License 1.1", "https://unitsofmeasure.org/license")
         for prefix in imprint.vocabulary_names():
             with self.subTest(prefix=prefix):
-                self.assertEqual(imprint.load_vocabulary(prefix).other_licences,
+                self.assertEqual(imprint.load_vocabulary(prefix).other_licenses,
                                  [ucum] if prefix == "unit" else [])
-        how_to_read_it = 'running "imprint terms --ucum-licence".)\n'
+        how_to_read_it = 'running "imprint terms --ucum-license".)\n'
         code, out, _ = self.run_cli("terms")
         line = [l for l in out.splitlines() if l.startswith("unit ")][0]
         self.assertTrue(line.endswith("terms  CC BY 4.0; UCUM codes: UCUM License 1.1"), line)
         self.assertTrue(out.endswith(how_to_read_it))
         code, out, _ = self.run_cli("terms", "unit")
-        self.assertIn("Licence: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)\n"
-                      "Licence of the UCUM codes: UCUM License 1.1 "
+        self.assertIn("License: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)\n"
+                      "License of the UCUM codes: UCUM License 1.1 "
                       "(https://unitsofmeasure.org/license)\n", out)
         self.assertIn(how_to_read_it, out)
         code, out, _ = self.run_cli("terms", "quantitykind")
         self.assertNotIn("UCUM", out)
         code, out, _ = self.run_cli("terms", "unit", "--json")
-        self.assertEqual(json.loads(out)["other_licences"], [
-            {"covers": "UCUM codes", "licence": "UCUM License 1.1",
-             "licence_url": "https://unitsofmeasure.org/license"}])
+        self.assertEqual(json.loads(out)["other_licenses"], [
+            {"covers": "UCUM codes", "license": "UCUM License 1.1",
+             "license_url": "https://unitsofmeasure.org/license"}])
         code, out, _ = self.run_cli("terms", "--json")
-        self.assertEqual([v["other_licences"] for v in json.loads(out)["vocabularies"]
+        self.assertEqual([v["other_licenses"] for v in json.loads(out)["vocabularies"]
                           if v["prefix"] != "unit"], [[], [], [], [], []])
 
-    def test_full_ucum_licence_is_bundled(self):
-        text = imprint.ucum_licence_text()
+    def test_full_ucum_license_is_bundled(self):
+        text = imprint.ucum_license_text()
         self.assertTrue(text.startswith("# UCUM Copyright Notice and License\n\n"
                                         "Version 1.1, June 2024\n"))
         for section in ("Section 1. Definitions.", "Section 2. License Grant.",
@@ -2541,7 +2553,7 @@ class VocabularyTests(Base):
                         "APPENDIX: How to apply the UCUM License to your work."):
             with self.subTest(section=section):
                 self.assertIn(section, text)
-        code, out, err = self.run_cli("terms", "--ucum-licence")
+        code, out, err = self.run_cli("terms", "--ucum-license")
         self.assertEqual((code, err), (0, ""))
         self.assertEqual(out, text)
 
@@ -2568,7 +2580,7 @@ class VocabularyTests(Base):
                 line = [l for l in out.splitlines() if l.split(" ")[0] == prefix][0]
                 self.assertIn(vocabulary.version, line)
                 self.assertIn("%d terms" % len(vocabulary.terms), line)
-                self.assertIn(vocabulary.licence, line)
+                self.assertIn(vocabulary.license, line)
                 self.assertEqual(out.count(vocabulary.attribution), 1)
         code, out, _ = self.run_cli("terms", "--json")
         doc = json.loads(out)
@@ -2581,7 +2593,7 @@ class VocabularyTests(Base):
                 vocabulary = imprint.load_vocabulary(prefix)
                 code, out, err = self.run_cli("terms", prefix)
                 self.assertEqual((code, err), (0, ""))
-                for text in (vocabulary.source, vocabulary.version, vocabulary.licence_url,
+                for text in (vocabulary.source, vocabulary.version, vocabulary.license_url,
                              vocabulary.attribution):
                     self.assertIn(text, out)
                 listed = [l.split(" ")[0] for l in out.splitlines() if l.startswith(prefix + ":")]
@@ -2602,8 +2614,8 @@ class VocabularyTests(Base):
         doc = json.loads(out)
         units = imprint.load_vocabulary("unit")
         self.assertEqual(doc["term_count"], len(units.terms))
-        self.assertEqual((doc["version"], doc["source"], doc["licence"]),
-                         (units.version, units.source, units.licence))
+        self.assertEqual((doc["version"], doc["source"], doc["license"]),
+                         (units.version, units.source, units.license))
         celsius = [t for t in doc["terms"] if t["key"] == "unit:DEG_C"][0]
         self.assertEqual(celsius, {
             "key": "unit:DEG_C", "label": "Degree Celsius", "definition": None, "value": None,
@@ -2630,7 +2642,7 @@ class VocabularyTests(Base):
                 code, out, err = self.run_cli("terms", *argv)
                 self.assertEqual((code, err), (0, ""))
                 self.assertTrue(out.startswith(first), out[:80])
-                self.assertNotIn("Licence", out)
+                self.assertNotIn("License", out)
 
     def test_terms_command_shows_the_units_of_a_quantity_kind(self):
         code, out, err = self.run_cli("terms", "unit", "--kind", "Temperature")
@@ -2680,7 +2692,7 @@ class VocabularyTests(Base):
         self.assertEqual(code, 2)
         self.assertIn("no vocabulary 'acme'", err)
 
-    def test_single_file_build_carries_the_licence_and_the_notice(self):
+    def test_single_file_build_carries_the_license_and_the_notice(self):
         target = build.build(os.path.join(self.dir, "out", "imprint.pyz"))
         with zipfile.ZipFile(target) as archive:
             for name in ("LICENSE", "NOTICE"):
@@ -2690,7 +2702,7 @@ class VocabularyTests(Base):
     def test_single_file_build_carries_the_vocabularies(self):
         target = build.build(os.path.join(self.dir, "out", "imprint.pyz"))
         for argv, expected in ((["terms", "dc"], "dc:title"), (["terms", "unit"], "unit:DEG_C"),
-                               (["terms", "--ucum-licence"], "UCUM Copyright Notice and License"),
+                               (["terms", "--ucum-license"], "UCUM Copyright Notice and License"),
                                (["help", "syntax"], "THE IMPRINT GUIDE\n=================\n"),
                                (["help", "syntax", "--markdown"], "# The imprint guide\n"),
                                (["help", "template"], "dc:title"),
@@ -2723,8 +2735,8 @@ class VocabularyTests(Base):
         self.assertEqual(
             {key: document[key] for key in document if key != "terms"},
             {"prefix": "dcterms", "namespace": bundled.namespace, "title": bundled.title,
-             "version": bundled.version, "source": bundled.source, "licence": bundled.licence,
-             "licence_url": bundled.licence_url, "attribution": bundled.attribution})
+             "version": bundled.version, "source": bundled.source, "license": bundled.license,
+             "license_url": bundled.license_url, "attribution": bundled.attribution})
         rendered = generator.render(document)
         self.assertEqual(json.loads(rendered), document)
         self.assertEqual(len(rendered.splitlines()), len(document) + 3 + len(document["terms"]))
@@ -3062,7 +3074,7 @@ class LocalVocabularyTests(Base):
                  "%s: [values of dc:subject]: unknown prefix 'nope'"),
                 ("[values of dc:subject]\nunder = wx:Nowhere\n",
                  "%s: [values of dc:subject]: no term wx:Nowhere in weather.ttl"),
-                ("[vocabulary]\ncolour = red\n", "%s: unknown setting 'colour' in [vocabulary]")]:
+                ("[vocabulary]\ncolor = red\n", "%s: unknown setting 'color' in [vocabulary]")]:
             with self.subTest(settings=settings):
                 self.weather(settings)
                 with self.assertRaises(ImprintError) as caught:
@@ -3591,7 +3603,7 @@ class GuideTests(Base):
                 self.assertEqual(rb(os.path.join(folder, name)),
                                  rb(os.path.join(EXAMPLES, "after", name)))
 
-    # The guide shows these on purpose: a half-typed key, a misspelt one and a
+    # The guide shows these on purpose: a half-typed key, a misspelled one and a
     # unit with the wrong capital letter.
     SHOWN_AS_NOT_TERMS = {"dc:cre", "dc:creater", "unit:HectoPa"}
 
@@ -3768,7 +3780,7 @@ class ManualPageTests(Base):
                       "\\fBimprint columns\\fR [\\-\\-json] FILE",
                       "\\fBimprint prefix\\fR [\\-\\-backup] [\\-\\-remove NAME] FILE [NAME=IRI ...]",
                       "\\fBimprint export\\fR [\\-\\-format turtle|json|lines] FILE",
-                      "\\fBimprint terms\\fR [\\-\\-kind NAME] [\\-\\-json] [\\-\\-ucum\\-licence] "
+                      "\\fBimprint terms\\fR [\\-\\-kind NAME] [\\-\\-json] [\\-\\-ucum\\-license] "
                       "[PREFIX] [SEARCH]",
                       "\\fBimprint formats\\fR"):
             with self.subTest(usage=usage):
@@ -5657,7 +5669,7 @@ class WindowLogicTests(Base):
         editor.apply_suggestions()
         self.assertFalse(editor.dirty)
 
-    def test_window_greys_missing_fields_and_applies_suggestions(self):
+    def test_window_grays_missing_fields_and_applies_suggestions(self):
         try:
             from imprint import gui_window
             import tkinter
@@ -5791,7 +5803,7 @@ class WindowLogicTests(Base):
         from imprint import gui_window
         dialog = gui_window.TemplatesDialog(app, app.timer, app.editor.template_choices())
         self.addCleanup(dialog.destroy)
-        self.assertEqual({name: tick.get() for name, tick in dialog.ticks.items()},
+        self.assertEqual({name: box.get() for name, box in dialog.boxes.items()},
                          {"dublin-core": True})
         dialog._ok()
         self.assertEqual(dialog.result, ["dublin-core"])
@@ -5916,7 +5928,7 @@ limitations under the License.
 
 
 class SourceNoticeTests(unittest.TestCase):
-    """Every source file begins with the copyright and licence notice."""
+    """Every source file begins with the copyright and license notice."""
 
     FOLDERS = ("imprint", "integration", "tests", "tools")
     SUFFIXES = (".py", ".sh", ".ps1", ".bash")
@@ -5936,9 +5948,9 @@ class SourceNoticeTests(unittest.TestCase):
                              if name.endswith(self.SUFFIXES) or name in self.NAMES)
         return sorted(found)
 
-    # The SHA-256 of the licence as the Apache Software Foundation publishes it
+    # The SHA-256 of the license as the Apache Software Foundation publishes it
     # (https://www.apache.org/licenses/LICENSE-2.0.txt).
-    LICENCE_SHA256 = "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    LICENSE_SHA256 = "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
     # The credit everyone who passes imprint on, changed or not, has to carry.
     NOTICE = (
         "imprint - Embed key-value metadata inside files so it travels with them\n"
@@ -5948,8 +5960,8 @@ class SourceNoticeTests(unittest.TestCase):
         "(https://github.com/mccloudy/imprint).\n"
     )
 
-    def test_licence_file_is_the_licence_and_nothing_else(self):
-        self.assertEqual(sha(os.path.join(ROOT, "LICENSE")), self.LICENCE_SHA256)
+    def test_license_file_is_the_license_and_nothing_else(self):
+        self.assertEqual(sha(os.path.join(ROOT, "LICENSE")), self.LICENSE_SHA256)
 
     def test_notice_file_gives_the_credit(self):
         self.assertEqual(rb(os.path.join(ROOT, "NOTICE")), self.NOTICE.encode("ascii"))

@@ -1,6 +1,6 @@
 # The imprint guide
 
-This guide takes you from your first labelled file to a described data table
+This guide takes you from your first labeled file to a described data table
 and a template for your team. Every command shown here can be typed as it is.
 The files used are in `docs/examples/before/` of the project, with
 `team.template` beside that folder, so you can copy them and follow along.
@@ -194,7 +194,7 @@ Apollo
 That is fine for notes to yourself. When a whole team uses the same terms,
 give them a prefix of your own. imprint knows the common prefixes already; one
 it does not know has to be declared in the file first, with the address your
-organisation uses for its terms:
+organization uses for its terms:
 
 ```console
 $ imprint set photo.jpg acme:assetId=A-1042
@@ -347,7 +347,7 @@ programs that read them expect one. They are never split.
 
 Some facts are about a part of the file, not all of it: one column of a table,
 one sheet of a workbook. Write the part in front of the key, as a kind and a
-name in square brackets, followed by a full stop:
+name in square brackets, followed by a period:
 
 ```text
 column[air_temp].qudt:hasUnit = unit:DEG_C
@@ -400,7 +400,7 @@ unit:MicroM-PER-SEC  Micrometre per Second [μm/s], UCUM um.s-1 (Electromagnetic
 Each line gives the name to use (`unit:DEG_C`), the unit in words, its symbol,
 its UCUM code where it has one, and the kinds of quantity it measures. Use the
 name exactly as shown; do not make one up from the symbol. The UCUM code is
-there to help you recognise the unit if you know it by that code; the value
+there to help you recognize the unit if you know it by that code; the value
 to store is still the name.
 
 **Describe the table and its columns.**
@@ -474,7 +474,7 @@ column[pressure]
 ```
 
 **Hand it to other software.** `export` writes the same facts in Turtle, a
-standard form that data catalogues and other tools read:
+standard form that data catalogs and other tools read:
 
 ```console
 $ imprint export weather.csv
@@ -522,7 +522,7 @@ text such as `fahr`, only what that finds. Click a line to choose it. You can
 always type a value of your own instead.
 
 Keys and values are shown as they are stored, `qudt:hasUnit` and `unit:DEG_C`.
-Tick "Short names" to see `Unit` and `DEG_C` instead. Either way you may type
+Check "Short names" to see `Unit` and `DEG_C` instead. Either way you may type
 `DEG_C` or `unit:DEG_C` for a unit. A slip is noted under the view, not
 stored. Nothing is written to the file until you press Save.
 
@@ -681,7 +681,7 @@ Not set (template dublin-core):
 ```
 
 In the window (`imprint gui weather.csv --template team.template`) the missing
-fields appear as grey rows; double-click one to fill it in.
+fields appear as gray rows; double-click one to fill it in.
 
 ### Several templates at once
 
@@ -721,8 +721,8 @@ Not set (template team):
 ```
 
 In the window the Templates button lists the templates there are, each with a
-tick box. The entries are shown under a heading for each template that is
-ticked, such as "Template dublin-core". Entries that no template lists come
+check box. The entries are shown under a heading for each template that is
+checked, such as "Template dublin-core". Entries that no template lists come
 after those, under the name of the vocabulary their key is from.
 
 A template says which keys a file is expected to have; a vocabulary says
@@ -829,7 +829,7 @@ type =
 ```
 
 `short names` says whether the window's column views start with "Short
-names" ticked. `split` gives `set` and `add` a separator to split values at,
+names" checked. `split` gives `set` and `add` a separator to split values at,
 as if `--split ;` were typed each time; `--no-split` stores one value whole.
 
 `column fields` changes the fields every column of a table is described by,
@@ -892,7 +892,7 @@ cannot be checked, and nothing is said about it.
 
 The window marks the same rows as you work: `!` and an amber row for a
 warning, `!!` and a red row for an error. Select the row, or rest the mouse
-on it, to read why. Fields that are not set keep their grey rows.
+on it, to read why. Fields that are not set keep their gray rows.
 
 ## 9. Where the information is kept
 

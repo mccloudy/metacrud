@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""JPEG: the XMP packet lives in an APP1 segment labelled 'http://ns.adobe.com/xap/1.0/'.
+"""JPEG: the XMP packet lives in an APP1 segment labeled 'http://ns.adobe.com/xap/1.0/'.
 
 A JPEG is a start marker followed by segments (marker, length, data) up to the
 compressed image scan.  We insert or replace one APP1 segment in the header;

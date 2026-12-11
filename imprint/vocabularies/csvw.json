@@ -4,8 +4,8 @@
  "title": "CSVW Namespace Vocabulary Terms",
  "version": "2017-06-06",
  "source": "https://www.w3.org/ns/csvw.ttl",
- "licence": "W3C Document License (2023)",
- "licence_url": "https://www.w3.org/copyright/document-license-2023/",
+ "license": "W3C Document License (2023)",
+ "license_url": "https://www.w3.org/copyright/document-license-2023/",
  "attribution": "CSVW - Copyright © 2017 W3C® (MIT, ERCIM, Keio, Beihang). W3C liability, trademark and permissive document license rules apply (https://www.w3.org/copyright/document-license-2023/). Copyright © 2023 W3C®. This software or document includes material copied from or derived from CSVW Namespace Vocabulary Terms (https://www.w3.org/ns/csvw). Status of that document: This document is merely a W3C-internal document. It has no official standing of any kind and does not represent consensus of the W3C Membership. This index is a selection from it: each property's name, label and definition, with the wording unchanged and line breaks folded onto one line.",
  "terms": [
   {"name": "aboutUrl", "label": "about URL", "definition": "A URI template property that MAY be used to indicate what a cell contains information about."},

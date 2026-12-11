@@ -37,7 +37,7 @@ from typing import Dict, List, Mapping, Optional, Sequence, Tuple
 from .config import Config, load_config
 from .handlers.text import CsvHandler
 from .keys import closest_name, describe_key, value_note
-from .model import Entry, ImprintError, Metadata, normalise_key
+from .model import Entry, ImprintError, Metadata, normalize_key
 from .registry import handler_for
 from .values import term_prefix
 
@@ -181,7 +181,7 @@ def _names_by_key(configured: Sequence[Tuple[str, str]]) -> Dict[str, str]:
 
 
 def _added_field(name: str, key: str, config: Config) -> ColumnField:
-    """A field the configuration adds: labelled as its vocabulary labels the key."""
+    """A field the configuration adds: labeled as its vocabulary labels the key."""
     known = describe_key(key, config)
     label = known.label if known is not None and known.label else name
     return ColumnField(name, key, label, term_prefix(key, config))
@@ -306,7 +306,7 @@ def _field(field_name: str, usual: Sequence[ColumnField]) -> ColumnField:
         if field.name == field_name:
             return field
     if ":" in field_name:
-        key = normalise_key(field_name)
+        key = normalize_key(field_name)
         return field_for_key(key, usual) or ColumnField(key, key, key, "")
     raise ImprintError("unknown column field %r: use one of %s, or a full key such as "
                        "dcterms:source"

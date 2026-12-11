@@ -285,8 +285,8 @@ class Packet:
             for d in self.descriptions()
         )
 
-    # -- serialisation ------------------------------------------------------
-    def serialise(self) -> bytes:
+    # -- serialization ------------------------------------------------------
+    def serialize(self) -> bytes:
         uri_to_prefix = {RDF_NS: "rdf", X_NS: "x", XML_NS: "xml"}
         for p, u in self.nsmap.items():
             if u not in uri_to_prefix:
@@ -362,4 +362,4 @@ def update_packet(existing: Optional[bytes], md: Metadata) -> Optional[bytes]:
     packet.apply(md)
     if packet.is_empty() and not md.prefixes:
         return None
-    return packet.serialise()
+    return packet.serialize()

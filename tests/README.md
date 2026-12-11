@@ -16,11 +16,11 @@ folders.
 | `PayloadIntegrityTests` | Image data, PDF bytes, Office parts and text bodies are unchanged; other software's metadata is kept |
 | `SourceAndMarkdownTests` | `#!`, `<?php`, front matter and similar stay first; tagged programs still run and compile; config files still parse; Markdown renders the same |
 | `LegacyNameTests` | Files tagged by the earlier `filemeta` versions still read and are upgraded on save |
-| `SafetyTests` | Encrypted, truncated, mislabelled and unsupported files are refused and left unchanged |
+| `SafetyTests` | Encrypted, truncated, mislabeled and unsupported files are refused and left unchanged |
 | `TransferTests` | Metadata survives a content-only copy, a ZIP round trip and a TAR round trip |
 | `CliTests` | The same operations through the `imprint` command; every command and option parses |
 | `TemplateTests` | Template files parse or are refused with the line number; missing fields are reported without changing any sample file; suggested values are applied only where a value is lacking |
-| `VocabularyTests` | The bundled vocabularies record their source, version and licence and hold the expected terms; units carry their UCUM codes with the UCUM notices and the full licence; `imprint terms`; the single-file build carries them; the generator script on small samples |
+| `VocabularyTests` | The bundled vocabularies record their source, version and license and hold the expected terms; units carry their UCUM codes with the UCUM notices and the full license; `imprint terms`; the single-file build carries them; the generator script on small samples |
 | `GuideTests` | `imprint help`; every command shown in the guide and the worked examples is run on copies of `docs/examples/before/` and must print what the text shows; the results match `docs/examples/after/`; every vocabulary term the help names exists; the starter template is valid |
 | `ManualPageTests` | The Linux manual pages: `imprint(1)` names every command and option and the exit statuses the commands really give; the guide and example pages hold the help's headings and code; Markdown to roff; `dist/man/` is current; the pages format in `groff` without warnings and `lexgrog` reads their names, when those are installed; the Linux installer puts the pages where `man` finds them and the uninstaller removes them |
 | `RdfReaderTests` | The Turtle and JSON-LD readers: statements, errors naming file and line, nothing fetched; the same statements as rdflib reads, when rdflib is installed |
