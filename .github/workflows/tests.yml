@@ -42,7 +42,7 @@ jobs:
         shell: bash
     env:
       # Ubuntu's machines have no display; the window tests get a virtual one.
-      ON_DISPLAY: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }}
+      ON_DISPLAY: ${{ startsWith(matrix.os, 'ubuntu') && 'xvfb-run -a' || '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
