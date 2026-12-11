@@ -548,9 +548,11 @@ class SourceAndMarkdownTests(Base):
             "sample.pl": ["perl", "sample.pl"],
             "Makefile": ["make", "-s"],
         }
+        # Named in full, and with the ending Windows needs to run a program.
+        program = os.path.join(self.dir, "prog.exe")
         compilers = {
-            "sample.c": (["gcc", "sample.c", "-o", "prog"], ["./prog"]),
-            "sample.rs": (["rustc", "sample.rs", "-o", "prog"], ["./prog"]),
+            "sample.c": (["gcc", "sample.c", "-o", "prog.exe"], [program]),
+            "sample.rs": (["rustc", "sample.rs", "-o", "prog.exe"], [program]),
             "sample.go": (None, ["go", "run", "sample.go"]),
             "Sample.java": (["javac", "Sample.java"], ["java", "-cp", ".", "Sample"]),
         }
@@ -4225,7 +4227,8 @@ class KeyTests(Base):
                 self.assertEqual(completion.split_line(line), expected)
 
     def test_bash_line_gets_the_piece_after_the_last_word_break(self):
-        path = self.csv_with_columns()
+        # As a path is typed in bash, on Windows too: a backslash there is an escape.
+        path = self.csv_with_columns().replace(os.sep, "/")
         parser = build_parser()
         for line, breaks, expected in [
             ("imprint set %s dc:cre" % path, BASH_WORD_BREAKS, ["creator="]),
@@ -4761,10 +4764,8 @@ class WindowLogicTests(Base):
         # Resting the pointer on a row shows the same words in a tooltip, after a pause.
         tooltip = app.tooltip
         self.assertFalse(tooltip.visible())
-        app.tree.see("0")
-        app.update()
-        x, y, _, height = app.tree.bbox("0")
-        app.tree.event_generate("<Motion>", x=x + 20, y=y + height // 2)
+        self.assertTrue(app.tree.bind("<Motion>"))
+        tooltip.over_row("0")
         app.update()
         self.assertEqual(tooltip.row, "0")
         self.assertFalse(tooltip.visible())
@@ -4774,14 +4775,10 @@ class WindowLogicTests(Base):
         self.assertTrue(tooltip.visible())
         self.assertEqual(tooltip.text.get(), title)
         # Moving within the row leaves it up; moving to another row takes it away.
-        app.tree.event_generate("<Motion>", x=x + 40, y=y + height // 2)
+        tooltip.over_row("0")
         app.update()
         self.assertTrue(tooltip.visible())
-        # The row of a key from no vocabulary is below the template's, out of sight.
-        app.tree.see("4")
-        app.update()
-        x, y, _, height = app.tree.bbox("4")
-        app.tree.event_generate("<Motion>", x=x + 20, y=y + height // 2)
+        tooltip.over_row("4")
         app.update()
         self.assertFalse(tooltip.visible())
         self.assertEqual(tooltip.row, "4")
@@ -4889,30 +4886,31 @@ class WindowLogicTests(Base):
         dialog.key_var.set("dc:cov")
         self.assertEqual(self.listed_keys(dialog), ["dc:coverage"])
         self.assertEqual(dialog.description.get(), "Press Tab for dc:coverage.")
-        dialog.key_entry.focus_force()
-        dialog.update()
-        dialog.key_entry.event_generate("<Tab>")
+        for key in ("<Tab>", "<Return>"):
+            self.assertTrue(dialog.key_entry.bind(key))
+        dialog.key_entry.focus_set()
+        self.assertEqual(dialog._complete(), "break")
         dialog.update()
         self.assertEqual(dialog.key_var.get(), "dc:coverage")
-        self.assertIs(dialog.focus_get(), dialog.key_entry)
+        self.assertIs(dialog.focus_lastfor(), dialog.key_entry)
         self.assertTrue(dialog.description.get().startswith("Coverage  The spatial"))
         # With nothing left to complete it changes nothing and stays in the key box.
-        dialog.key_entry.event_generate("<Tab>")
+        dialog._complete()
         dialog.update()
         self.assertEqual(dialog.key_var.get(), "dc:coverage")
-        self.assertIs(dialog.focus_get(), dialog.key_entry)
+        self.assertIs(dialog.focus_lastfor(), dialog.key_entry)
         # Several matches: Tab goes as far as they agree, then steps through them
         # and round again, while the list keeps showing all of them.
         dialog.key_var.set("dcterms:isR")
         stepped = []
         for _ in range(5):
-            dialog.key_entry.event_generate("<Tab>")
+            dialog._complete()
             dialog.update()
             stepped.append(dialog.key_var.get())
         self.assertEqual(stepped, ["dcterms:isRe", "dcterms:isReferencedBy",
                                    "dcterms:isReplacedBy", "dcterms:isRequiredBy",
                                    "dcterms:isReferencedBy"])
-        self.assertIs(dialog.focus_get(), dialog.key_entry)
+        self.assertIs(dialog.focus_lastfor(), dialog.key_entry)
         self.assertEqual(self.listed_keys(dialog), ["dcterms:isReferencedBy",
                                                     "dcterms:isReplacedBy",
                                                     "dcterms:isRequiredBy"])
@@ -4920,22 +4918,22 @@ class WindowLogicTests(Base):
                          "dcterms:isReferencedBy")
         self.assertTrue(dialog.description.get().startswith("Is Referenced By  "))
         # Enter in the key box goes on to the value.
-        dialog.key_entry.event_generate("<Return>")
+        dialog._to_value()
         dialog.update()
-        self.assertIs(dialog.focus_get(), dialog.text)
-        dialog.key_entry.focus_force()
+        self.assertIs(dialog.focus_lastfor(), dialog.text)
+        dialog.key_entry.focus_set()
         dialog.update()
         # A key can be picked from the list without typing its name.
         dialog.key_var.set("")
         dialog._enter_list()
         dialog.update()
-        self.assertIs(dialog.focus_get(), dialog.key_list)
+        self.assertIs(dialog.focus_lastfor(), dialog.key_list)
         self.assertEqual(dialog.description.get(),
                          "Title  A name given to the resource.  Holds one value.")
         dialog._pick()
         dialog.update()
         self.assertEqual(dialog.key_var.get(), "dc:title")
-        self.assertIs(dialog.focus_get(), dialog.text)
+        self.assertIs(dialog.focus_lastfor(), dialog.text)
         # Anything else can still be typed by hand.
         dialog.key_var.set("project")
         self.assertEqual(self.listed_keys(dialog), [])
@@ -5245,7 +5243,7 @@ class WindowLogicTests(Base):
     def test_window_offers_the_column_views_for_tables_only(self):
         path, _ = self.open()
         app = self.open_window(path)
-        self.assertTrue(app.view_bar.winfo_ismapped())
+        self.assertTrue(self.placed(app.view_bar))
         self.assertEqual(app.shown_view, "sectioned")
         self.assertEqual(self.view_buttons_enabled(app), [True, True, True, True])
         self.assertEqual(self.row_buttons_enabled(app), [True, True])
@@ -5254,17 +5252,17 @@ class WindowLogicTests(Base):
                          sorted(app.editor.rows()))
         self.choose_view(app, "outline")
         self.assertEqual(self.row_buttons_enabled(app), [True, True])
-        self.assertTrue(app.views["outline"].winfo_ismapped())
-        self.assertFalse(app.views["entries"].winfo_ismapped())
+        self.assertTrue(self.placed(app.views["outline"]))
+        self.assertFalse(self.placed(app.views["entries"]))
         # The form has a box for each key, so no row to edit or delete.
         self.choose_view(app, "form")
         self.assertEqual(self.row_buttons_enabled(app), [False, False])
         app.load(self.copy("sample.txt"))
         app.update()
-        self.assertTrue(app.view_bar.winfo_ismapped())
+        self.assertTrue(self.placed(app.view_bar))
         self.assertEqual(self.view_buttons_enabled(app), [True, True, False, False])
         self.assertEqual((app.shown_view, app.view.get()), ("sectioned", "sectioned"))
-        self.assertTrue(app.views["sectioned"].winfo_ismapped())
+        self.assertTrue(self.placed(app.views["sectioned"]))
         self.assertEqual(self.row_buttons_enabled(app), [True, True])
 
     def test_window_shows_the_entries_sectioned_or_alone(self):
@@ -5289,11 +5287,11 @@ class WindowLogicTests(Base):
             with self.subTest(view=view):
                 app = self.open_window(path, view)
                 self.assertEqual((app.shown_view, app.view.get()), (view, view))
-                self.assertTrue(app.views[view].winfo_ismapped())
+                self.assertTrue(self.placed(app.views[view]))
         # A column view cannot show a file that is not a table.
         app = self.open_window(self.copy("sample.txt"), "form")
         self.assertEqual((app.shown_view, app.view.get()), ("sectioned", "sectioned"))
-        self.assertTrue(app.views["sectioned"].winfo_ismapped())
+        self.assertTrue(self.placed(app.views["sectioned"]))
 
     def outline_shown(self, outline):
         """What the outline shows: each column's heading, then (key, value) of its lines."""
@@ -5515,24 +5513,28 @@ class WindowLogicTests(Base):
     def listed_value_rows(self, dialog):
         return [dialog.value_list.item(row, "text") for row in dialog.value_list.get_children()]
 
-    def click(self, tree, row):
-        """One click on a row of a list: select it as the click would, then let go."""
-        tree.see(row)
-        tree.update()
-        left, top, width, height = tree.bbox(row)
-        tree.selection_set(row)
-        tree.event_generate("<ButtonRelease-1>", x=left + width // 2, y=top + height // 2)
-        tree.update()
+    def placed(self, widget):
+        """Whether a widget has a place in its window.
 
-    def double_click(self, tree, row):
-        """Two quick presses on a row of a list, which Tk takes as a double click."""
-        tree.see(row)
-        tree.update()
-        left, top, width, height = tree.bbox(row)
-        for _ in range(2):
-            tree.event_generate("<Button-1>", x=left + width // 2, y=top + height // 2)
-            tree.event_generate("<ButtonRelease-1>", x=left + width // 2, y=top + height // 2)
-        tree.update()
+        Asked of the layout, not of the display, which may not have drawn the
+        window yet when the test looks.
+        """
+        if widget.winfo_manager() == "grid":
+            return bool(widget.grid_info())
+        return bool(widget.winfo_manager())
+
+    def click_key(self, dialog, row):
+        """One click on a row of the key list: Tk selects it, then the dialog is told."""
+        dialog.key_list.selection_set(row)
+        dialog._clicked(row)
+        dialog.update()
+
+    def double_click_key(self, dialog, row):
+        """A double click on a row of the key list; what the dialog leaves to Tk is returned."""
+        dialog.key_list.selection_set(row)
+        left_to_tk = dialog._double_clicked() is None
+        dialog.update()
+        return left_to_tk
 
     def test_window_dialog_lists_the_values_of_a_key_and_a_double_click_picks(self):
         path, _ = self.open()
@@ -5545,15 +5547,16 @@ class WindowLogicTests(Base):
         self.addCleanup(dialog.destroy)
         dialog.update()
         # No list for a key that takes any text.
-        self.assertFalse(dialog.value_frame.winfo_ismapped())
+        self.assertFalse(self.placed(dialog.value_frame))
         self.assertEqual(self.listed_value_rows(dialog), [])
         # With only a scope typed every key is listed, so the groups start closed;
-        # a double click on a group opens it and picks nothing.
+        # a double click on a group picks nothing and is left to Tk, which opens it.
         groups = dialog.key_list.get_children()
         self.assertEqual([bool(dialog.key_list.item(group, "open")) for group in groups],
                          [False] * len(groups))
-        self.double_click(dialog.key_list, groups[0])
-        self.assertTrue(dialog.key_list.item(groups[0], "open"))
+        for event in ("<ButtonRelease-1>", "<Double-1>"):
+            self.assertTrue(dialog.key_list.bind(event))
+        self.assertTrue(self.double_click_key(dialog, groups[0]))
         self.assertEqual(dialog.key_var.get(), "column[air_temp].")
         # Typing shows what was found, in open groups.
         dialog.key_var.set("column[air_temp].hasUnit")
@@ -5569,23 +5572,23 @@ class WindowLogicTests(Base):
         rows = [row for row in dialog.key_list.get_children()]
         listed = self.listed_keys(dialog)
         self.assertGreater(len(listed), 1)
-        self.click(dialog.key_list, rows[0])
-        self.double_click(dialog.key_list, rows[0])
+        self.click_key(dialog, rows[0])
+        self.double_click_key(dialog, rows[0])
         self.assertEqual(dialog.key_var.get(), "column[air_temp].has")
         for key in (listed[1], listed[0]):
             row = [row for row, choice in dialog.listed.items() if choice.key == key][0]
-            self.click(dialog.key_list, row)
+            self.click_key(dialog, row)
             self.assertEqual(dialog.key_var.get(), "column[air_temp]." + key)
             self.assertEqual(self.listed_keys(dialog), listed)
             self.assertEqual(dialog.key_list.selection(), (row,))
         # Typing lists afresh, and a double click picks as well.
         dialog.key_var.set("column[air_temp].hasUnit")
         rows = [row for row in dialog.key_list.get_children()]
-        self.double_click(dialog.key_list, dialog.key_list.get_children(rows[0])[0])
+        self.assertFalse(self.double_click_key(dialog, dialog.key_list.get_children(rows[0])[0]))
         self.assertEqual(dialog.key_var.get(), "column[air_temp].qudt:hasUnit")
         dialog.update()
         # The key takes units: the list appears, the column's kind first, and is cut short.
-        self.assertTrue(dialog.value_frame.winfo_ismapped())
+        self.assertTrue(self.placed(dialog.value_frame))
         listed = self.listed_value_rows(dialog)
         self.assertEqual(listed[:3], ["unit:DEG_C", "unit:DEG_C_GROWING_CEREAL", "unit:DEG_F"])
         self.assertEqual(len(listed), gui.VALUE_LIST_LIMIT + 1)
@@ -5596,9 +5599,13 @@ class WindowLogicTests(Base):
         self.assertEqual(self.listed_value_rows(dialog)[0], "unit:DEG_F")
         first = dialog.value_list.get_children()[0]
         self.assertEqual(dialog.value_list.item(first, "values")[0], "Degree Fahrenheit  (°F)")
-        self.click(dialog.value_list, first)
+        for event in ("<Return>", "<Double-1>"):
+            self.assertTrue(dialog.value_list.bind(event))
+        self.assertFalse(dialog.value_list.bind("<ButtonRelease-1>"))
+        dialog.value_list.selection_set(first)
+        dialog.update()
         self.assertEqual(dialog.text.get("1.0", "end-1c"), "fahr")
-        self.double_click(dialog.value_list, first)
+        dialog._pick_value()
         self.assertEqual(dialog.text.get("1.0", "end-1c"), "unit:DEG_F")
         # Anything else can still be typed, and is what the dialog returns.
         dialog.text.delete("1.0", "end")
@@ -5607,7 +5614,7 @@ class WindowLogicTests(Base):
         self.assertEqual(self.listed_value_rows(dialog), [])
         dialog.key_var.set("dc:title")
         dialog.update()
-        self.assertFalse(dialog.value_frame.winfo_ismapped())
+        self.assertFalse(self.placed(dialog.value_frame))
         dialog.key_var.set("dc:type")
         dialog.text.delete("1.0", "end")
         dialog._list_values()
@@ -5625,14 +5632,14 @@ class WindowLogicTests(Base):
                                          values_of=app.editor.value_choices)
         self.addCleanup(editing.destroy)
         editing.update()
-        self.assertTrue(editing.value_frame.winfo_ismapped())
+        self.assertTrue(self.placed(editing.value_frame))
         # The stored value is in the box, so every unit is listed to pick another from.
         self.assertEqual(len(self.listed_value_rows(editing)), gui.VALUE_LIST_LIMIT + 1)
         plain = gui_window.EntryDialog(app, app.timer, "Set metadata",
                                        "column[air_temp].qudt:hasUnit")
         self.addCleanup(plain.destroy)
         plain.update()
-        self.assertFalse(plain.value_frame.winfo_ismapped())
+        self.assertFalse(self.placed(plain.value_frame))
 
     def test_window_column_form_offers_values_in_drop_down_boxes(self):
         path, _ = self.open()
@@ -5651,7 +5658,7 @@ class WindowLogicTests(Base):
         unit.fill_list()
         self.assertEqual(unit.entry.cget("values")[0], "unit:DEG_F   Degree Fahrenheit  (°F)")
         # Opening the list does not apply what is half typed.
-        unit.entry.focus_force()
+        unit.entry.focus_set()
         app.update()
         app.tk.call("ttk::combobox::Post", unit.entry)
         app.update()

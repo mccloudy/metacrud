@@ -37,6 +37,13 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
         python: ["3.8", "3.14"]
+        exclude:
+          - os: ubuntu-latest
+            python: "3.8"
+        include:
+          # The newest Ubuntu no longer offers Python 3.8.
+          - os: ubuntu-22.04
+            python: "3.8"
     defaults:
       run:
         shell: bash
@@ -52,9 +59,10 @@ jobs:
         # Without this the window tests would be skipped and the run still pass.
         run: $ON_DISPLAY python -c "import tkinter; tkinter.Tk().destroy()"
       - name: Run every test once
+        id: suite
         run: $ON_DISPLAY python -m unittest discover -s tests
       - name: Repeat the window tests
-        if: always()
+        if: steps.suite.conclusion == 'success' || steps.suite.conclusion == 'failure'
         env:
           WINDOW_RUNS: ${{ inputs.window_runs }}
         run: |

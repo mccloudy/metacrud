@@ -1,0 +1,5 @@
+# Every file is stored and checked out byte for byte.  Git must not turn line
+# endings into CRLF on Windows: the license is held to a checksum, the samples
+# under tests/fixtures and docs/examples are compared exactly, and a PDF that
+# looks like text stops being readable when its bytes move.
+* -text
