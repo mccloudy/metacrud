@@ -459,7 +459,7 @@ class Tooltip:
 
     def show_text(self, text: str) -> None:
         """Put the window by the pointer with this text; empty text shows nothing."""
-        self.pending = None
+        self._stop_waiting()
         if not text:
             return
         if self.window is None:

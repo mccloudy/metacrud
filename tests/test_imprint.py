@@ -4765,38 +4765,41 @@ class WindowLogicTests(Base):
                 app.update()
                 self.assertEqual(app.described.get(), expected)
         # Resting the pointer on a row shows the same words in a tooltip, after a pause.
+        # From here the test tells the tooltip where the pointer is, and lets Tk
+        # do only its own work: the real pointer's events would take it away.
         tooltip = app.tooltip
         self.assertFalse(tooltip.visible())
         self.assertTrue(app.tree.bind("<Motion>"))
         tooltip.over_row("0")
-        app.update()
+        app.update_idletasks()
         self.assertEqual(tooltip.row, "0")
         self.assertFalse(tooltip.visible())
         self.assertIsNotNone(tooltip.pending)
         tooltip.show()
-        app.update()
+        app.update_idletasks()
         self.assertTrue(tooltip.visible())
+        self.assertIsNone(tooltip.pending)
         self.assertEqual(tooltip.text.get(), title)
         # Moving within the row leaves it up; moving to another row takes it away.
         tooltip.over_row("0")
-        app.update()
+        app.update_idletasks()
         self.assertTrue(tooltip.visible())
         tooltip.over_row("4")
-        app.update()
+        app.update_idletasks()
         self.assertFalse(tooltip.visible())
         self.assertEqual(tooltip.row, "4")
         # A key nothing is known about shows no tooltip.
         tooltip.show()
-        app.update()
+        app.update_idletasks()
         self.assertFalse(tooltip.visible())
         # Changing the table takes the tooltip away, and nothing is left waiting.
         tooltip.row = "0"
         tooltip.show()
-        app.update()
+        app.update_idletasks()
         self.assertTrue(tooltip.visible())
         app.tree.selection_set("1")
         app.delete()
-        app.update()
+        app.update_idletasks()
         self.assertFalse(tooltip.visible())
         self.assertIsNone(tooltip.pending)
         # A dialog that closes while a note is waiting leaves nothing to be called.
@@ -4875,6 +4878,19 @@ class WindowLogicTests(Base):
                 for group in dialog.key_list.get_children()
                 for row in dialog.key_list.get_children(group)]
 
+    def focus_asked(self, dialog, action):
+        """Which boxes of a dialog an action sends the cursor to: key, list, value.
+
+        Read from what the dialog asks for, not from the display, which hands
+        the keyboard to a test window when it likes or not at all.
+        """
+        with mock.patch.object(dialog.key_entry, "focus_set") as key, \
+                mock.patch.object(dialog.key_list, "focus_set") as listed, \
+                mock.patch.object(dialog.text, "focus_set") as value:
+            action()
+        asked = (("key", key), ("list", listed), ("value", value))
+        return [name for name, spy in asked if spy.called]
+
     def test_window_add_dialog_offers_completes_and_picks_keys(self):
         try:
             from imprint import gui_window
@@ -4899,29 +4915,25 @@ class WindowLogicTests(Base):
         self.assertEqual(dialog.description.get(), "Press Tab for dc:coverage.")
         for key in ("<Tab>", "<Return>"):
             self.assertTrue(dialog.key_entry.bind(key))
-        dialog.key_entry.focus_set()
         self.assertEqual(dialog._complete(), "break")
         dialog.update()
         self.assertEqual(dialog.key_var.get(), "dc:coverage")
-        self.assertIs(dialog.focus_lastfor(), dialog.key_entry)
         self.assertTrue(dialog.description.get().startswith("Coverage  The spatial"))
         # With nothing left to complete it changes nothing and stays in the key box.
-        dialog._complete()
+        self.assertEqual(self.focus_asked(dialog, dialog._complete), [])
         dialog.update()
         self.assertEqual(dialog.key_var.get(), "dc:coverage")
-        self.assertIs(dialog.focus_lastfor(), dialog.key_entry)
         # Several matches: Tab goes as far as they agree, then steps through them
         # and round again, while the list keeps showing all of them.
         dialog.key_var.set("dcterms:isR")
         stepped = []
         for _ in range(5):
-            dialog._complete()
+            self.assertEqual(self.focus_asked(dialog, dialog._complete), [])
             dialog.update()
             stepped.append(dialog.key_var.get())
         self.assertEqual(stepped, ["dcterms:isRe", "dcterms:isReferencedBy",
                                    "dcterms:isReplacedBy", "dcterms:isRequiredBy",
                                    "dcterms:isReferencedBy"])
-        self.assertIs(dialog.focus_lastfor(), dialog.key_entry)
         self.assertEqual(self.listed_keys(dialog), ["dcterms:isReferencedBy",
                                                     "dcterms:isReplacedBy",
                                                     "dcterms:isRequiredBy"])
@@ -4929,22 +4941,16 @@ class WindowLogicTests(Base):
                          "dcterms:isReferencedBy")
         self.assertTrue(dialog.description.get().startswith("Is Referenced By  "))
         # Enter in the key box goes on to the value.
-        dialog._to_value()
-        dialog.update()
-        self.assertIs(dialog.focus_lastfor(), dialog.text)
-        dialog.key_entry.focus_set()
-        dialog.update()
+        self.assertEqual(self.focus_asked(dialog, dialog._to_value), ["value"])
         # A key can be picked from the list without typing its name.
         dialog.key_var.set("")
-        dialog._enter_list()
+        self.assertEqual(self.focus_asked(dialog, dialog._enter_list), ["list"])
         dialog.update()
-        self.assertIs(dialog.focus_lastfor(), dialog.key_list)
         self.assertEqual(dialog.description.get(),
                          "Title  A name given to the resource.  Holds one value.")
-        dialog._pick()
+        self.assertEqual(self.focus_asked(dialog, dialog._pick), ["value"])
         dialog.update()
         self.assertEqual(dialog.key_var.get(), "dc:title")
-        self.assertIs(dialog.focus_lastfor(), dialog.text)
         # Anything else can still be typed by hand.
         dialog.key_var.set("project")
         self.assertEqual(self.listed_keys(dialog), [])
@@ -5668,13 +5674,14 @@ class WindowLogicTests(Base):
         unit.text.set("fahr")
         unit.fill_list()
         self.assertEqual(unit.entry.cget("values")[0], "unit:DEG_F   Degree Fahrenheit  (°F)")
-        # Opening the list does not apply what is half typed.
-        unit.entry.focus_force()
-        app.update()
-        app.tk.call("ttk::combobox::Post", unit.entry)
-        app.update()
-        app.tk.call("ttk::combobox::Unpost", unit.entry)
-        app.update()
+        # Opening the list does not apply what is half typed: the list is a window
+        # inside the box, and the keyboard going there is not leaving the box.  The
+        # test says where the keyboard is; the display may not give it to a test.
+        popdown = str(app.tk.call("ttk::combobox::PopdownWindow", unit.entry))
+        self.assertTrue(popdown.startswith(str(unit.entry) + "."))
+        self.assertTrue(unit.entry.bind("<FocusOut>"))
+        with mock.patch.object(unit, "_focused", return_value=popdown + ".f.l"):
+            unit._left()
         self.assertEqual(app.editor.md.get("qudt:hasUnit", ("column", "air_temp")),
                          ["unit:DEG_C"])
         # Picking a line keeps its value, drops its description, and applies it.
