@@ -63,6 +63,11 @@ gh workflow run tests.yml --ref BRANCH
 gh workflow run tests.yml --ref BRANCH -f window_runs=30
 ```
 
+The window tests do not ask the display whether a widget is drawn, where a row
+is on screen or which box has the keyboard: a display may answer late or not
+at all, and WSL's does. They ask the layout, and call what a key press or a
+click reaches. A new window test should do the same.
+
 ## Not covered here
 
 The suite opens the window only where Tkinter and a display are present, and
