@@ -51,7 +51,7 @@ class Dialog(tk.Toplevel):
         self.timer = timer
         self.bind("<Escape>", lambda e: self.destroy())
 
-    def _centre_over(self, parent) -> None:
+    def _center_over(self, parent) -> None:
         self.update_idletasks()
         x = parent.winfo_rootx() + max(0, (parent.winfo_width() - self.winfo_reqwidth()) // 2)
         y = parent.winfo_rooty() + max(0, (parent.winfo_height() - self.winfo_reqheight()) // 3)
@@ -69,26 +69,26 @@ class Dialog(tk.Toplevel):
 
 
 class TemplatesDialog(Dialog):
-    """Chooses which templates apply: a tick box for each one there is.
+    """Chooses which templates apply: a check box for each one there is.
 
     Built by its constructor and shown by ask(), which returns the names
-    ticked, in the order listed, or None if the dialog was closed another way.
+    checked, in the order listed, or None if the dialog was closed another way.
     """
 
     def __init__(self, parent, timer: StepTimer, choices: List[Tuple[str, bool]]) -> None:
         super().__init__(parent, timer, "Templates")
         self.result: Optional[List[str]] = None
-        self.ticks: Dict[str, tk.BooleanVar] = {}
+        self.boxes: Dict[str, tk.BooleanVar] = {}
         for name, chosen in choices:
-            self.ticks[name] = tk.BooleanVar(value=chosen)
-            ttk.Checkbutton(self, text=name, variable=self.ticks[name]).pack(
+            self.boxes[name] = tk.BooleanVar(value=chosen)
+            ttk.Checkbutton(self, text=name, variable=self.boxes[name]).pack(
                 anchor="w", padx=12, pady=(6, 0))
         buttons = ttk.Frame(self)
         buttons.pack(fill="x", padx=8, pady=8)
         ttk.Button(buttons, text="Cancel", command=self.destroy).pack(side="right")
         ttk.Button(buttons, text="OK", command=self._ok).pack(side="right", padx=4)
         self.bind("<Return>", lambda e: self._ok())
-        self._centre_over(parent)
+        self._center_over(parent)
 
     def ask(self) -> Optional[List[str]]:
         """Show the dialog, wait until it is closed, and return its result."""
@@ -98,7 +98,7 @@ class TemplatesDialog(Dialog):
         return self.result
 
     def _ok(self) -> None:
-        self.result = [name for name, tick in self.ticks.items() if tick.get()]
+        self.result = [name for name, box in self.boxes.items() if box.get()]
         self.destroy()
 
 
@@ -107,7 +107,7 @@ class EntryDialog(Dialog):
 
     With choices, the key can be typed freely, completed with Tab, or picked
     from a list of known keys that narrows as it is typed.  `ask` shows the
-    dialog and returns (key, value), or None if it was cancelled.
+    dialog and returns (key, value), or None if it was canceled.
 
     With `values_of`, a key that takes its value from a list shows that list
     under the value box.  It narrows as the value is typed and a double click
@@ -149,7 +149,7 @@ class EntryDialog(Dialog):
         self.bind("<Control-Return>", lambda e: self._ok())
         self.key_var.trace_add("write", lambda *args: self._key_changed())
         self._key_changed()
-        self._centre_over(parent)
+        self._center_over(parent)
         timer.log("dialog built")
 
     def ask(self) -> Optional[Tuple[str, str]]:
@@ -690,7 +690,7 @@ class App(tk.Tk):
         self.timer.log("help shown")
 
     def choose_templates(self) -> None:
-        """Let the user tick the templates that apply; the views follow at once."""
+        """Let the user check the templates that apply; the views follow at once."""
         self._commit_view()
         chosen = TemplatesDialog(self, self.timer, self.editor.template_choices()).ask()
         if chosen is not None:

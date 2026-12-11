@@ -36,7 +36,7 @@ dc:date
 # dc:language = en
 
 # A field of your own. A prefix that imprint does not already know has to be
-# declared first, with the address your organisation uses for its own terms.
+# declared first, with the address your organization uses for its own terms.
 # @prefix acme = http://acme.example/ns/
 # acme:reviewed = no
 

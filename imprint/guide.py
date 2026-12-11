@@ -30,7 +30,7 @@ it can be read on its own.  `write_examples` copies the set into a folder.
 
 The guide and the examples are written in Markdown.  For the terminal they are
 turned into plain text: headings underlined, code indented, tables laid out in
-columns.  No colour or control codes are used, so the text reads the same in
+columns.  No color or control codes are used, so the text reads the same in
 any terminal on Windows or Linux, through a pager, or saved to a file.
 """
 from __future__ import annotations
@@ -215,7 +215,7 @@ def _column_lines(header: List[str], rows: List[List[str]], widths: List[int]) -
 
 
 def _list_lines(header: List[str], rows: List[List[str]]) -> List[str]:
-    """Each row as its first cell, then the other cells below it, labelled and wrapped."""
+    """Each row as its first cell, then the other cells below it, labeled and wrapped."""
     lines: List[str] = []
     for row in rows:
         if lines:

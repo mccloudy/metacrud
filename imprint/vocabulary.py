@@ -13,12 +13,12 @@
 # limitations under the License.
 
 """Vocabularies: what the terms of Dublin Core, CSV on the Web and QUDT are,
-available offline, and the terms of the local vocabularies an organisation
+available offline, and the terms of the local vocabularies an organization
 keeps in its own folders.
 
 Each bundled vocabulary is a small JSON index inside the package, generated
 from the vocabulary's published files by tools/build_vocabularies.py.  It
-records where it came from, its version and its licence, then lists the terms:
+records where it came from, its version and its license, then lists the terms:
 
     dc, dcterms           the properties, each with a label, a definition and the
                           kind of value it expects ("text", "date", "resource",
@@ -31,9 +31,9 @@ records where it came from, its version and its licence, then lists the terms:
                           symbol where there is one, and for a unit the quantity
                           kinds it measures and its UCUM codes
 
-The UCUM codes are under their own licence, not QUDT's.  The unit index names
-it in `other_licences`, its notices are in the index's attribution, and its
-full text is vocabularies/UCUM-LICENSE.md, which `ucum_licence_text` returns.
+The UCUM codes are under their own license, not QUDT's.  The unit index names
+it in `other_licenses`, its notices are in the index's attribution, and its
+full text is vocabularies/UCUM-LICENSE.md, which `ucum_license_text` returns.
 
 A local vocabulary is a folder in one of the configured vocabulary folders
 (see localvocab.py).  One with the prefix of a bundled vocabulary is used in
@@ -51,7 +51,7 @@ import json
 import pkgutil
 from collections.abc import Mapping as MappingBase
 from dataclasses import dataclass
-from typing import Dict, Iterator, List, Mapping, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple
 
 from .config import Config, load_config
 from .localvocab import VocabularySource, local_document, local_sources
@@ -86,20 +86,27 @@ class Term:
         return "%s:%s" % (self.prefix, self.name)
 
 
+def _either(document: dict, name: str, older: str, default: Any = "") -> Any:
+    """What an index gives under `name`, or under the spelling older indexes used."""
+    if name in document:
+        return document[name]
+    return document.get(older, default)
+
+
 @dataclass(frozen=True)
-class PartLicence:
-    """The licence of one part of a vocabulary's index that is not under the vocabulary's own."""
+class PartLicense:
+    """The license of one part of a vocabulary's index that is not under the vocabulary's own."""
 
     covers: str
-    licence: str
-    licence_url: str
+    license: str
+    license_url: str
 
 
 class Vocabulary:
-    """A vocabulary: its source, version and licence, and its terms in name order.
+    """A vocabulary: its source, version and license, and its terms in name order.
 
     `path` is the file of a local vocabulary, None for a bundled one.  What
-    a local vocabulary does not say about its source or licence is ''.
+    a local vocabulary does not say about its source or license is ''.
     """
 
     def __init__(self, document: dict) -> None:
@@ -109,11 +116,12 @@ class Vocabulary:
         self.path: Optional[str] = document.get("path")
         self.version: str = document.get("version", "")
         self.source: str = document.get("source", "")
-        self.licence: str = document.get("licence", "")
-        self.licence_url: str = document.get("licence_url", "")
-        self.other_licences: List[PartLicence] = [
-            PartLicence(part["covers"], part["licence"], part["licence_url"])
-            for part in document.get("other_licences", ())]
+        self.license: str = _either(document, "license", "licence")
+        self.license_url: str = _either(document, "license_url", "licence_url")
+        self.other_licenses: List[PartLicense] = [
+            PartLicense(part["covers"], _either(part, "license", "licence"),
+                        _either(part, "license_url", "licence_url"))
+            for part in _either(document, "other_licenses", "other_licences", ())]
         self.attribution: str = document.get("attribution", "")
         self.terms: List[Term] = [_term(self.prefix, entry) for entry in document["terms"]]
         self._by_name: Dict[str, Term] = {term.name: term for term in self.terms}
@@ -260,9 +268,9 @@ def _with_roles(document: dict) -> dict:
     return dict(document, values={key: names for key in takers})
 
 
-def ucum_licence_text() -> str:
-    """The full UCUM licence, under which the UCUM codes of the units are distributed."""
-    return _bundled_text("UCUM-LICENSE.md", "UCUM licence")
+def ucum_license_text() -> str:
+    """The full UCUM license, under which the UCUM codes of the units are distributed."""
+    return _bundled_text("UCUM-LICENSE.md", "UCUM license")
 
 
 def _bundled_text(filename: str, what: str) -> str:

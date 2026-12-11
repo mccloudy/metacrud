@@ -159,7 +159,7 @@ def parse_value(data: bytes, pos: int) -> Tuple[Any, int]:
     for word, value in ((b"true", True), (b"false", False), (b"null", None)):
         if data.startswith(word, pos):
             return value, pos + len(word)
-    raise Unsupported("unrecognised syntax at byte %d" % pos)
+    raise Unsupported("unrecognized syntax at byte %d" % pos)
 
 
 def parse_dict(data: bytes, pos: int) -> Tuple[PdfDict, int]:
@@ -629,7 +629,7 @@ class PdfHandler(Handler):
 
     @staticmethod
     def _dict_with(d: PdfDict, changes: Dict[str, Optional[bytes]]) -> bytes:
-        """Serialise d from its original raw values, with some keys replaced or removed."""
+        """Serialize d from its original raw values, with some keys replaced or removed."""
         parts = [b"<<"]
         for key in d:
             if key in changes:

@@ -31,8 +31,8 @@ from .registry import handler_for, read, write, supported_formats
 from .template import (Template, TemplateField, TemplateSource, available_templates,
                        combine_templates, load_template, load_templates, template_names)
 from .config import Config, ConfigFile, load_config
-from .vocabulary import (PartLicence, Term, Vocabulary, VocabularySource, find_term,
-                         load_vocabulary, local_vocabularies, ucum_licence_text,
+from .vocabulary import (PartLicense, Term, Vocabulary, VocabularySource, find_term,
+                         load_vocabulary, local_vocabularies, ucum_license_text,
                          vocabulary_names)
 from .guide import example_files, help_text, help_topics, write_examples
 from .keys import KeyChoice, complete_key, describe_key, known_keys, suggest_key
@@ -51,8 +51,8 @@ __all__ = [
     "Template", "TemplateField", "load_template", "load_templates",
     "combine_templates", "TemplateSource", "available_templates",
     "template_names", "Config", "ConfigFile", "load_config",
-    "PartLicence", "Term", "Vocabulary", "find_term", "load_vocabulary", "vocabulary_names",
-    "ucum_licence_text", "VocabularySource", "local_vocabularies",
+    "PartLicense", "Term", "Vocabulary", "find_term", "load_vocabulary", "vocabulary_names",
+    "ucum_license_text", "VocabularySource", "local_vocabularies",
     "help_text", "help_topics", "example_files", "write_examples",
     "KeyChoice", "complete_key", "describe_key", "known_keys", "suggest_key",
     "completion_script",

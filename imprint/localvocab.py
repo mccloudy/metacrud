@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Local vocabularies: an organisation's own terms, kept in folders on disk.
+"""Local vocabularies: an organization's own terms, kept in folders on disk.
 
 A vocabulary is a folder inside one of the configured vocabulary folders:
 
@@ -76,7 +76,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 from .config import Config, setting_lines
 from .jsonld import read_jsonld
-from .model import ImprintError, KNOWN_PREFIXES, normalise_key
+from .model import ImprintError, KNOWN_PREFIXES, normalize_key
 from .rdfterms import OWL, RANGE, STANDARD_PREFIXES, Document, Graph
 from .turtle import read_turtle
 
@@ -275,7 +275,7 @@ def _take_section(settings: _Settings, section: str, items: Dict[str, str]) -> N
 
 def _section_key(path: str, section: str) -> str:
     try:
-        return normalise_key(section[len(_VALUES_SECTION):])
+        return normalize_key(section[len(_VALUES_SECTION):])
     except ImprintError as exc:
         raise ImprintError("%s: [%s]: %s" % (path, section, exc))
 
@@ -370,7 +370,7 @@ class _TextVocabulary:
 
     def _key(self, number: int, written: str) -> str:
         try:
-            return normalise_key(written)
+            return normalize_key(written)
         except ImprintError as exc:
             raise self._error(number, str(exc))
 
@@ -540,7 +540,7 @@ class _RdfVocabulary:
 
 def _can_be_key(prefix: str, name: str) -> bool:
     try:
-        normalise_key("%s:%s" % (prefix, name))
+        normalize_key("%s:%s" % (prefix, name))
     except ImprintError:
         return False
     return True

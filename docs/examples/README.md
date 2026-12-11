@@ -9,7 +9,7 @@ command and its output, are in [`imprint/help/examples.md`](../../imprint/help/e
 |---|---|
 | `report.docx` | A Word document given the standard Dublin Core fields |
 | `weather.csv` | A data table whose columns are described, with units |
-| `ingest.py` | A source file given a title, owner, authors and licence |
+| `ingest.py` | A source file given a title, owner, authors and license |
 | `photo.jpg` | A photo given a title, creator and rights information |
 | `team.template` | A template: the fields a team expects, with suggested values |
 

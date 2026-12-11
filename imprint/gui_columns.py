@@ -40,11 +40,11 @@ from .values import ValueChoice
 NOT_IN_HEADER = "(not in the header)"
 NOT_SET = "(not set)"
 NO_HEADER = "This table has no header row."
-_NOTE_COLOUR = "#8a5a00"
-_QUIET_COLOUR = "#666"
-_UNSET_COLOUR = "#888"
+_NOTE_COLOR = "#8a5a00"
+_QUIET_COLOR = "#666"
+_UNSET_COLOR = "#888"
 # The tint of a row a check has a finding about, by the finding's severity.
-_MARK_COLOURS = {WARNING: "#fff1c2", ERROR: "#f9d4d4"}
+_MARK_COLORS = {WARNING: "#fff1c2", ERROR: "#f9d4d4"}
 
 # Called with one of the editor's changes and its arguments; shows any error.
 Apply = Callable[..., None]
@@ -54,8 +54,8 @@ ValuesOf = Callable[[str], List[ValueChoice]]
 
 def tint_marked_rows(tree: ttk.Treeview) -> None:
     """Give a table the tags that tint its marked rows; a row's tag is its severity."""
-    for severity, colour in _MARK_COLOURS.items():
-        tree.tag_configure(severity, background=colour)
+    for severity, color in _MARK_COLORS.items():
+        tree.tag_configure(severity, background=color)
 
 
 def column_label(column: ColumnDescription) -> str:
@@ -67,7 +67,7 @@ class NotesLine(tk.Label):
     """The notes about the columns as they stand; they are shown, never stored."""
 
     def __init__(self, parent) -> None:
-        super().__init__(parent, foreground=_NOTE_COLOUR, anchor="nw", justify="left")
+        super().__init__(parent, foreground=_NOTE_COLOR, anchor="nw", justify="left")
         self.bind("<Configure>", lambda e: self.configure(wraplength=e.width))
 
     def show(self, notes: List[str]) -> None:
@@ -94,7 +94,7 @@ class ColumnOutline(ttk.Frame):
         self.tree.heading("value", text="Value", anchor="w")
         self.tree.column("#0", width=280, stretch=False)
         self.tree.column("value", width=440)
-        self.tree.tag_configure("unset", foreground=_UNSET_COLOUR)
+        self.tree.tag_configure("unset", foreground=_UNSET_COLOR)
         tint_marked_rows(self.tree)
         scroll = ttk.Scrollbar(self, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=scroll.set)
@@ -167,7 +167,7 @@ class FieldBox:
         else:
             self.entry = ttk.Entry(parent, textvariable=self.text)
         # The key a usual field is stored under, shown while it goes by its label.
-        self.stored_as = ttk.Label(parent, foreground=_QUIET_COLOUR)
+        self.stored_as = ttk.Label(parent, foreground=_QUIET_COLOR)
         self.entry.bind("<FocusOut>", lambda e: self._left())
         self.entry.bind("<Return>", lambda e: apply(self))
 

@@ -394,7 +394,7 @@ def _action_help(action: argparse.Action) -> str:
 
 
 def _sentence(text: str) -> str:
-    """A help line as a sentence: capital first letter, full stop at the end."""
+    """A help line as a sentence: capital first letter, period at the end."""
     if not text:
         return ""
     text = text[0].upper() + text[1:]

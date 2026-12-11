@@ -125,7 +125,7 @@ $ imprint export weather.csv
 The file now begins with a block of `#` comment lines above the header row. A
 program reading the table must skip lines starting with `#`.
 
-## A source file with licence and owner
+## A source file with license and owner
 
 `ingest.py` is a Python script whose first line must stay first.
 
@@ -150,16 +150,16 @@ exactly as before.
 ```console
 $ imprint list photo.jpg
 (no metadata)
-$ imprint set photo.jpg title="Harbour at dawn" author="Jane Doe" owner="Jane Doe"
+$ imprint set photo.jpg title="Harbor at dawn" author="Jane Doe" owner="Jane Doe"
 $ imprint set photo.jpg rights="Copyright 2026 Jane Doe. Licensed CC BY 4.0." dcterms:license=https://creativecommons.org/licenses/by/4.0/
-$ imprint add photo.jpg keywords=harbour keywords=dawn
+$ imprint add photo.jpg keywords=harbor keywords=dawn
 $ imprint list photo.jpg
-dc:title         Harbour at dawn
+dc:title         Harbor at dawn
 dc:creator       Jane Doe
 xmpRights:Owner  Jane Doe
 dc:rights        Copyright 2026 Jane Doe. Licensed CC BY 4.0.
 dcterms:license  https://creativecommons.org/licenses/by/4.0/
-dc:subject       harbour
+dc:subject       harbor
 dc:subject       dawn
 ```
 

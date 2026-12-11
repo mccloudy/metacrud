@@ -259,7 +259,7 @@ def _not_a_term_note(written: str, prefix: str, suggestion: Optional[str]) -> st
 
 
 def _lookup(key: str, vocabularies: Dict[str, Vocabulary]) -> Optional[KeyChoice]:
-    """The description of a normalised key (no scope, no short name)."""
+    """The description of a normalized key (no scope, no short name)."""
     prefix, _, name = key.partition(":")
     if prefix in vocabularies:
         vocabulary = vocabularies[prefix]

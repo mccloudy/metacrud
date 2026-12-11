@@ -109,8 +109,8 @@ def handler_for(path: str, data: Optional[bytes] = None) -> Handler:
             )
         return by_ext()
     if head.startswith(b"#!"):
-        # A script with no recognised extension: '#' starts a comment in every
-        # language that honours a #! line.
+        # A script with no recognized extension: '#' starts a comment in every
+        # language that honors a #! line.
         from .handlers.text import HASH_HANDLER
         return HASH_HANDLER()
     raise ImprintError(

@@ -4,8 +4,8 @@
  "title": "QUDT Quantity Kinds",
  "version": "3.5.4",
  "source": "https://qudt.org/3.5.4/vocab/quantitykind",
- "licence": "CC BY 4.0",
- "licence_url": "https://creativecommons.org/licenses/by/4.0/",
+ "license": "CC BY 4.0",
+ "license_url": "https://creativecommons.org/licenses/by/4.0/",
  "attribution": "QUDT — Quantities, Units, Dimensions and Types, by QUDT.org (https://qudt.org), release 3.5.4, licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changed: trimmed to each term's name, English label, symbol and quantity kinds; deprecated terms are left out.",
  "terms": [
   {"name": "APIGravity", "label": "API Gravity"},

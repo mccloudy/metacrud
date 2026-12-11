@@ -8,7 +8,7 @@ gives the same view of all of them.
 Needs Python 3.8 or later (tested on 3.13). No packages to install.
 
 New to this? Read [the guide](imprint/help/guide.md): it goes from a first
-labelled file to a data table with units and a template for a team, and
+labeled file to a data table with units and a template for a team, and
 [the worked examples](imprint/help/examples.md) show complete cases. Both are
 also in the tool itself, as plain text for the terminal: `imprint help syntax`
 and `imprint help examples`. The window has a Help button (or press F1) that
@@ -163,8 +163,8 @@ imprint list report.pdf --template
 ```
 
 prints the file's metadata, then the template fields it has no value for. The
-window shows the same fields as grey rows below the stored ones; double-click a
-grey row to fill it in.
+window shows the same fields as gray rows below the stored ones; double-click a
+gray row to fill it in.
 
 ### Writing your own template
 
@@ -229,7 +229,7 @@ imprint list notes.md --template ttrpg --no-default
   templates have is listed once, under the first.
 - When two templates suggest a value for the same key, the last one wins.
 - Two templates that give one prefix different addresses cannot be combined.
-- In the window, the Templates button lists the templates with tick boxes.
+- In the window, the Templates button lists the templates with check boxes.
   The entries are shown under a heading per template ("Template dublin-core"),
   and those in no template under the name of their key's vocabulary. The Add
   dialog groups the keys it offers by vocabulary only.
@@ -268,7 +268,7 @@ type =
   A library template named `dublin-core` replaces the built-in one.
 - `default`: the template used on every file, in the window too, in place of
   `dublin-core`. For several, write one on each line.
-- `short names`: whether the window's column views start with "Short names" ticked.
+- `short names`: whether the window's column views start with "Short names" checked.
 - `split`: a separator `set` and `add` split values at, as if `--split` were
   typed each time; `--no-split` turns it off for one command.
 - `[column fields]`: the fields every column of a table is described by, in
@@ -379,7 +379,7 @@ kinds are bundled, so
 they can be looked up without a network connection:
 
 ```
-imprint terms              # the vocabularies, with version and licence
+imprint terms              # the vocabularies, with version and license
 imprint terms dc           # the 15 Dublin Core elements and what each means
 imprint terms dcterms      # the wider DCMI Metadata Terms
 imprint terms csvw         # the CSV on the Web properties, used to describe columns
@@ -394,7 +394,7 @@ imprint terms unit celsius --kind Temperature # only the units of one quantity k
 A search shows the closest match first. `--json` gives the same information
 for other programs.
 
-| Prefix | Vocabulary | Version | Licence | Source |
+| Prefix | Vocabulary | Version | License | Source |
 |---|---|---|---|---|
 | `csvw` | CSVW Namespace Vocabulary Terms | 2017-06-06 | W3C Document License (2023) | https://www.w3.org/ns/csvw |
 | `dc` | Dublin Core Metadata Element Set, Version 1.1 | 2020-01-20 | CC BY 4.0 | https://www.dublincore.org/specifications/dublin-core/dcmi-terms/ |
@@ -409,9 +409,9 @@ and the kind of value it expects, and each document type's name, label and
 definition. For QUDT it keeps each current unit's or
 quantity kind's name, English label and symbol, and the quantity kinds a unit
 measures. Each unit also carries its UCUM code, exactly as QUDT gives it. The
-UCUM codes are not under QUDT's licence but under the UCUM License, Version
+UCUM codes are not under QUDT's license but under the UCUM License, Version
 1.1; its full text is in `imprint/vocabularies/UCUM-LICENSE.md` and is printed
-by `imprint terms --ucum-licence`. For CSV on the Web it keeps each property's name, label and
+by `imprint terms --ucum-license`. For CSV on the Web it keeps each property's name, label and
 definition, with the wording unchanged. Other vocabularies are not bundled;
 their keys still work, but `imprint terms` cannot describe them unless they
 are added as local vocabularies (above).
@@ -437,7 +437,7 @@ Attribution:
   on an “AS IS” BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either
   express or implied. See the License for the specific language governing
   permissions and limitations under the License. (The long form of the UCUM
-  License is printed, as stored, by running `imprint terms --ucum-licence`.)
+  License is printed, as stored, by running `imprint terms --ucum-license`.)
 - CSVW - Copyright © 2017 W3C® (MIT, ERCIM, Keio, Beihang). W3C liability,
   trademark and permissive document license rules apply
   (https://www.w3.org/copyright/document-license-2023/). Copyright © 2023 W3C®.
