@@ -51,7 +51,7 @@ EXIT_STATUS = """\
 | Status | Meaning |
 |---|---|
 | 0 | The command did what was asked. |
-| 1 | `get` found no value for the key, or `delete` was given a key the file does not have. Nothing else went wrong. |
+| 1 | `get` found no value for the key, `delete` was given a key the file does not have, or `check` found an error (with `--strict`, a warning too). Nothing else went wrong. |
 | 2 | An error: the file is missing, damaged or of an unsupported kind, a prefix has not been declared, or the command line is wrong. The file is left as it was. |
 """
 

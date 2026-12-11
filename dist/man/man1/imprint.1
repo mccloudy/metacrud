@@ -22,6 +22,8 @@ imprint \- embed key\-value metadata inside files
 .br
 \fBimprint apply\fR [\-\-backup] [\-\-template NAME] [\-\-no\-default] FILE
 .br
+\fBimprint check\fR [\-\-template NAME] [\-\-no\-default] [\-\-strict] FILE ...
+.br
 \fBimprint copy\fR [\-\-backup] SOURCE TARGET
 .br
 \fBimprint export\fR [\-\-format turtle|json|lines] FILE
@@ -157,6 +159,18 @@ A template to use besides the default ones (the configured ones, else dublin\-co
 .TP
 \fB\-\-no\-default\fR
 Leave the default templates out and use only those named.
+.SS "imprint check [\-\-template NAME] [\-\-no\-default] [\-\-strict] FILE ..."
+Report likely slips in files' metadata.
+.PP
+.TP
+\fB\-\-template NAME\fR
+A template whose fields must be set, besides the default ones; may be given several times.
+.TP
+\fB\-\-no\-default\fR
+Leave the default templates out and use only those named.
+.TP
+\fB\-\-strict\fR
+Count a warning as a failure.
 .SS "imprint copy [\-\-backup] SOURCE TARGET"
 Copy metadata from one file to another.
 .PP
@@ -224,7 +238,7 @@ Print a Tab\-completion script for a shell.
 The command did what was asked.
 .TP
 1
-\fBget\fR found no value for the key, or \fBdelete\fR was given a key the file does not have. Nothing else went wrong.
+\fBget\fR found no value for the key, \fBdelete\fR was given a key the file does not have, or \fBcheck\fR found an error (with \fB\-\-strict\fR, a warning too). Nothing else went wrong.
 .TP
 2
 An error: the file is missing, damaged or of an unsupported kind, a prefix has not been declared, or the command line is wrong. The file is left as it was.

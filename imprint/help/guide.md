@@ -851,6 +851,49 @@ where two files give the same short name, yours wins.
 A setting imprint does not know is reported, so a misspelling is not
 overlooked. imprint never changes the file itself.
 
+### Checking a file
+
+`imprint check` reads a file and prints one line for each thing that looks
+like a slip. It changes nothing, and prints nothing for a file with none.
+
+```text
+$ imprint check weather.csv
+weather.csv: dc:creater: warning: not a dc term; did you mean dc:creator?
+weather.csv: column[pressure].qudt:hasUnit: error: unit:HectoPA not a unit of quantitykind:Temperature
+weather.csv: column[wind]: error: not a column in the header
+weather.csv: dc:subject: error: not set (template dublin-core)
+```
+
+There is a line like the last one for every template field that is not set.
+
+| Found | Counts as |
+|---|---|
+| a unit that is not a unit of the quantity kind beside it | error |
+| a unit or quantity kind that is not a term at all | error |
+| a described column the header row does not have | error |
+| a template field that is not set | error |
+| a key its vocabulary does not have | warning |
+| a value that is not on its key's list | warning |
+
+A warning refuses nothing. You may store any key and any value; a warning
+only says that one of them may not be what you meant.
+
+The exit status is 0 when there is nothing or only warnings, 1 when there is
+an error, and 2 when a file could not be read. With `--strict` a warning
+gives 1 as well. Several files can be named at once.
+
+The template fields are those of the default templates and of each
+`--template NAME`; `--no-default` leaves the default ones out, and with it
+alone no template is checked.
+
+A unit is reported against its quantity kind only when that is certain. A
+kind that none of the bundled units names, such as `quantitykind:Depth`,
+cannot be checked, and nothing is said about it.
+
+The window marks the same rows as you work: `!` and an amber row for a
+warning, `!!` and a red row for an error. Select the row, or rest the mouse
+on it, to read why. Fields that are not set keep their grey rows.
+
 ## 9. Where the information is kept
 
 Each kind of file has its own place for information about itself, and imprint
@@ -959,6 +1002,7 @@ imprint column FILE NAME [FIELD=VALUE ...]   describe a column of a table
 imprint columns FILE                      the columns of a table
 imprint prefix FILE [NAME=ADDRESS ...]    list or declare prefixes
 imprint apply  FILE [--template NAME]     write a template's suggested values
+imprint check  FILE ... [--strict]        report what looks like a slip
 imprint copy   SOURCE TARGET              copy from one file to another
 imprint export FILE [--format turtle|json|lines]
 imprint terms  [PREFIX [SEARCH]]          look up vocabulary terms

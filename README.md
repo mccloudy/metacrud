@@ -45,6 +45,9 @@ imprint delete FILE KEY ...           remove keys
 imprint clear  FILE                   remove all metadata
 imprint column FILE NAME [FIELD=VALUE ...]  describe a column of a CSV or TSV table
 imprint columns FILE [--json]         the columns of a table and their descriptions
+imprint check  FILE ...               report likely slips: mistyped keys and values, a unit
+                                      that does not fit its quantity kind, a described
+                                      column the table lacks, template fields not set
 imprint prefix FILE [NAME=IRI ...]    list or declare prefixes
 imprint copy   SOURCE TARGET          copy metadata between files, any formats
 imprint export FILE --format turtle   Turtle, json or lines
@@ -78,6 +81,19 @@ dc:creator?`), and an unknown prefix is refused with the nearest known one.
 
 `set`, `add`, `delete`, `clear`, `column`, `prefix`, `apply` and `copy` accept `--backup`
 to keep the original as `FILE.bak`.
+
+**Checking.** `imprint check FILE ...` changes nothing and prints one line for
+each thing that looks like a slip, or nothing for a clean file:
+
+```
+data.csv: dc:creater: warning: not a dc term; did you mean dc:creator?
+data.csv: column[depth].qudt:hasUnit: error: unit:M not a unit of quantitykind:Mass
+```
+
+The exit status is 1 when there is an error, and with `--strict` when there
+is a warning too, so it can run in a script. Template fields are checked as
+`imprint list --template` shows them (`--template NAME`, `--no-default`). The
+window marks the same rows, `!` for a warning and `!!` for an error.
 
 ## Examples
 

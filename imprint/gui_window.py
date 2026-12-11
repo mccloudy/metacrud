@@ -8,12 +8,12 @@ from tkinter import ttk, messagebox, filedialog
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from .gui import (HEADING_ROW, HELP_BUTTONS, HELP_TITLE, MISSING_ROW, MetadataEditor, StepTimer, WINDOW_TITLE,
-                  UNSET_ROW, VALUE_LIST_LIMIT, VIEW_ENTRIES, VIEW_FORM, VIEW_OUTLINE, VIEWS,
+                  ROW_MARKS, UNSET_ROW, VALUE_LIST_LIMIT, VIEW_ENTRIES, VIEW_FORM, VIEW_OUTLINE, VIEWS,
                   KeyCompleter, filter_choices, grouped_choices, groups_start_open, key_description, listed_values,
                   picked_key, shortened)
 from .columns import COLUMN_FIELDS, ColumnField
 from .config import Config
-from .gui_columns import ColumnForm, ColumnOutline
+from .gui_columns import ColumnForm, ColumnOutline, tint_marked_rows
 from .guide import help_text
 from .keys import KeyChoice
 from .model import ImprintError
@@ -22,6 +22,8 @@ from .values import ValueChoice
 
 # Given a key as typed, the values to offer for it.
 ValuesOf = Callable[[str], List[ValueChoice]]
+# The width in pixels of the column that holds a row's mark.
+_MARK_WIDTH = 28
 
 
 
@@ -599,7 +601,7 @@ class App(tk.Tk):
         tree.bind("<Double-1>", lambda e: self.edit())
         tree.bind("<Delete>", lambda e: self.delete())
         tree.bind("<<TreeviewSelect>>", lambda e: self._describe_selected())
-        return RowTooltip(tree, self.editor.row_description)
+        return RowTooltip(tree, self.editor.row_note)
 
     def _short_changed(self) -> None:
         """Show the column views the other way, keeping what was typed."""
@@ -621,14 +623,17 @@ class App(tk.Tk):
 
     def _build_table(self) -> ttk.Frame:
         middle = ttk.Frame(self.body)
-        self.tree = ttk.Treeview(middle, columns=("key", "value"), show="headings",
+        self.tree = ttk.Treeview(middle, columns=("key", "value"), show="tree headings",
                                  selectmode="browse")
+        # The first column holds only the mark of a row a check has a finding about.
+        self.tree.column("#0", width=_MARK_WIDTH, minwidth=_MARK_WIDTH, stretch=False)
         self.tree.heading("key", text="Key")
         self.tree.heading("value", text="Value")
         self.tree.column("key", width=260, stretch=False)
         self.tree.column("value", width=460)
         self.tree.tag_configure("missing", foreground="#888")
         self.tree.tag_configure("heading", background="#e4e4e4")
+        tint_marked_rows(self.tree)
         scroll = ttk.Scrollbar(middle, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=scroll.set)
         self.tree.pack(side="left", fill="both", expand=True)
@@ -737,9 +742,9 @@ class App(tk.Tk):
         return True
 
     def _describe_selected(self) -> None:
-        """Show what the selected row's key means, for those not using the mouse."""
+        """Show what there is to say about the selected row, for those not using the mouse."""
         row = self._selected_row()
-        self.described.set(self.editor.row_description(row) if row else "")
+        self.described.set(self.editor.row_note(row) if row else "")
 
     def _refresh(self):
         for tooltip in self.tooltips:
@@ -757,17 +762,21 @@ class App(tk.Tk):
         self.tree.delete(*self.tree.get_children())
         stored = self.editor.rows()
         missing = self.editor.missing_fields()
+        marked = self.editor.row_severities()
         for number, (heading, rows) in enumerate(self.editor.sections()):
             if heading:
                 self.tree.insert("", "end", iid=HEADING_ROW + str(number), tags=("heading",),
                                  values=(heading, ""))
             for row in rows:
-                self._insert_row(row, stored, missing)
+                self._insert_row(row, stored, missing, marked.get(row, ""))
 
     def _insert_row(self, row: str, stored: List[Tuple[str, str]],
-                    missing: List[TemplateField]) -> None:
+                    missing: List[TemplateField], severity: str) -> None:
+        """Show one row; `severity` is that of a stored entry a check has a finding about."""
         if row.isdigit():
-            self.tree.insert("", "end", iid=row, values=stored[int(row)])
+            self.tree.insert("", "end", iid=row, values=stored[int(row)],
+                             text=ROW_MARKS.get(severity, ""),
+                             tags=(severity,) if severity else ())
             return
         field = missing[int(row[len(MISSING_ROW):])]
         self.tree.insert("", "end", iid=row, tags=("missing",),

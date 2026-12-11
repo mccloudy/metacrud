@@ -9,6 +9,7 @@ Public API:
     from imprint import known_keys, describe_key, complete_key, suggest_key, KeyChoice
     from imprint import completion_script
     from imprint import column_names, describe_columns, set_column_fields, COLUMN_FIELDS
+    from imprint import check, find_problems, Finding
 """
 from .model import (Metadata, Entry, ImprintError, parse_key, format_key, format_scope,
                     split_values)
@@ -22,10 +23,11 @@ from .vocabulary import (PartLicence, Term, Vocabulary, VocabularySource, find_t
 from .guide import example_files, help_text, help_topics, write_examples
 from .keys import KeyChoice, complete_key, describe_key, known_keys, suggest_key
 from .completion import completion_script
-from .values import ValueChoice, matching_values, value_choices
+from .values import ValueChoice, matching_values, unit_fits_kind, value_choices
 from .columns import (COLUMN_FIELDS, ColumnDescription, ColumnField, ColumnProperty,
                       column_fields, column_names, column_note, column_notes, describe_columns,
                       is_table, set_column_fields)
+from .checks import Finding, check, find_problems
 
 __version__ = "1.2.0"
 __all__ = [
@@ -40,11 +42,12 @@ __all__ = [
     "help_text", "help_topics", "example_files", "write_examples",
     "KeyChoice", "complete_key", "describe_key", "known_keys", "suggest_key",
     "completion_script",
-    "ValueChoice", "matching_values", "value_choices",
+    "ValueChoice", "matching_values", "unit_fits_kind", "value_choices",
     "COLUMN_FIELDS", "ColumnDescription", "ColumnField", "ColumnProperty", "column_fields",
     "column_names",
     "column_note",
     "column_notes",
     "describe_columns", "is_table", "set_column_fields",
+    "Finding", "check", "find_problems",
     "__version__",
 ]

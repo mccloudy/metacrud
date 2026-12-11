@@ -18,6 +18,7 @@ The application code. Standard library only.
 | `help/` | Those texts: `guide.md`, `examples.md`, `starter.template` |
 | `example/` | The example set: a commented `imprint.conf`, a template, and a vocabulary with its `vocabulary.conf` |
 | `columns.py` | Columns of a CSV or TSV table: reading the header row, and describing a column by short field names (four built in; the configuration can add and remove them) or any full key |
+| `checks.py` | Checking a file for likely slips (`imprint check` and the marks in the window): unknown keys, values on no list, units that do not fit their quantity kind, columns not in the header, template fields not set |
 | `values.py` | Known values: the units, quantity kinds, data types and document types a key takes, and searching them |
 | `keys.py` | Known keys: the ones to offer, what each means, completing a half-typed key, and the likely intended key for a near miss |
 | `manpage.py` | The Linux manual pages `imprint(1)`, `imprint-guide(7)` and `imprint-examples(7)`, generated from the command-line parser and the help documents |
