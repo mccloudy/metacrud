@@ -22,9 +22,9 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Dict, List
+from typing import Dict, Iterable, List
 
-from .model import Metadata, FM_NS, FM_PREFIX, KNOWN_PREFIXES
+from .model import Entry, Metadata, FM_NS, FM_PREFIX, KNOWN_PREFIXES
 
 _CURIE = re.compile(r"^([A-Za-z_][A-Za-z0-9_.\-]*):([A-Za-z0-9_][A-Za-z0-9_.\-]*)$")
 _IRI = re.compile(r"^[A-Za-z][A-Za-z0-9+.\-]*://[^\s<>\"{}|\\^`]+$")
@@ -71,6 +71,14 @@ def _object(value: str, prefixes: Dict[str, str]) -> str:
     return _literal(value)
 
 
+def _predicate_objects(entries: Iterable[Entry], prefixes: Dict[str, str]) -> List[str]:
+    """One 'key value, value' statement for each key among the entries, in first-seen order."""
+    grouped: Dict[str, List[str]] = {}
+    for e in entries:
+        grouped.setdefault(e.key, []).append(_object(e.value, prefixes))
+    return ["%s %s" % (k, ", ".join(v)) for k, v in grouped.items()]
+
+
 def to_turtle(md: Metadata) -> str:
     prefixes = dict(md.used_prefixes())
     scoped = [e for e in md.entries if e.scope is not None]
@@ -84,20 +92,14 @@ def to_turtle(md: Metadata) -> str:
     out: List[str] = ["@prefix %s: <%s> ." % (p, iri) for p, iri in prefixes.items()]
     out.append("")
 
-    def pred_objs(entries) -> List[str]:
-        grouped: Dict[str, List[str]] = {}
-        for e in entries:
-            grouped.setdefault(e.key, []).append(_object(e.value, prefixes))
-        return ["%s %s" % (k, ", ".join(v)) for k, v in grouped.items()]
-
-    statements = pred_objs([e for e in md.entries if e.scope is None])
+    statements = _predicate_objects([e for e in md.entries if e.scope is None], prefixes)
 
     scopes: Dict[tuple, list] = {}
     for e in scoped:
         scopes.setdefault(e.scope, []).append(e)
     columns, parts = [], []
     for (stype, sname), entries in scopes.items():
-        inner = pred_objs(entries)
+        inner = _predicate_objects(entries, prefixes)
         if stype == "column":
             body = " ;\n        ".join(["csvw:name %s" % _literal(sname)] + inner)
             columns.append("[ %s ]" % body)
