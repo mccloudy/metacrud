@@ -42,7 +42,7 @@ import re
 from typing import Dict, List, Optional, Tuple
 
 from ..model import Metadata, ImprintError, LEGACY_NAME
-from ..registry import Handler, register
+from ..registry import Handler, register, register_handler
 
 BLOCK_VERSION = "1.0"
 _START_RE = re.compile(r"^---(?:imprint|%s) [0-9][0-9.]*---\s*$" % LEGACY_NAME)
@@ -118,6 +118,11 @@ class _Located:
         self.lines: Optional[List[str]] = None         # its key = value lines
 
 
+def _line_text(lines: List[_Line], k: int) -> str:
+    """The text of line k, or '' when the file has no such line."""
+    return lines[k].text if k < len(lines) else ""
+
+
 class CommentBlockHandler(Handler):
     """Shared implementation; subclasses choose the comment syntax and placement rules."""
 
@@ -133,38 +138,34 @@ class CommentBlockHandler(Handler):
     def _preamble_lines(self, lines: List[_Line]) -> int:
         """Number of leading lines that must stay above the block."""
         i = 0
-
-        def text(k: int) -> str:
-            return lines[k].text if k < len(lines) else ""
-
         for rule in self.preamble:
             if rule == "shebang":
-                if i == 0 and text(0).startswith("#!") and not text(0).startswith("#!["):
+                if i == 0 and _line_text(lines, 0).startswith("#!") and not _line_text(lines, 0).startswith("#!["):
                     i = 1
             elif rule == "coding":
-                if i < 2 and _CODING_RE.match(text(i)):
+                if i < 2 and _CODING_RE.match(_line_text(lines, i)):
                     i += 1
             elif rule == "hashlang":
-                if text(i).startswith("#lang"):
+                if _line_text(lines, i).startswith("#lang"):
                     i += 1
             elif rule == "php":
-                if text(i).strip() == "<?php":
+                if _line_text(lines, i).strip() == "<?php":
                     i += 1
                 else:
                     raise ImprintError(
                         "this PHP file does not begin with a '<?php' line of its own, "
                         "so there is no safe place for a comment block")
             elif rule == "xmldecl":
-                if text(i).startswith("<?xml") and "?>" in text(i):
+                if _line_text(lines, i).startswith("<?xml") and "?>" in _line_text(lines, i):
                     i += 1
             elif rule == "doctype":
-                if text(i).lstrip().lower().startswith("<!doctype") and ">" in text(i):
+                if _line_text(lines, i).lstrip().lower().startswith("<!doctype") and ">" in _line_text(lines, i):
                     i += 1
             elif rule == "charset":
-                if text(i).startswith("@charset"):
+                if _line_text(lines, i).startswith("@charset"):
                     i += 1
             elif rule == "frontmatter":
-                fence = text(0).rstrip()
+                fence = _line_text(lines, 0).rstrip()
                 if i == 0 and fence in ("---", "+++"):
                     closers = (fence, "...") if fence == "---" else (fence,)
                     for k in range(1, len(lines)):
@@ -332,22 +333,39 @@ BLOCK_FAMILIES = [
     ("code-ml", "OCaml and Standard ML", ("(* ", " *)"), ".ml .mli .sml", ()),
 ]
 
-HASH_HANDLER = None
 
-for _name, _desc, _marker, _exts, _files, _pre in LINE_FAMILIES:
-    _cls = register(type("Line_" + _name.replace("-", "_"), (CommentBlockHandler,), {
-        "name": _name, "description": _desc, "comment": _marker,
-        "extensions": tuple(_exts.split()), "filenames": tuple(_files.split()),
-        "preamble": _pre, "search_lines": 200, "blank_after": True,
-        "storage": "'%s' comment block at the top of the file" % _marker.strip(),
-    }))
-    if _name == "code-hash":
-        HASH_HANDLER = _cls
 
-for _name, _desc, _pair, _exts, _pre in BLOCK_FAMILIES:
-    register(type("Block_" + _name.replace("-", "_"), (CommentBlockHandler,), {
-        "name": _name, "description": _desc, "block": _pair,
-        "extensions": tuple(_exts.split()), "preamble": _pre,
-        "search_lines": 200, "blank_after": True,
-        "storage": "%s ... %s comment block at the top of the file" % (_pair[0].strip(), _pair[1].strip()),
-    }))
+class CommentStyleHandler(CommentBlockHandler):
+    """The handler of one comment style: a row of LINE_FAMILIES or BLOCK_FAMILIES."""
+
+    search_lines = 200
+    blank_after = True
+
+    def __init__(self, name: str, description: str, extensions: str, preamble: Tuple[str, ...],
+                 comment: str = "", block: Optional[Tuple[str, str]] = None,
+                 filenames: str = "") -> None:
+        self.name = name
+        self.description = description
+        self.extensions = tuple(extensions.split())
+        self.filenames = tuple(filenames.split())
+        self.preamble = preamble
+        if block:
+            self.block = block
+            self.storage = ("%s ... %s comment block at the top of the file"
+                            % (block[0].strip(), block[1].strip()))
+        else:
+            self.comment = comment
+            self.storage = "'%s' comment block at the top of the file" % comment.strip()
+
+
+def _register_families() -> None:
+    """Register a handler for each comment style in the two tables."""
+    for name, description, marker, extensions, filenames, preamble in LINE_FAMILIES:
+        register_handler(CommentStyleHandler(name, description, extensions, preamble,
+                                             comment=marker, filenames=filenames))
+    for name, description, pair, extensions, preamble in BLOCK_FAMILIES:
+        register_handler(CommentStyleHandler(name, description, extensions, preamble,
+                                             block=pair))
+
+
+_register_families()

@@ -527,9 +527,10 @@ def cmd_config(args) -> int:
 
 
 def cmd_formats(args) -> int:
-    for cls in supported_formats():
-        print("%-8s %-44s %s" % (cls.name, cls.description, " ".join(cls.extensions)))
-        print("%-8s   stored as: %s" % ("", cls.storage))
+    for handler in supported_formats():
+        print("%-8s %-44s %s" % (handler.name, handler.description,
+                                 " ".join(handler.extensions)))
+        print("%-8s   stored as: %s" % ("", handler.storage))
     return 0
 
 
