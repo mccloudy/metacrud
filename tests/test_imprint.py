@@ -1,3 +1,17 @@
+# Copyright 2026 John A. McCloud
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
 """Test suite.  Standard library only:
 
     python -m unittest discover -s tests -v
@@ -2665,6 +2679,13 @@ class VocabularyTests(Base):
         code, _, err = self.run_cli("terms", "acme")
         self.assertEqual(code, 2)
         self.assertIn("no vocabulary 'acme'", err)
+
+    def test_single_file_build_carries_the_licence_and_the_notice(self):
+        target = build.build(os.path.join(self.dir, "out", "imprint.pyz"))
+        with zipfile.ZipFile(target) as archive:
+            for name in ("LICENSE", "NOTICE"):
+                with self.subTest(name=name):
+                    self.assertEqual(archive.read(name), rb(os.path.join(ROOT, name)))
 
     def test_single_file_build_carries_the_vocabularies(self):
         target = build.build(os.path.join(self.dir, "out", "imprint.pyz"))
@@ -5873,6 +5894,77 @@ class WindowLogicTests(Base):
         app.update()
         self.assertNotIn("warning", [tag for row in self.stored_rows(app)
                                      for tag in app.tree.item(row, "tags")])
+
+
+# The notice every source file begins with: the one the Apache License gives
+# for the purpose, with the year and the owner's name.
+SOURCE_NOTICE = """\
+Copyright 2026 John A. McCloud
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+"""
+
+
+class SourceNoticeTests(unittest.TestCase):
+    """Every source file begins with the copyright and licence notice."""
+
+    FOLDERS = ("imprint", "integration", "tests", "tools")
+    SUFFIXES = (".py", ".sh", ".ps1", ".bash")
+    # Files that are source whatever their name: the zsh completion script.
+    NAMES = ("_imprint",)
+    # Folders of sample files, which are data, and of compiled files.
+    NOT_SOURCE = ("fixtures", "__pycache__")
+    # A first line the system reads, which the notice has to come after.
+    FIRST_LINES = ("#!", "#compdef")
+
+    def source_files(self):
+        found = [os.path.join(ROOT, "build.py")]
+        for folder in self.FOLDERS:
+            for where, folders, names in os.walk(os.path.join(ROOT, folder)):
+                folders[:] = [name for name in folders if name not in self.NOT_SOURCE]
+                found.extend(os.path.join(where, name) for name in names
+                             if name.endswith(self.SUFFIXES) or name in self.NAMES)
+        return sorted(found)
+
+    # The SHA-256 of the licence as the Apache Software Foundation publishes it
+    # (https://www.apache.org/licenses/LICENSE-2.0.txt).
+    LICENCE_SHA256 = "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    # The credit everyone who passes imprint on, changed or not, has to carry.
+    NOTICE = (
+        "imprint - Embed key-value metadata inside files so it travels with them\n"
+        "Copyright 2026 John A. McCloud\n"
+        "\n"
+        "This product includes or is based on the imprint software by John A. McCloud\n"
+        "(https://github.com/mccloudy/imprint).\n"
+    )
+
+    def test_licence_file_is_the_licence_and_nothing_else(self):
+        self.assertEqual(sha(os.path.join(ROOT, "LICENSE")), self.LICENCE_SHA256)
+
+    def test_notice_file_gives_the_credit(self):
+        self.assertEqual(rb(os.path.join(ROOT, "NOTICE")), self.NOTICE.encode("ascii"))
+
+    def test_every_source_file_begins_with_the_notice(self):
+        wanted = [("# " + line).rstrip() for line in SOURCE_NOTICE.splitlines()] + [""]
+        files = self.source_files()
+        self.assertGreater(len(files), 40)
+        for path in files:
+            with self.subTest(file=os.path.relpath(path, ROOT)):
+                with open(path, encoding="utf-8", newline="") as handle:
+                    lines = handle.read().split("\n")
+                if lines[0].startswith(self.FIRST_LINES):
+                    lines = lines[1:]
+                self.assertEqual(lines[:len(wanted)], wanted)
 
 
 class IndependentParserTests(Base):

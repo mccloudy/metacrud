@@ -471,6 +471,33 @@ unzip -p report.docx docProps/core.xml docProps/custom.xml
 | `docs/examples/` | The files the worked examples act on, before and after ([README](docs/examples/README.md)) |
 | `tools/` | Development scripts: `build_vocabularies.py` regenerates the bundled vocabulary indexes |
 
+## License
+
+Copyright 2026 John A. McCloud.
+
+imprint is licensed under the Apache License, Version 2.0; the file `LICENSE`
+holds its full text, unaltered. It comes with no warranty.
+
+Anyone who passes imprint on, changed or unchanged, or builds on it, must
+keep the copyright notices in the source files and carry the credit in the
+file `NOTICE`:
+
+```
+This product includes or is based on the imprint software by John A. McCloud
+(https://github.com/mccloudy/imprint).
+```
+
+The license requires that credit to be readable in at least one of these
+places:
+
+- a `NOTICE` text file distributed with the work;
+- the source or the documentation, if those are provided with the work;
+- a display the work generates, such as an "About" box, where such notices
+  normally appear.
+
+Both files are also inside `dist/imprint.pyz`. The bundled vocabularies keep
+their own licenses, listed under "Looking up terms" above.
+
 ## Tests
 
 ```
