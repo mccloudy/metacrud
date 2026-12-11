@@ -509,6 +509,18 @@ def _info_values(md: Metadata) -> Dict[str, Optional[str]]:
     return out
 
 
+class _ObjectNumbers:
+    """Hands out object numbers for an update; `size` is the trailer's Size so far."""
+
+    def __init__(self, size: int) -> None:
+        self.size = size
+
+    def take(self) -> int:
+        """The next unused object number."""
+        self.size += 1
+        return self.size - 1
+
+
 @register
 class PdfHandler(Handler):
     name = "pdf"
@@ -547,13 +559,8 @@ class PdfHandler(Handler):
         size = doc.trailer.get("Size")
         if not isinstance(size, int):
             raise Unsupported("trailer has no size")
-        size = max(size, max(doc.xref) + 1 if doc.xref else 0)
+        numbers = _ObjectNumbers(max(size, max(doc.xref) + 1 if doc.xref else 0))
         objects: List[Tuple[int, int, bytes]] = []  # (number, generation, body)
-
-        def new_number() -> int:
-            nonlocal size
-            size += 1
-            return size - 1
 
         # 1. Metadata stream and catalog.
         if packet is not None:
@@ -562,7 +569,7 @@ class PdfHandler(Handler):
             else:
                 rewrite_catalog = meta_num is None
                 if meta_num is None:
-                    meta_num, meta_gen = new_number(), 0
+                    meta_num, meta_gen = numbers.take(), 0
                 body = (b"<</Type/Metadata/Subtype/XML/Length %d>>\nstream\n" % len(packet)
                         + packet + b"\nendstream")
                 objects.append((meta_num, meta_gen, body))
@@ -580,7 +587,7 @@ class PdfHandler(Handler):
             changes = {f: (encode_text(v) if v else None) for f, v in wanted.items()}
             if info is None:
                 info = PdfDict()
-                info_num, info_gen = new_number(), 0
+                info_num, info_gen = numbers.take(), 0
             objects.append((info_num, info_gen, self._dict_with(info, changes)))
             info_ref_raw = b"%d %d R" % (info_num, info_gen)
 
@@ -604,7 +611,7 @@ class PdfHandler(Handler):
         trailer_items.append(b"/Prev %d" % doc.startxref)
 
         if doc.uses_xref_stream:
-            xref_num = new_number()
+            xref_num = numbers.take()
             xref_offset = len(out)
             offsets[xref_num] = (xref_offset, 0)
             width = 4 if xref_offset < 2 ** 32 else 8
@@ -612,7 +619,7 @@ class PdfHandler(Handler):
             rows = b"".join(b"\x01" + offsets[n][0].to_bytes(width, "big")
                             + offsets[n][1].to_bytes(2, "big") for n in nums)
             index = b" ".join(b"%d %d" % (first, count) for first, count in _runs(nums))
-            out += (b"%d 0 obj\n<</Type/XRef/Size %d/W[1 %d 2]/Index[%s]" % (xref_num, size, width, index)
+            out += (b"%d 0 obj\n<</Type/XRef/Size %d/W[1 %d 2]/Index[%s]" % (xref_num, numbers.size, width, index)
                     + b"".join(trailer_items) + b"/Length %d>>\nstream\n" % len(rows)
                     + rows + b"\nendstream\nendobj\n")
         else:
@@ -623,7 +630,7 @@ class PdfHandler(Handler):
                 out += b"%d %d\n" % (first, count)
                 for n in range(first, first + count):
                     out += b"%010d %05d n \n" % offsets[n]
-            out += b"trailer\n<</Size %d" % size + b"".join(trailer_items) + b">>\n"
+            out += b"trailer\n<</Size %d" % numbers.size + b"".join(trailer_items) + b">>\n"
         out += b"startxref\n%d\n%%%%EOF\n" % xref_offset
         return bytes(out)
 
