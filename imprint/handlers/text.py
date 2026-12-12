@@ -135,6 +135,22 @@ def _strip_marker(text: str, marker: str) -> Optional[str]:
     return None
 
 
+def _drawer_lines(lines: List[_Line]) -> int:
+    """How many lines the property drawer of a whole Org file takes, with
+    the comment lines Org allows above it; 0 when the file has none.  Org
+    takes the drawer for the file's own only when nothing but comments is
+    above it, not even an empty line."""
+    first = 0
+    while _strip_marker(_line_text(lines, first), "# ") is not None:
+        first += 1
+    if _line_text(lines, first).strip().upper() != ":PROPERTIES:":
+        return 0
+    for k in range(first + 1, len(lines)):
+        if lines[k].text.strip().upper() == ":END:":
+            return k + 1
+    return 0
+
+
 def _line_text(lines: List[_Line], k: int) -> str:
     """The text of line k, or '' when the file has no such line."""
     return lines[k].text if k < len(lines) else ""
@@ -183,6 +199,8 @@ class CommentBlockHandler(Handler):
             elif rule == "charset":
                 if _line_text(lines, i).startswith("@charset"):
                     i += 1
+            elif rule == "drawer":
+                i = max(i, _drawer_lines(lines))
             elif rule == "frontmatter":
                 fence = _line_text(lines, 0).rstrip()
                 if i == 0 and fence in ("---", "+++"):
@@ -344,7 +362,7 @@ LINE_FAMILIES = [
     ("code-rem", "Windows batch files", "@REM ", ".bat .cmd", "", ()),
     ("code-bang", "Fortran (free form)", "! ", ".f90 .f95 .f03 .f08", "", ()),
     ("asciidoc", "AsciiDoc", "// ", ".adoc .asciidoc", "", ()),
-    ("org", "Org", "# ", ".org", "", ()),
+    ("org", "Org", "# ", ".org", "", ("drawer",)),
 ]
 
 # name, description, (open, close), what ends the comment when that is not

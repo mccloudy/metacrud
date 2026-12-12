@@ -99,7 +99,8 @@ Most formats fit one of three cases:
 - **Text with comments.** Add the extension to a row of `LINE_FAMILIES`,
   `BLOCK_FAMILIES` or `CONTINUED_FAMILIES` (a marker and indented lines
   under it) in `text.py`, or add a row for a new comment syntax. If
-  something must stay above the block (as `#!` lines do), add a rule to
+  something must stay above the block (as `#!` lines and the property drawer
+  of an Org file do), add a rule to
   `_preamble_lines`.
 - **The format has its own name and value store.** Map it to and from
   `Metadata` directly, as `ooxml.py` and `odf.py` do, using the same prefix

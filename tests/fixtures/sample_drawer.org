@@ -1,0 +1,9 @@
+:PROPERTIES:
+:ID:       1f3c9d2e-aaaa-bbbb-cccc-0123456789ab
+:CATEGORY: notes
+:END:
+#+TITLE: Roam note
+#+AUTHOR: Jane Doe
+
+* Heading
+Some /text/ with unicode: café ☃
