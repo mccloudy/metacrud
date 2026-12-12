@@ -34,6 +34,13 @@ how to change it without disturbing anything else.
 | `text.py` | XML, XHTML | The same block in a `<?imprint ... ?>` processing instruction |
 | `encoding.py` | (no format) | How a text file is encoded: byte-order mark, XML declaration |
 
+Two limits that come with the slots chosen. CSV has no comment syntax of
+its own: the block is `#` lines above the header row, which a reader has to
+be told to skip (`commentPrefix` in CSV on the Web, `comment="#"` in
+pandas); Python's `csv` module returns them as rows. The picture handlers
+read and write the XMP packet only: EXIF, IPTC and PNG text chunks are
+copied byte for byte, neither read nor kept in step with it.
+
 ## The contract
 
 A handler subclasses `registry.Handler` and provides:

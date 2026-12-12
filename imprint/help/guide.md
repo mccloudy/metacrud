@@ -976,9 +976,19 @@ In the file itself those lines sit between `---imprint 1.0---` and
 `---end---`, each behind the comment mark (`#` in Python and CSV). The block
 goes below a first line that has to stay first, such as
 `#!/usr/bin/env python3`. This block is imprint's own convention, not a
-standard: other programs will treat it as ordinary comments. In a CSV file
-the block sits above the header row, and a program reading the file must be
-told to skip lines starting with `#`.
+standard: other programs will treat it as ordinary comments.
+
+In a CSV file the block sits above the header row. CSV itself has no
+comments, so a program reading the file must be told to skip lines starting
+with `#`, or it takes the block for rows of data. Most can be told: CSV on
+the Web calls it `commentPrefix`, pandas `comment="#"`, R `comment.char`.
+Python's own `csv` module and most spreadsheet programs cannot, and show
+the block as the first rows.
+
+A picture keeps this information as XMP and nowhere else. What a camera or
+another program wrote elsewhere in the file (EXIF, IPTC, a PNG's text
+chunks) is left as it is; imprint does not show it and does not change it
+to match.
 
 A PDF is changed by adding to its end, which is how the format is meant to
 be edited: the pages are never rewritten. Each change would stay in the
