@@ -921,7 +921,7 @@ uses that place, so other programs see it too.
 |---|---|
 | Photos and images (`.jpg`, `.png`, `.gif`, `.webp`, `.tif`, `.svg`) | An XMP packet, the standard used by cameras and photo software |
 | Sound and video (`.mp3`, `.wav`, `.avi`) | An XMP packet; players show their own tags, not this |
-| FLAC sound (`.flac`) | Its tags: the title, creators and description as `TITLE`, `ARTIST` and `DESCRIPTION`, which players show, everything else in one tag named `IMPRINT` |
+| FLAC and Ogg sound (`.flac`, `.ogg`, `.opus`) | Its tags: the title, creators and description as `TITLE`, `ARTIST` and `DESCRIPTION`, which players show, everything else in one tag named `IMPRINT` |
 | PDF | The document's XMP metadata, with title, author, subject and keywords also in the PDF's own fields |
 | Word, Excel, PowerPoint | The document properties, as shown under File > Info |
 | OpenDocument (`.odt`, `.ods`, `.odp`), as LibreOffice saves | The document properties, as shown under File > Properties |

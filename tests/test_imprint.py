@@ -68,6 +68,7 @@ from imprint.handlers import ziparchive as zip_mod    # noqa: E402
 from imprint.handlers import riff as riff_mod    # noqa: E402
 from imprint.handlers import mp3 as mp3_mod      # noqa: E402
 from imprint.handlers import flac as flac_mod    # noqa: E402
+from imprint.handlers import ogg as ogg_mod      # noqa: E402
 from imprint.handlers import vorbiscomment      # noqa: E402
 from imprint.model import KNOWN_PREFIXES         # noqa: E402
 from imprint import completion, keys, manpage     # noqa: E402
@@ -87,7 +88,7 @@ ALL = ["sample.txt", "sample.csv", "sample.png", "sample.jpg", "sample_exif.jpg"
        "sample.zip", "sample_comment.zip",
        "sample.wav", "sample_8bit.wav", "sample_info.wav", "sample.avi",
        "sample.mp3", "sample_id3v23.mp3", "sample_id3v24.mp3", "sample_padded.mp3",
-       "sample.flac", "sample_bare.flac"]
+       "sample.flac", "sample_bare.flac", "sample.ogg", "sample.opus"]
 
 # Signed with a certificate made for the purpose (tests/make_signed_fixtures.py):
 # as it was, and after two metadata updates that the signature therefore covers.
@@ -396,7 +397,8 @@ class CrudTests(Base):
                      "sample.zip", "sample_comment.zip",
                      "sample.wav", "sample_info.wav", "sample.avi",
                      "sample.mp3", "sample_id3v23.mp3", "sample_id3v24.mp3",
-                     "sample_padded.mp3", "sample.flac", "sample_bare.flac"] + TEXT_FAMILY:
+                     "sample_padded.mp3", "sample.flac", "sample_bare.flac",
+                     "sample.ogg", "sample.opus"] + TEXT_FAMILY:
             with self.subTest(file=name):
                 path = self.copy(name)
                 original = sha(path)
@@ -910,7 +912,7 @@ class SafetyTests(Base):
     def test_truncated_files_refused(self):
         for name in ("sample.png", "sample.jpg", "sample.gif", "sample.webp", "sample.tif",
                      "sample.docx", "sample.odt", "sample.zip", "sample.wav", "sample.avi",
-                     "sample.flac"):
+                     "sample.flac", "sample.ogg"):
             path = self.copy(name)
             data = rb(path)
             # A JPEG or TIFF cut inside its image data still has an intact header or
@@ -3422,6 +3424,102 @@ class FlacTests(Base):
             imprint.write(path, md)
         self.assertIn("too large for a FLAC file", str(caught.exception))
         self.assertEqual(rb(path), original)
+
+
+class OggTests(Base):
+    """Ogg Vorbis and Opus: the comment packet rewritten, the sound's packets untouched."""
+
+    SAMPLES = ("sample.ogg", "sample_tags.ogg", "sample.opus")
+
+    def assert_sound_pages(self, path):
+        """Every page is numbered in turn and carries the checksum of its content."""
+        pages = ogg_mod.parse_pages(rb(path))
+        self.assertEqual([page.sequence for page in pages], list(range(len(pages))))
+        for page in pages:
+            blank = page.raw[:22] + b"\x00\x00\x00\x00" + page.raw[26:]
+            self.assertEqual(struct.unpack("<I", page.raw[22:26])[0], ogg_mod.checksum(blank))
+        return pages
+
+    def test_the_checksum_is_ogg_s_own(self):
+        for name in self.SAMPLES:
+            with self.subTest(file=name):
+                self.assert_sound_pages(os.path.join(FIXTURES, name))
+
+    def test_only_the_header_pages_change(self):
+        for name in self.SAMPLES:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                before = ogg_mod.Stream(rb(path))
+                self.fill(path)
+                after = ogg_mod.Stream(rb(path))
+                self.assertEqual(after.first.raw, before.first.raw)
+                self.assertEqual([page.raw for page in after.sound],
+                                 [page.raw for page in before.sound])
+                self.assertEqual(after.packets[1:], before.packets[1:])
+                self.assertEqual(after.comments()[0], before.comments()[0])
+                self.assertEqual(after.comments()[2], before.comments()[2])
+                self.assert_sound_pages(path)
+
+    def test_a_header_that_needs_more_pages_renumbers_the_rest(self):
+        for name in ("sample.ogg", "sample.opus"):
+            with self.subTest(file=name):
+                path = self.copy(name)
+                original = rb(path)
+                before = ogg_mod.Stream(original)
+                md = imprint.read(path)
+                md.set("imprint:long", ["y" * 200000])
+                imprint.write(path, md)
+                after = ogg_mod.Stream(rb(path))
+                self.assertGreater(len(after.header_pages), len(before.header_pages) + 2)
+                self.assertEqual([(page.lacing, page.body) for page in after.sound],
+                                 [(page.lacing, page.body) for page in before.sound])
+                self.assertNotEqual(after.sound[0].sequence, before.sound[0].sequence)
+                pages = self.assert_sound_pages(path)
+                self.assertEqual(pages[1].flags & 0x01, 0)
+                self.assertEqual(pages[2].flags & 0x01, 0x01)
+                self.assertEqual(imprint.read(path).get("imprint:long"), ["y" * 200000])
+                imprint.write(path, Metadata())
+                self.assertEqual(rb(path), original)
+
+    def test_tags_already_there_are_the_title_and_creator(self):
+        path = self.copy("sample_tags.ogg")
+        original = rb(path)
+        md = imprint.read(path)
+        self.assertEqual([(entry.key, entry.value) for entry in md.entries],
+                         [("dc:title", "Tone"), ("dc:creator", "oggenc")])
+        imprint.write(path, md)
+        self.assertEqual(rb(path), original)
+        md.set("imprint:station", ["R-17"])
+        imprint.write(path, md)
+        comments = ogg_mod.Stream(rb(path)).comments()[1]
+        self.assertEqual(comments[-1],
+                         b"IMPRINT=@prefix imprint = urn:imprint:1.0/\nimprint:station = R-17")
+        self.assertEqual(comments[:-1], ogg_mod.Stream(original).comments()[1])
+        md.delete("imprint:station")
+        imprint.write(path, md)
+        self.assertEqual(rb(path), original)
+
+    def test_files_not_handled_are_refused(self):
+        vorbis = rb(os.path.join(FIXTURES, "sample.ogg"))
+        opus = rb(os.path.join(FIXTURES, "sample.opus"))
+        pages = ogg_mod.parse_pages(vorbis)
+        cases = {"two streams": vorbis + opus,
+                 "another codec": vorbis.replace(b"\x01vorbis", b"\x80theora"),
+                 "cut in a page": vorbis[:len(vorbis) - 20],
+                 "cut after the first page": pages[0].raw,
+                 "bytes that are no page": vorbis + b"TAG" + b"\x00" * 125,
+                 "comments cut short": vorbis}
+        at = vorbis.index(b"\x03vorbis") + 7
+        cases["comments cut short"] = vorbis[:at] + b"\xff\xff\xff\x7f" + vorbis[at + 4:]
+        for what, content in cases.items():
+            with self.subTest(what):
+                path = os.path.join(self.dir, "odd.ogg")
+                wb(path, content)
+                for command in (("list", path), ("set", path, "title=x")):
+                    code, out, err = self.run_cli(*command)
+                    self.assertEqual((code, out), (2, ""))
+                    self.assertTrue(err.startswith("imprint: Ogg "), err)
+                self.assertEqual(rb(path), content)
 
 
 class ZipTests(Base):
@@ -9287,6 +9385,82 @@ class IndependentParserTests(Base):
                 md = imprint.read(path)
                 self.assertEqual(md.get("imprint:project"), ["Apollo"])
                 self.assertEqual(md.get("qudt:hasUnit", ("column", "air_temp")), ["unit:DEG_C"])
+
+    def ogginfo(self, path):
+        """What ogginfo finds wrong with a file, and the comments it shows."""
+        result = subprocess.run(["ogginfo", path], capture_output=True)
+        lines = result.stdout.decode("utf-8", "replace").splitlines()
+        wrong = [line for line in lines if "WARNING" in line.upper() or "ERROR" in line.upper()]
+        return result.returncode, wrong, [line.strip() for line in lines]
+
+    def test_ogg_with_ogginfo(self):
+        if not shutil.which("ogginfo"):
+            self.skipTest("ogginfo not installed")
+        for name in OggTests.SAMPLES:
+            for extra in ("", "y" * 200000):
+                with self.subTest(name, long=bool(extra)):
+                    path = self.copy(name)
+                    before = self.ogginfo(path)
+                    md = self.fill(path)
+                    md.set("imprint:extra", [extra])
+                    imprint.write(path, md)
+                    code, wrong, lines = self.ogginfo(path)
+                    self.assertEqual((code, wrong), before[:2])
+                    self.assertIn(("TITLE=" + TRICKY[0][1][0]).upper(),
+                                  [line.upper() for line in lines])
+                    self.assertEqual([line for line in lines if line.startswith("Playback")],
+                                     [line for line in before[2] if line.startswith("Playback")])
+
+    def test_ogg_decodes_the_same_with_ffmpeg(self):
+        ffmpeg = ffmpeg_program()
+        if not ffmpeg:
+            self.skipTest("ffmpeg not installed")
+        for name in OggTests.SAMPLES:
+            for extra in ("", "y" * 200000):
+                with self.subTest(name, long=bool(extra)):
+                    path = self.copy(name)
+                    before = self.decoded(ffmpeg, path)
+                    self.assertIn(b"\n0, ", before)
+                    md = self.fill(path)
+                    md.set("imprint:extra", [extra])
+                    imprint.write(path, md)
+                    self.assertEqual(self.decoded(ffmpeg, path), before)
+
+    def test_ogg_with_mutagen(self):
+        if not have("mutagen"):
+            self.skipTest("mutagen not installed")
+        from mutagen import File
+        for name in OggTests.SAMPLES:
+            with self.subTest(name):
+                path = self.copy(name)
+                before = File(path)
+                self.fill(path)
+                after = File(path)
+                self.assertEqual(after.info.length, before.info.length)
+                self.assertEqual(after["title"], [TRICKY[0][1][0]])
+                self.assertEqual(after["artist"], ["Jane Doe", "Bob Roe"])
+                self.assertEqual(after.get("album"), before.get("album"))
+                # A tagger that saves the file again keeps every value.
+                after["genre"] = "Test"
+                after.save()
+                md = imprint.read(path)
+                self.assertEqual(md.get("imprint:project"), ["Apollo"])
+                self.assertEqual(md.get("qudt:hasUnit", ("column", "air_temp")), ["unit:DEG_C"])
+
+    def test_ogg_tagged_by_vorbiscomment_is_read_and_changed(self):
+        if not shutil.which("vorbiscomment"):
+            self.skipTest("vorbiscomment not installed")
+        path = self.copy("sample.ogg")
+        self.fill(path)
+        subprocess.run(["vorbiscomment", "-a", "-t", "GENRE=Test", path], check=True)
+        md = imprint.read(path)
+        self.assertEqual(md.get("imprint:project"), ["Apollo"])
+        md.set("dc:title", ["By imprint"])
+        imprint.write(path, md)
+        listed = subprocess.run(["vorbiscomment", "-l", path], capture_output=True)
+        shown = listed.stdout.decode("utf-8").splitlines()
+        self.assertIn("TITLE=By imprint", shown)
+        self.assertIn("GENRE=Test", shown)
 
     def test_zip_with_unzip_and_zip(self):
         if not shutil.which("unzip") or not shutil.which("zip"):
