@@ -88,7 +88,8 @@ TEXT_FAMILY = ["sample.py", "sample.sh", "sample_script", "sample.c", "sample.go
                "sample.php", "sample.rs", "Sample.java", "sample.rb", "sample.pl", "sample.sql",
                "sample.rkt", "sample.bat", "sample.md", "sample_plain.md", "sample.html",
                "sample.css", "sample.ml", "sample.tex", "sample.f90", "sample.vb", "sample.ini",
-               "Makefile", "sample.yaml", "sample.toml"]
+               "Makefile", "sample.yaml", "sample.toml",
+               "sample.rst", "sample.mdx", "sample.adoc", "sample.org"]
 ALL += TEXT_FAMILY
 
 TRICKY = [
@@ -528,6 +529,7 @@ class SourceAndMarkdownTests(Base):
         "sample.php": ["<?php"],
         "sample.rkt": ["#lang racket"],
         "sample.md": ["---", "title: Front matter title", "tags: [a, b]", "---"],
+        "sample.mdx": ["---", "title: Front matter title", "---"],
         "sample.html": ["<!DOCTYPE html>"],
         "sample.css": ['@charset "UTF-8";'],
     }
@@ -641,6 +643,85 @@ class SourceAndMarkdownTests(Base):
             comments = re.findall(r"<!--.*?-->", after, flags=re.S)
             self.assertEqual(len(comments), 1)
             self.assertEqual(after.replace(comments[0], "").strip(), before.strip())
+
+    def test_restructuredtext_block_is_one_comment(self):
+        """A marker line and the indented lines under it, closed by a blank line."""
+        path = self.copy("sample.rst")
+        self.fill(path)
+        lines = rb(path).decode("utf-8").split("\n")
+        end = lines.index("   ---end---")
+        self.assertEqual(lines[0], ".. ---imprint 1.0---")
+        self.assertTrue(all(line.startswith("   ") and line.strip() for line in lines[1:end]))
+        self.assertEqual(lines[end + 1:end + 3], ["", "Sample document"])
+        self.assertEqual(imprint.handler_for(path).name, "rst")
+        self.assertEqual(imprint.handler_for(self.copy("sample.rst", "other.rest")).name, "rst")
+
+    def test_restructuredtext_block_cut_short_is_refused(self):
+        path = self.copy("sample.rst")
+        self.fill(path)
+        content = rb(path).replace(b"   ---end---\n", b"")
+        wb(path, content)
+        with self.assertRaises(ImprintError):
+            imprint.read(path)
+        self.assertNotEqual(self.run_cli("set", path, "dc:title=x")[0], 0)
+        self.assertEqual(rb(path), content)
+
+    def test_restructuredtext_renders_the_same(self):
+        if not have("docutils"):
+            self.skipTest("docutils not installed")
+        from docutils.core import publish_parts
+        strict = {"report_level": 1, "halt_level": 2}
+        path = self.copy("sample.rst")
+        with warnings.catch_warnings():
+            # "writer_name" is the one spelling every docutils release so far takes.
+            warnings.simplefilter("ignore", PendingDeprecationWarning)
+            before = publish_parts(rb(path).decode("utf-8"), writer_name="html5",
+                                   settings_overrides=strict)
+            self.fill(path)
+            after = publish_parts(rb(path).decode("utf-8"), writer_name="html5",
+                                  settings_overrides=strict)
+        self.assertEqual(after["title"], before["title"])
+        # docutils passes a comment on as an HTML comment; ours is one more of those.
+        comments = re.findall(r"<!--.*?-->\n?", after["html_body"], flags=re.S)
+        self.assertEqual(len(comments), 2)
+        self.assertIn("imprint 1.0", comments[0])
+        self.assertEqual(after["html_body"].replace(comments[0], ""), before["html_body"])
+
+    def test_asciidoc_renders_the_same(self):
+        if not shutil.which("asciidoctor"):
+            self.skipTest("asciidoctor not installed")
+        path = self.copy("sample.adoc")
+        before = self._run(["asciidoctor", "-o", "-", path], self.dir)
+        self.fill(path)
+        after = self._run(["asciidoctor", "-o", "-", path], self.dir)
+        self.assertEqual((before.returncode, after.returncode, after.stderr), (0, 0, ""))
+        stamp = re.compile(r"Last updated .*")
+        self.assertEqual(stamp.sub("", after.stdout), stamp.sub("", before.stdout))
+        self.assertIn("<title>Sample document</title>", after.stdout)
+        self.assertNotIn("imprint", after.stdout)
+
+    def test_mdx_block_is_a_comment_in_braces_that_a_value_cannot_close(self):
+        path = self.copy("sample.mdx")
+        md = imprint.read(path)
+        md.set("dc:title", ["a */ b */} c {/* d } e"])
+        imprint.write(path, md)
+        lines = rb(path).decode("utf-8").split("\n")
+        self.assertEqual(lines[3], "{/* ---imprint 1.0---")
+        end = lines.index("---end--- */}")
+        self.assertFalse([line for line in lines[4:end] if "*/" in line])
+        self.assertEqual(imprint.read(path).get("dc:title"), ["a */ b */} c {/* d } e"])
+        self.assertEqual(imprint.handler_for(path).name, "mdx")
+
+    def test_asciidoc_and_org_use_their_comment_lines(self):
+        for name, marker in (("sample.adoc", "// "), ("sample.org", "# ")):
+            with self.subTest(file=name):
+                path = self.copy(name)
+                self.fill(path)
+                lines = rb(path).decode("utf-8").split("\n")
+                end = lines.index(marker + "---end---")
+                self.assertEqual(lines[0], marker + "---imprint 1.0---")
+                self.assertTrue(all(line.startswith(marker) for line in lines[1:end]))
+                self.assertEqual(lines[end + 1], "")
 
     def test_script_without_extension_detected_by_shebang(self):
         path = self.copy("sample_script")

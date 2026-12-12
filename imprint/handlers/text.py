@@ -29,11 +29,19 @@ Block-comment style (Markdown, HTML, CSS, OCaml):
     dc:title = Design notes
     ---end--- -->
 
+Continued-comment style (reStructuredText), where a comment is a marker and
+the indented lines under it:
+
+    .. ---imprint 1.0---
+       dc:title = Design notes
+       ---end---
+
 The block goes at the top of the file, below anything that must stay first
 (a #! line, a Python coding line, <?php, <!DOCTYPE>, Markdown front matter...).
 Everything else in the file is kept byte for byte.
 
-Adding a language is one row in LINE_FAMILIES or BLOCK_FAMILIES below.
+Adding a language is one row in LINE_FAMILIES, BLOCK_FAMILIES or
+CONTINUED_FAMILIES below.
 """
 from __future__ import annotations
 
@@ -118,6 +126,15 @@ class _Located:
         self.lines: Optional[List[str]] = None         # its key = value lines
 
 
+def _strip_marker(text: str, marker: str) -> Optional[str]:
+    """A comment line without its marker, or None when it does not have it."""
+    if text.startswith(marker):
+        return text[len(marker):]
+    if text == marker.rstrip():
+        return ""
+    return None
+
+
 def _line_text(lines: List[_Line], k: int) -> str:
     """The text of line k, or '' when the file has no such line."""
     return lines[k].text if k < len(lines) else ""
@@ -128,7 +145,9 @@ class CommentBlockHandler(Handler):
 
     binary = False
     comment = "# "                          # line-comment marker (line style)
+    continuation: Optional[str] = None      # marker of the lines after the first, if another
     block: Optional[Tuple[str, str]] = None  # (open, close) for block style
+    terminator: Optional[str] = None        # what ends a block comment, if not all of close
     preamble: Tuple[str, ...] = ()          # things that must stay above the block
     search_lines = 1                        # how far down an existing block may sit
     blank_after = False                     # keep one empty line under the block
@@ -179,23 +198,24 @@ class CommentBlockHandler(Handler):
         if self.block:
             opener = self.block[0].strip()
             return text.startswith(opener) and bool(_START_RE.match(text[len(opener):].strip()))
-        body = self._strip_marker(text)
+        body = _strip_marker(text, self.comment)
         return body is not None and bool(_START_RE.match(body))
 
-    def _strip_marker(self, text: str) -> Optional[str]:
-        if text.startswith(self.comment):
-            return text[len(self.comment):]
-        if text == self.comment.rstrip():
-            return ""
-        return None
+    def _inner_marker(self) -> str:
+        """The marker of the block's lines after its first."""
+        return self.comment if self.continuation is None else self.continuation
+
+    def _terminator(self) -> str:
+        """The characters that end a block comment."""
+        return self.terminator or self.block[1].strip()
 
     def _protect(self, line: str) -> str:
         """Keep a value from closing the block comment early."""
-        close = self.block[1].strip()
+        close = self._terminator()
         return line.replace(close, close[:-1] + "\\x%02x" % ord(close[-1]))
 
     def _unprotect(self, line: str) -> str:
-        close = self.block[1].strip()
+        close = self._terminator()
         return line.replace(close[:-1] + "\\x%02x" % ord(close[-1]), close)
 
     # -- locate -------------------------------------------------------------
@@ -224,7 +244,7 @@ class CommentBlockHandler(Handler):
                         break
                     body.append(self._unprotect(text))
                 else:
-                    inner = self._strip_marker(text)
+                    inner = _strip_marker(text, self._inner_marker())
                     if inner is None:
                         break
                     if inner.strip() == _END:
@@ -266,7 +286,8 @@ class CommentBlockHandler(Handler):
             out = [opener + start] + [self._protect(line) for line in md.lines()]
             out.append(_END + closer)
         else:
-            out = [self.comment + line for line in [start] + md.lines() + [_END]]
+            inner = self._inner_marker()
+            out = [self.comment + start] + [inner + line for line in md.lines() + [_END]]
         text = nl.join(out) + nl
         if self.blank_after:
             text += nl
@@ -322,17 +343,27 @@ LINE_FAMILIES = [
     ("code-quote", "Visual Basic", "' ", ".vb .vbs .bas", "", ()),
     ("code-rem", "Windows batch files", "@REM ", ".bat .cmd", "", ()),
     ("code-bang", "Fortran (free form)", "! ", ".f90 .f95 .f03 .f08", "", ()),
+    ("asciidoc", "AsciiDoc", "// ", ".adoc .asciidoc", "", ()),
+    ("org", "Org", "# ", ".org", "", ()),
 ]
 
-# name, description, (open, close), extensions, preamble rules
+# name, description, (open, close), what ends the comment when that is not
+# all of close, extensions, preamble rules
 BLOCK_FAMILIES = [
-    ("markdown", "Markdown", ("<!-- ", " -->"), ".md .markdown", ("frontmatter",)),
-    ("html", "HTML and HTML-based components", ("<!-- ", " -->"),
+    ("markdown", "Markdown", ("<!-- ", " -->"), None, ".md .markdown", ("frontmatter",)),
+    ("html", "HTML and HTML-based components", ("<!-- ", " -->"), None,
      ".html .htm .xhtml .vue .svelte", ("frontmatter", "xmldecl", "doctype")),
-    ("css", "CSS", ("/* ", " */"), ".css", ("charset",)),
-    ("code-ml", "OCaml and Standard ML", ("(* ", " *)"), ".ml .mli .sml", ()),
+    ("css", "CSS", ("/* ", " */"), None, ".css", ("charset",)),
+    ("code-ml", "OCaml and Standard ML", ("(* ", " *)"), None, ".ml .mli .sml", ()),
+    # A comment in MDX is a JavaScript comment in braces.
+    ("mdx", "MDX", ("{/* ", " */}"), "*/", ".mdx", ("frontmatter",)),
 ]
 
+# name, description, marker of the first line, marker of the lines under
+# it, extensions, preamble rules
+CONTINUED_FAMILIES = [
+    ("rst", "reStructuredText", ".. ", "   ", ".rst .rest", ()),
+]
 
 
 class CommentStyleHandler(CommentBlockHandler):
@@ -343,7 +374,8 @@ class CommentStyleHandler(CommentBlockHandler):
 
     def __init__(self, name: str, description: str, extensions: str, preamble: Tuple[str, ...],
                  comment: str = "", block: Optional[Tuple[str, str]] = None,
-                 filenames: str = "") -> None:
+                 filenames: str = "", continuation: Optional[str] = None,
+                 terminator: Optional[str] = None) -> None:
         self.name = name
         self.description = description
         self.extensions = tuple(extensions.split())
@@ -351,10 +383,12 @@ class CommentStyleHandler(CommentBlockHandler):
         self.preamble = preamble
         if block:
             self.block = block
+            self.terminator = terminator
             self.storage = ("%s ... %s comment block at the top of the file"
                             % (block[0].strip(), block[1].strip()))
         else:
             self.comment = comment
+            self.continuation = continuation
             self.storage = "'%s' comment block at the top of the file" % comment.strip()
 
 
@@ -363,9 +397,12 @@ def _register_families() -> None:
     for name, description, marker, extensions, filenames, preamble in LINE_FAMILIES:
         register_handler(CommentStyleHandler(name, description, extensions, preamble,
                                              comment=marker, filenames=filenames))
-    for name, description, pair, extensions, preamble in BLOCK_FAMILIES:
+    for name, description, pair, terminator, extensions, preamble in BLOCK_FAMILIES:
         register_handler(CommentStyleHandler(name, description, extensions, preamble,
-                                             block=pair))
+                                             block=pair, terminator=terminator))
+    for name, description, marker, under, extensions, preamble in CONTINUED_FAMILIES:
+        register_handler(CommentStyleHandler(name, description, extensions, preamble,
+                                             comment=marker, continuation=under))
 
 
 _register_families()
