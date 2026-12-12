@@ -113,11 +113,11 @@ SIGNED_PDFS = ("sample_signed.pdf", "sample_signed_after_metadata.pdf")
 # One sample per comment style, plus the placement special cases.
 TEXT_FAMILY = ["sample.py", "sample.sh", "sample_script", "sample.c", "sample.go", "sample.js",
                "sample.php", "sample.rs", "Sample.java", "sample.rb", "sample.pl", "sample.sql",
-               "sample.rkt", "sample.bat", "sample.md", "sample_plain.md", "sample.html",
+               "sample.rkt", "sample.bat", "sample.md", "sample_plain.md", "sample_fragment.html",
                "sample.css", "sample.ml", "sample.tex", "sample.f90", "sample.vb", "sample.ini",
                "Makefile", "sample.yaml", "sample.toml",
                "sample.rst", "sample.mdx", "sample.adoc", "sample.org", "sample_drawer.org",
-               "sample.xml", "sample.xhtml"]
+               "sample.xml"]
 ALL += TEXT_FAMILY
 
 TRICKY = [
@@ -588,6 +588,7 @@ class SourceAndMarkdownTests(Base):
         "sample_drawer.org": [":PROPERTIES:", ":ID:       1f3c9d2e-aaaa-bbbb-cccc-0123456789ab",
                               ":CATEGORY: notes", ":END:"],
         "sample.html": ["<!DOCTYPE html>"],
+        "sample_fragment.html": ["<!DOCTYPE html>"],
         "sample.xml": ['<?xml version="1.0" encoding="UTF-8"?>', "<!DOCTYPE catalog>"],
         "sample.xhtml": ['<?xml version="1.0" encoding="UTF-8"?>',
                          '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" '
@@ -3454,6 +3455,211 @@ class NotebookTests(Base):
                 self.assertEqual(rb(path), content)
 
 
+class HtmlFieldsTests(Base):
+    """An HTML or XHTML page keeps the title, creators, description and
+    subjects in its own title and 'meta' elements, not in the block."""
+
+    PAGE = [("dc:title", "Reef & shore"), ("dc:creator", "Ann Lee"),
+            ("dc:subject", "reef"), ("dc:subject", "shore")]
+
+    def pairs(self, path):
+        return [(entry.key, entry.value) for entry in imprint.read(path).entries]
+
+    def text(self, path):
+        return rb(path).decode("utf-8")
+
+    def parsed(self, path):
+        """The head's title and the (name, content) of each 'meta' element,
+        as html.parser sees them."""
+        from html.parser import HTMLParser
+        seen = {"title": [], "meta": [], "open": False, "body": False}
+        parser = HTMLParser()
+
+        def start(tag, attrs):
+            seen["body"] = seen["body"] or tag == "body"
+            seen["open"] = tag == "title" and not seen["body"]
+            names = dict(attrs)
+            if tag == "meta" and "name" in names:
+                seen["meta"].append((names["name"].lower(), names.get("content")))
+
+        def data(text):
+            if seen["open"]:
+                seen["title"].append(text)
+
+        def end(tag):
+            seen["open"] = False
+
+        parser.handle_starttag = start
+        parser.handle_startendtag = start
+        parser.handle_data = data
+        parser.handle_endtag = end
+        parser.feed(self.text(path))
+        return seen["title"][:1], seen["meta"]
+
+    def test_the_page_s_own_elements_are_read(self):
+        path = self.copy("sample_page.html")
+        original = rb(path)
+        self.assertEqual(self.pairs(path), self.PAGE)
+        self.assertEqual(imprint.write(path, imprint.read(path)), [])
+        self.assertEqual(rb(path), original)
+        self.assertEqual(self.pairs(self.copy("sample.html")), [("dc:title", "t")])
+        self.assertEqual(self.pairs(self.copy("sample.xhtml")), [("dc:title", "Sample page")])
+        self.assertEqual(self.pairs(self.copy("sample_fragment.html")), [])
+
+    def test_a_value_is_changed_where_it_is_and_the_element_stays_as_written(self):
+        path = self.copy("sample_page.html")
+        original = self.text(path)
+        self.assertEqual(self.run_cli("set", path, "dc:title=Shore <2>", "dc:creator=Bo \"B\" Chen",
+                                      "dc:subject=tide"), (0, "", ""))
+        self.assertEqual(self.text(path), original
+                         .replace("<title>Reef &amp; shore</title>", "<title>Shore &lt;2&gt;</title>")
+                         .replace("content='Ann Lee'", "content='Bo &quot;B&quot; Chen'")
+                         .replace('CONTENT="reef, shore"', 'CONTENT="tide"'))
+        self.assertEqual(self.pairs(path), [("dc:title", "Shore <2>"),
+                                            ("dc:creator", 'Bo "B" Chen'), ("dc:subject", "tide")])
+        self.assertEqual(self.parsed(path), (["Shore <2>"], [("author", 'Bo "B" Chen'),
+                                                             ("keywords", "tide")]))
+
+    def test_new_elements_go_after_those_of_the_keys_before_and_come_out_again(self):
+        path = self.copy("sample_page.html")
+        original = self.text(path)
+        self.assertEqual(self.run_cli("add", path, "dc:creator=Bo Chen"), (0, "", ""))
+        self.assertEqual(self.run_cli("set", path, "dc:description=A page about the shore"),
+                         (0, "", ""))
+        self.assertEqual(self.text(path), original.replace(
+            """  <meta name="Author" content='Ann Lee'>\n""",
+            """  <meta name="author" content="Ann Lee">\n"""
+            """  <meta name="author" content="Bo Chen">\n"""
+            """  <meta name="description" content="A page about the shore">\n"""))
+        self.assertNotIn("imprint 1.0", self.text(path))
+        self.assertEqual(self.parsed(path)[1], [
+            ("author", "Ann Lee"), ("author", "Bo Chen"),
+            ("description", "A page about the shore"), ("keywords", "reef, shore")])
+        self.assertEqual(self.run_cli("delete", path, "dc:description"), (0, "", ""))
+        self.assertEqual(self.run_cli("set", path, "dc:creator=Ann Lee"), (0, "", ""))
+        self.assertEqual(self.text(path), original.replace(
+            """<meta name="Author" content='Ann Lee'>""", """<meta name="author" content="Ann Lee">"""))
+
+    def test_a_page_with_a_head_and_nothing_in_it(self):
+        path = os.path.join(self.dir, "bare.html")
+        wb(path, b"<!DOCTYPE html>\r\n<html>\r\n  <head>\r\n  </head>\r\n<body></body></html>\r\n")
+        original = rb(path)
+        self.assertEqual(self.run_cli("set", path, "dc:title=Shore", "dc:creator=Ann Lee",
+                                      "dc:subject=reef", "dc:subject=tide"), (0, "", ""))
+        self.assertEqual(rb(path), original.replace(
+            b"  <head>\r\n", b"  <head>\r\n  <title>Shore</title>\r\n"
+            b'  <meta name="author" content="Ann Lee">\r\n'
+            b'  <meta name="keywords" content="reef, tide">\r\n'))
+        self.assertEqual(self.run_cli("clear", path, "--force"), (0, "", self.printed(
+            path, "an HTML page must keep dc:title")))
+        self.assertEqual(rb(path), original)
+
+    def test_what_an_element_cannot_hold_stays_in_the_block(self):
+        path = self.copy("sample_page.html")
+        self.assertEqual(self.run_cli(
+            "set", path, "dc:description=Line one\nLine two", "dc:subject=reef, coral",
+            "dc:subject=shore", "dc:date=2026", "column[depth].dc:title=Depth"), (0, "", ""))
+        text = self.text(path)
+        block = text[text.index("<!-- ---imprint 1.0---"):text.index("---end--- -->")]
+        self.assertIn("dc:description = Line one\\nLine two", block)
+        self.assertIn("dc:subject = reef, coral\ndc:subject = shore", block)
+        self.assertIn("dc:date = 2026", block)
+        self.assertIn("column[depth].dc:title = Depth", block)
+        self.assertNotIn("dc:creator", block)
+        self.assertEqual(self.parsed(path), (["Reef & shore"], [("author", "Ann Lee")]))
+        self.assertEqual(imprint.read(path).get("dc:subject"), ["reef, coral", "shore"])
+        # Once it fits again, the key goes back to its element.
+        self.assertEqual(self.run_cli("set", path, "dc:subject=reef", "dc:subject=shore"),
+                         (0, "", ""))
+        self.assertNotIn("dc:subject", self.text(path))
+        self.assertIn(("keywords", "reef, shore"), self.parsed(path)[1])
+
+    def test_the_title_is_not_removed_unless_forced(self):
+        for name, what in (("sample.html", "delete"), ("sample.xhtml", "clear"),
+                           ("sample_page.html", "clear")):
+            with self.subTest(file=name):
+                path = self.copy(name)
+                original = rb(path)
+                command = ("delete", path, "dc:title") if what == "delete" else ("clear", path)
+                self.assertEqual(self.run_cli(*command), (2, "", self.printed(
+                    path, "an HTML page must keep dc:title")))
+                self.assertEqual(rb(path), original)
+                self.assertEqual(imprint.objections(path, Metadata()),
+                                 ["an HTML page must keep dc:title"])
+                self.assertEqual(self.run_cli(*command, "--force")[0], 0)
+                self.assertEqual(imprint.read(path).get("dc:title"), [])
+                self.assertEqual(self.parsed(path)[0], [])
+                self.assertEqual(imprint.objections(path, Metadata()), [])
+
+    def test_a_key_in_the_block_of_an_earlier_version_moves_to_its_element(self):
+        path = self.copy("sample_page.html")
+        text = self.text(path)
+        block = ("<!-- ---imprint 1.0---\ndc:title = From the block\ndc:creator = Ann Lee\n"
+                 "dc:creator = Bo Chen\ndc:description = A page\n---end--- -->\n\n")
+        wb(path, text.replace("<html", block + "<html", 1).encode("utf-8"))
+        self.assertEqual(self.pairs(path), self.PAGE + [("dc:creator", "Bo Chen"),
+                                                        ("dc:description", "A page")])
+        self.assertEqual(self.run_cli("set", path, "local:station=R-17"), (0, "", ""))
+        after = self.text(path)
+        self.assertNotIn("dc:", after[after.index("imprint 1.0"):after.index("---end---")])
+        self.assertEqual(self.parsed(path), (["Reef & shore"], [
+            ("author", "Ann Lee"), ("author", "Bo Chen"), ("description", "A page"),
+            ("keywords", "reef, shore")]))
+
+    def test_an_xhtml_page_gets_closed_elements_and_stays_well_formed(self):
+        path = self.copy("sample.xhtml")
+        self.assertEqual(self.run_cli("set", path, "dc:title=Caf\u00e9 & bar", "dc:creator=Ann Lee",
+                                      "dc:description=A <page>"), (0, "", ""))
+        self.assertIn('<head><title>Caf\u00e9 &amp; bar</title>\n'
+                      '<meta name="author" content="Ann Lee" />\n'
+                      '<meta name="description" content="A &lt;page&gt;" /></head>',
+                      self.text(path))
+        head = ET.fromstring(rb(path)).find("{http://www.w3.org/1999/xhtml}head")
+        self.assertEqual([(child.tag.split("}")[1], child.text, child.get("content"))
+                          for child in head],
+                         [("title", "Caf\u00e9 & bar", None), ("meta", None, "Ann Lee"),
+                          ("meta", None, "A <page>")])
+
+    def test_other_xml_and_pages_without_a_head_keep_everything_in_the_block(self):
+        for name, content in (
+                ("catalog.xml", b'<?xml version="1.0"?>\n<catalog><head><title>x</title></head>'
+                                b"</catalog>\n"),
+                ("part.vue", b"<template>\n  <p>hello</p>\n</template>\n"),
+                ("loose.html", b"<!DOCTYPE html>\n<title>Loose</title>\n<p>hello</p>\n")):
+            with self.subTest(file=name):
+                path = os.path.join(self.dir, name)
+                wb(path, content)
+                self.assertEqual(self.pairs(path), [])
+                self.assertEqual(self.run_cli("set", path, "dc:title=In the block"), (0, "", ""))
+                self.assertIn(b"dc:title = In the block", rb(path))
+                self.assertEqual(self.run_cli("clear", path), (0, "", ""))
+                self.assertEqual(rb(path), content)
+
+    def test_elements_not_understood_are_not_shown_and_stay(self):
+        path = os.path.join(self.dir, "odd.html")
+        content = (b"<html><head><title>One <b>bold</b></title>"
+                   b'<meta name="description" content="a"><meta name="description" content="b">'
+                   b'<meta name="keywords" content="x"><meta name="keywords" content="y">'
+                   b"</head><body></body></html>\n")
+        wb(path, content)
+        self.assertEqual(self.pairs(path), [])
+        self.assertEqual(self.run_cli("set", path, "local:station=R-17"), (0, "", ""))
+        self.assertIn(content, rb(path))
+        self.assertEqual(self.run_cli("set", path, "dc:title=Plain", "dc:description=One"),
+                         (0, "", ""))
+        self.assertIn(b"<title>Plain</title>", rb(path))
+        self.assertEqual(rb(path).count(b'name="description"'), 1)
+        self.assertEqual(rb(path).count(b'name="keywords"'), 2)
+
+    def test_the_window_logic_asks_before_taking_the_title_away(self):
+        editor = gui.MetadataEditor()
+        path = self.copy("sample.html")
+        editor.load(path)
+        self.assertEqual(editor.objections(), [])
+        editor.md.delete("dc:title")
+        self.assertEqual(editor.objections(), ["an HTML page must keep dc:title"])
+
+
 class XmlTests(Base):
     """XML and XHTML: the block is a processing instruction, and the file stays well-formed."""
 
@@ -3478,14 +3684,22 @@ class XmlTests(Base):
         for name in self.SAMPLES:
             with self.subTest(file=name):
                 path = self.copy(name)
-                before = ET.tostring(ET.fromstring(rb(path)))
+                before = self.below_the_head(rb(path))
                 self.fill(path)
                 lines = rb(path).decode("utf-8").split("\n")
                 self.assertEqual(lines[2], "<?imprint ---imprint 1.0---")
                 self.assertEqual(lines[lines.index("---end--- ?>") + 1], "")
                 self.assertTrue(self.well_formed(rb(path)))
-                self.assertEqual(ET.tostring(ET.fromstring(rb(path))), before)
+                self.assertEqual(self.below_the_head(rb(path)), before)
                 self.assertEqual(imprint.handler_for(path).name, "xml")
+
+    def below_the_head(self, data):
+        """The document without the head of an XHTML page, whose title and
+        'meta' elements hold some of the keys."""
+        root = ET.fromstring(data)
+        for head in root.findall("{http://www.w3.org/1999/xhtml}head"):
+            root.remove(head)
+        return ET.tostring(root)
 
     def test_no_value_can_end_the_instruction(self):
         """Not for an XML parser ("?>") and not for an HTML one, which stops at the first ">"."""
@@ -3511,20 +3725,25 @@ class XmlTests(Base):
         self.assertFalse([item for item in seen if "visible?" in item and "imprint" not in item])
 
     def test_block_in_the_old_comment_form_is_read_and_replaced(self):
-        original = rb(os.path.join(FIXTURES, "sample.xhtml"))
+        original = rb(os.path.join(FIXTURES, "sample.xhtml")).replace(
+            b"<title>Sample page</title>", b"")
         at = original.index(b"<html")
         path = self.write("old.xhtml", original[:at] + self.OLD_FORM + original[at:])
         self.assertFalse(self.well_formed(rb(path)))
         md = imprint.read(path)
         self.assertEqual(md.get("dc:title"), ["Written the old way --> here"])
-        md.set("dc:subject", ["added"])
+        md.set("local:station", ["added"])
         imprint.write(path, md)
         data = rb(path)
         self.assertNotIn(b"<!-- ---imprint", data)
         self.assertEqual(data.count(b"<?imprint ---imprint 1.0---"), 1)
+        # The title has a place of its own in such a page and moves there.
+        self.assertIn(b"<head>\n<title>Written the old way --&gt; here</title></head>", data)
+        self.assertNotIn(b"dc:title", data)
         self.assertTrue(self.well_formed(data))
         self.assertEqual(imprint.read(path), md)
-        self.assertEqual(self.run_cli("clear", path), (0, "", ""))
+        self.assertEqual(self.run_cli("clear", path, "--force"), (0, "", self.printed(
+            path, "an HTML page must keep dc:title")))
         self.assertEqual(rb(path), original)
 
     def test_html_files_keep_the_comment_form(self):

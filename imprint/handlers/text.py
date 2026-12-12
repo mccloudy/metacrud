@@ -47,6 +47,10 @@ The block goes at the top of the file, below anything that must stay first
 (a #! line, a Python coding line, <?php, <!DOCTYPE>, Markdown front matter...).
 Everything else in the file is kept byte for byte.
 
+A format that has fields of its own for some keys (the title and 'meta'
+elements of an HTML page) keeps those keys there and not in the block; see
+`textfields`.
+
 Adding a language is one row in LINE_FAMILIES, BLOCK_FAMILIES or
 CONTINUED_FAMILIES below.
 """
@@ -57,9 +61,10 @@ import re
 from typing import Dict, List, Match, Optional, Tuple
 from xml.parsers import expat
 
-from ..model import Metadata, ImprintError, LEGACY_NAME
+from ..model import Metadata, ImprintError, LEGACY_NAME, prefixes_beside_native
 from ..registry import Handler, register, register_handler
 from .encoding import bom_encoding, xml_encoding
+from .textfields import MUST_KEEP, Fields, HtmlFields, merged
 
 BLOCK_VERSION = "1.0"
 _START_RE = re.compile(r"^---(?:imprint|%s) [0-9][0-9.]*---\s*$" % LEGACY_NAME)
@@ -226,6 +231,7 @@ class CommentBlockHandler(Handler):
     search_lines = 1                        # how far down an existing block may sit
     blank_after = False                     # keep one empty line under the block
     filenames: Tuple[str, ...] = ()
+    fields: Optional[Fields] = None         # the format's own fields for some keys
 
     # -- placement ----------------------------------------------------------
     def _preamble_lines(self, lines: List[_Line]) -> int:
@@ -327,6 +333,47 @@ class CommentBlockHandler(Handler):
             break
         return loc
 
+    # -- the format's own fields ---------------------------------------------
+    def _field_text(self, data: bytes) -> Optional[Tuple[bytes, str, str]]:
+        """The byte-order mark, encoding and text of a file whose format
+        has fields of its own; None when it has none or the file cannot be
+        read as text."""
+        if self.fields is None:
+            return None
+        bom, enc = self._encoding(data)
+        try:
+            return bom, enc, data[len(bom):].decode(enc)
+        except UnicodeDecodeError:
+            return None
+
+    def _with_fields(self, data: bytes, md: Metadata) -> Tuple[bytes, Metadata]:
+        """The file with its own fields holding what of md they can, and
+        what is left of md for the block."""
+        found = self._field_text(data)
+        if found is None:
+            return data, md
+        bom, enc, text = found
+        newline = "\r\n" if "\r\n" in text else "\n"
+        new, kept = self.fields.apply(text, md, newline)
+        rest = md.copy()
+        rest.entries = [entry for entry in md.entries
+                        if entry.scope is not None or entry.key not in kept]
+        rest.prefixes = prefixes_beside_native(md, rest.entries, self.fields.prefixes)
+        if new == text:
+            return data, rest
+        try:
+            return bom + new.encode(enc), rest
+        except UnicodeEncodeError:
+            raise ImprintError("the file's encoding (%s) cannot hold this metadata" % enc)
+
+    def objections(self, data: bytes, md: Metadata) -> List[str]:
+        found = self._field_text(data)
+        if found is None:
+            return []
+        held = self.fields.read(found[2])
+        return [MUST_KEEP % (self.fields.what, key) for key in self.fields.required
+                if key in held and not md.get(key)]
+
     # -- Handler API --------------------------------------------------------
     def read_bytes(self, data: bytes) -> Metadata:
         try:
@@ -335,9 +382,12 @@ class CommentBlockHandler(Handler):
             if "php" in self.preamble:
                 return Metadata()
             raise
-        return Metadata.from_lines(loc.lines) if loc.lines is not None else Metadata()
+        block = Metadata.from_lines(loc.lines) if loc.lines is not None else Metadata()
+        found = self._field_text(data)
+        return block if found is None else merged(block, self.fields.read(found[2]))
 
     def write_bytes(self, data: bytes, md: Metadata) -> bytes:
+        data, md = self._with_fields(data, md)
         loc = self._locate(data)
         if loc.block:
             head, tail = loc.rest[:loc.block[0]], loc.rest[loc.block[1]:]
@@ -404,6 +454,7 @@ class XmlHandler(CommentBlockHandler):
     preamble = ("xmldecl", "doctype")
     search_lines = 200
     blank_after = True
+    fields = HtmlFields(xml=True)
 
     def _encoding(self, data: bytes) -> Tuple[bytes, str]:
         bom, encoding = xml_encoding(data)
@@ -478,6 +529,10 @@ CONTINUED_FAMILIES = [
 ]
 
 
+# The fields a family's format has of its own, by the family's name.
+FAMILY_FIELDS: Dict[str, Fields] = {"html": HtmlFields()}
+
+
 class CommentStyleHandler(CommentBlockHandler):
     """The handler of one comment style: a row of LINE_FAMILIES or BLOCK_FAMILIES."""
 
@@ -489,6 +544,7 @@ class CommentStyleHandler(CommentBlockHandler):
                  filenames: str = "", continuation: Optional[str] = None,
                  terminator: Optional[str] = None) -> None:
         self.name = name
+        self.fields = FAMILY_FIELDS.get(name)
         self.description = description
         self.extensions = tuple(extensions.split())
         self.filenames = tuple(filenames.split())

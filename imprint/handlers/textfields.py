@@ -1,0 +1,287 @@
+# Copyright 2026 John A. McCloud
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Fields a text format has of its own for what imprint calls keys.
+
+An HTML page has a title element and 'meta' elements; other formats have
+their own.  Where a format has such a field for a key, the key is kept
+there and not in the comment block, so there is one copy and other
+software sees it.  A Fields object knows one format:
+
+    read(text)                the values its fields hold, by key
+    apply(text, md, newline)  the text with the fields holding md's
+                              values, and the keys now kept there
+    required                  keys a file that has them must keep
+
+A field is used only for values it holds exactly; a key whose values it
+cannot hold stays in the block and the field goes.  A field in a shape
+not understood is not shown, and stays unless its key is given a value.
+The text is spliced, never serialized again.
+
+HTML and XHTML (HtmlFields), inside the 'head' element the page has:
+
+    dc:title        <title>
+    dc:creator      <meta name="author">, one for each
+    dc:description  <meta name="description">
+    dc:subject      <meta name="keywords">, parted by commas
+
+A page with no 'head' start tag has no fields: everything is in the block.
+"""
+from __future__ import annotations
+
+import html
+import re
+from typing import Dict, List, NamedTuple, Optional, Tuple
+
+from ..model import Entry, Metadata, SINGLE_VALUED
+from .nativetags import Tags, clean
+
+MUST_KEEP = "%s must keep %s"
+
+
+class Element(NamedTuple):
+    """A field's element in the text: where it is, and where its value is."""
+    start: int
+    end: int
+    value_start: int
+    value_end: int
+    quoted: bool = True
+
+
+class Fields:
+    """The fields of one format.  A subclass names the keys' prefixes,
+    what messages call a file of the format, and the keys such a file
+    must keep, and reads and writes the fields."""
+
+    prefixes: Tuple[str, ...] = ("dc",)
+    what = ""
+    required: Tuple[str, ...] = ()
+
+    def read(self, text: str) -> Tags:
+        """The values the text's own fields hold, by key."""
+        raise NotImplementedError
+
+    def apply(self, text: str, md: Metadata, newline: str) -> Tuple[str, List[str]]:
+        """The text with its fields holding md's values, new lines ended
+        as newline says, and the keys now kept there."""
+        raise NotImplementedError
+
+
+def merged(block: Metadata, tags: Tags) -> Metadata:
+    """The entries of a file: those its own fields hold, then the block's.
+    An entry of the block that repeats a field (a file written before the
+    field was used) is left out: the same value, or any value of a key
+    that holds one."""
+    md = Metadata()
+    md.prefixes = dict(block.prefixes)
+    md.entries = [Entry(None, key, value) for key, values in tags.items() for value in values]
+    for entry in block.entries:
+        held = tags.get(entry.key, []) if entry.scope is None else []
+        if entry.value not in held and not (entry.key in SINGLE_VALUED and held):
+            md.entries.append(entry)
+    return md
+
+
+def _line_start(text: str, at: int) -> int:
+    """Where the element at `at` begins if its line is to go with it: at
+    the line break before it when only spaces lie between, else at `at`."""
+    back = at
+    while back > 0 and text[back - 1] in " \t":
+        back -= 1
+    if back > 0 and text[back - 1] == "\n":
+        back -= 1
+        return back - 1 if back > 0 and text[back - 1] == "\r" else back
+    return at
+
+
+def _indent(text: str, at: int) -> str:
+    """The spaces the line holding `at` begins with."""
+    start = text.rfind("\n", 0, at) + 1
+    return re.match(r"[ \t]*", text[start:at]).group()
+
+
+_TOKENS = (
+    r"<!--.*?-->|<\?.*?\?>|<!\[CDATA\[.*?\]\]>"
+    r"|<(script|style)\b[^>]*>.*?</\1\s*>"
+    r"|<title\b[^>]*>(?P<title>.*?)</title\s*>"
+    r"|<(?P<close>/?)(?P<name>[A-Za-z][\w:.-]*)(?P<attrs>(?:\"[^\"]*\"|'[^']*'|[^>\"'])*)>")
+_HTML_TOKEN = re.compile(_TOKENS, re.DOTALL | re.IGNORECASE)
+_XML_TOKEN = re.compile(_TOKENS, re.DOTALL)
+_ATTRIBUTE = re.compile(
+    r"([^\s=/\"'>]+)\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s\"'>]+))", re.DOTALL)
+
+
+class HtmlFields(Fields):
+    """The title and 'meta' elements in the head of an HTML or XHTML page."""
+
+    required = ("dc:title",)
+    what = "an HTML page"
+    META = {"author": "dc:creator", "description": "dc:description", "keywords": "dc:subject"}
+    ORDER = ("dc:title", "dc:creator", "dc:description", "dc:subject")
+
+    def __init__(self, xml: bool = False) -> None:
+        self.xml = xml
+
+    # -- finding ------------------------------------------------------------
+    def _same(self, name: str, wanted: str) -> bool:
+        """Whether a tag or attribute name is the one wanted: in any case
+        in HTML, as written in XHTML."""
+        return name == wanted if self.xml else name.lower() == wanted
+
+    def _meta(self, token: "re.Match[str]") -> Optional[Tuple[str, Element]]:
+        """The key a 'meta' start tag holds and where its value is, or None
+        when it holds none of ours."""
+        found: Dict[str, "re.Match[str]"] = {}
+        for attribute in _ATTRIBUTE.finditer(token.group("attrs")):
+            name = attribute.group(1) if self.xml else attribute.group(1).lower()
+            found.setdefault(name, attribute)
+        if "name" not in found or "content" not in found:
+            return None
+        named = found["name"]
+        key = self.META.get(html.unescape(named.group(named.lastindex)).strip().lower())
+        if key is None:
+            return None
+        content = found["content"]
+        base = token.start("attrs")
+        span = content.span(content.lastindex)
+        return key, Element(token.start(), token.end(), base + span[0], base + span[1],
+                            quoted=content.lastindex != 4)
+
+    def _scan(self, text: str) -> Optional[Tuple[int, Dict[str, List[Element]]]]:
+        """Where the head's content begins and the elements of each key in
+        it; None for a page with no 'head' start tag of its own."""
+        begins = None
+        found: Dict[str, List[Element]] = {key: [] for key in self.ORDER}
+        for token in (_XML_TOKEN if self.xml else _HTML_TOKEN).finditer(text):
+            name = token.group("name") or ""
+            if begins is None:
+                if self._same(name, "head") and not token.group("close"):
+                    begins = token.end()
+                elif self.xml and name and not self._same(name, "html"):
+                    return None
+                continue
+            if token.group("title") is not None:
+                found["dc:title"].append(Element(token.start(), token.end(),
+                                                 *token.span("title")))
+            elif self._same(name, "meta") and not token.group("close"):
+                meta = self._meta(token)
+                if meta is not None:
+                    found[meta[0]].append(meta[1])
+            elif self._same(name, "head") or self._same(name, "body"):
+                break
+        return None if begins is None else (begins, found)
+
+    # -- values -------------------------------------------------------------
+    def _values(self, text: str, key: str, elements: List[Element]) -> Optional[List[str]]:
+        """The values a key's elements hold, or None when they are not in
+        a shape understood."""
+        raw = [text[element.value_start:element.value_end] for element in elements]
+        if key == "dc:title" and (len(raw) > 1 or "<" in "".join(raw)):
+            return None
+        values = [html.unescape(value) for value in raw]
+        if key == "dc:title":
+            values = [" ".join(value.split()) for value in values]
+        if key == "dc:subject":
+            if len(values) > 1:
+                return None
+            values = [part.strip() for part in values[0].split(",") if part.strip()] if values else []
+        if key == "dc:description" and len(values) > 1:
+            return None
+        return values if clean(values) == values else None
+
+    def _fits(self, key: str, values: List[str]) -> bool:
+        """Whether the key's field holds exactly these values."""
+        plain = all(value == " ".join(value.split()) and value for value in values)
+        if key == "dc:subject":
+            return plain and not any("," in value for value in values)
+        return plain
+
+    def read(self, text: str) -> Tags:
+        """The values the page's own fields hold, by key."""
+        scanned = self._scan(text)
+        tags: Tags = {}
+        for key, elements in (scanned[1] if scanned else {}).items():
+            values = self._values(text, key, elements)
+            if values:
+                tags[key] = values
+        return tags
+
+    # -- writing ------------------------------------------------------------
+    def _escaped(self, value: str, attribute: bool) -> str:
+        value = value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        return value.replace('"', "&quot;") if attribute else value
+
+    def _element(self, key: str, value: str) -> str:
+        """A new element of a key holding a value."""
+        if key == "dc:title":
+            return "<title>%s</title>" % self._escaped(value, False)
+        name = [name for name, held in self.META.items() if held == key][0]
+        return '<meta name="%s" content="%s"%s>' % (name, self._escaped(value, True),
+                                                    " /" if self.xml else "")
+
+    def _contents(self, key: str, values: List[str]) -> List[str]:
+        """What each element of a key is to hold for these values."""
+        return [", ".join(values)] if key == "dc:subject" and values else values
+
+    def apply(self, text: str, md: Metadata, newline: str) -> Tuple[str, List[str]]:
+        """The text with its fields holding md's values, and the keys now
+        kept there."""
+        kept = []
+        for key in self.ORDER:
+            scanned = self._scan(text)
+            if scanned is None:
+                return text, []
+            wanted = md.get(key)
+            fits = self._fits(key, wanted)
+            if fits and wanted:
+                kept.append(key)
+            text = self._with_key(text, scanned, key, wanted if fits else [], newline)
+        return text, kept
+
+    def _with_key(self, text: str, scanned: Tuple[int, Dict[str, List[Element]]], key: str,
+                  wanted: List[str], newline: str) -> str:
+        """The text with a key's elements holding the values wanted."""
+        begins, found = scanned
+        elements = found[key]
+        current = self._values(text, key, elements)
+        if current == wanted or (current is None and not wanted):
+            return text
+        contents = self._contents(key, wanted)
+        if len(contents) == len(elements):
+            return self._spliced(text, elements, contents, key)
+        for element in reversed(elements):
+            text = text[:_line_start(text, element.start)] + text[element.end:]
+        if not contents:
+            return text
+        at = self._place(text, key)
+        lead = newline + _indent(text, at)
+        new = "".join(lead + self._element(key, value) for value in contents)
+        return text[:at] + new + text[at:]
+
+    def _spliced(self, text: str, elements: List[Element], contents: List[str], key: str) -> str:
+        """The text with each element's value replaced, the elements as they are."""
+        for element, value in reversed(list(zip(elements, contents))):
+            new = self._escaped(value, key != "dc:title")
+            if not element.quoted:
+                new = '"%s"' % new
+            text = text[:element.value_start] + new + text[element.value_end:]
+        return text
+
+    def _place(self, text: str, key: str) -> int:
+        """Where a key's new elements go: after the last element of a key
+        that comes before it, else where the head's content begins."""
+        begins, found = self._scan(text)
+        earlier = [element.end for other in self.ORDER[:self.ORDER.index(key)]
+                   for element in found[other]]
+        return max(earlier) if earlier else begins

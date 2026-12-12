@@ -34,6 +34,7 @@ how to change it without disturbing anything else.
 | `jsonmember.py` | (no format) | The two forms of that member: JSON-LD (the default) and plain |
 | `text.py` | TXT, CSV, source code, Markdown, MDX, reStructuredText, AsciiDoc, Org, HTML, CSS | Comment block at the top of the file |
 | `text.py` | XML, XHTML | The same block in a `<?imprint ... ?>` processing instruction |
+| `textfields.py` | (no format) | The fields a text format has of its own for some keys, used in place of the block: `<title>` and `<meta>` in the head of an HTML or XHTML page |
 | `encoding.py` | (no format) | How a text file is encoded: byte-order mark, XML declaration |
 
 Two limits that come with the slots chosen. CSV has no comment syntax of
@@ -65,7 +66,8 @@ A handler subclasses `registry.Handler` and provides:
   and then returns the sentences as notes. The base class has none, except
   for a handler with `form_kind = "xmp"`: there it objects to a value the
   XMP specification does not allow for its property (`xmp.misfits`) and the
-  file does not already hold.
+  file does not already hold. The text handler objects to removing a field
+  its format requires (the title of an HTML page).
 
 One handler object serves every file of its format, so a handler keeps
 nothing about a file between calls.

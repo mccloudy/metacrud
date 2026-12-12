@@ -1190,6 +1190,9 @@ The same block in a header at the start of the archive
 XML, XHTML
 A short block in a processing instruction (\fB<?imprint ... ?>\fR) below the XML declaration
 .TP
+HTML and XHTML pages
+The page's own \fB<title>\fR and \fB<meta>\fR elements for the title, creators, description and subjects; everything else in the block
+.TP
 Text, CSV, Markdown and other markup, source code
 A short block of comment lines at the top of the file
 .PP
@@ -1227,6 +1230,31 @@ with \fB#\fR, or it takes the block for rows of data. Most can be told: CSV on
 the Web calls it \fBcommentPrefix\fR, pandas \fBcomment="#"\fR, R \fBcomment.char\fR.
 Python's own \fBcsv\fR module and most spreadsheet programs cannot, and show
 the block as the first rows.
+.PP
+An HTML or XHTML page already has a place for four of the keys, inside its
+\fB<head>\fR, and imprint uses it and keeps those keys out of the block:
+.PP
+.TP
+\fBdc:title\fR
+\fB<title>\fR
+.TP
+\fBdc:creator\fR
+\fB<meta name="author">\fR, one for each
+.TP
+\fBdc:description\fR
+\fB<meta name="description">\fR
+.TP
+\fBdc:subject\fR
+\fB<meta name="keywords">\fR, the values parted by commas
+.PP
+.PP
+An element that is there is changed where it is; a new one is added on a
+line of its own; a key that is deleted takes its element with it. A value
+an element cannot hold exactly (a description of several lines, a subject
+with a comma in it) stays in the block. A page must have a title, so
+imprint will not remove it unless the command is given \fB\-\-force\fR. A page
+with no \fB<head>\fR of its own, such as a fragment or a component file, has
+everything in the block.
 .PP
 A picture keeps this information as XMP and nowhere else. What a camera or
 another program wrote elsewhere in the file (EXIF, IPTC, a PNG's text

@@ -953,6 +953,7 @@ uses that place, so other programs see it too.
 | ZIP archives (`.zip`) | A short block of lines in the archive's comment |
 | tar archives (`.tar`) | The same block in a header at the start of the archive |
 | XML, XHTML | A short block in a processing instruction (`<?imprint ... ?>`) below the XML declaration |
+| HTML and XHTML pages | The page's own `<title>` and `<meta>` elements for the title, creators, description and subjects; everything else in the block |
 | Text, CSV, Markdown and other markup, source code | A short block of comment lines at the top of the file |
 
 A book must have an identifier, a title and a language to be a valid EPUB.
@@ -985,6 +986,24 @@ with `#`, or it takes the block for rows of data. Most can be told: CSV on
 the Web calls it `commentPrefix`, pandas `comment="#"`, R `comment.char`.
 Python's own `csv` module and most spreadsheet programs cannot, and show
 the block as the first rows.
+
+An HTML or XHTML page already has a place for four of the keys, inside its
+`<head>`, and imprint uses it and keeps those keys out of the block:
+
+| Key | Element |
+|---|---|
+| `dc:title` | `<title>` |
+| `dc:creator` | `<meta name="author">`, one for each |
+| `dc:description` | `<meta name="description">` |
+| `dc:subject` | `<meta name="keywords">`, the values parted by commas |
+
+An element that is there is changed where it is; a new one is added on a
+line of its own; a key that is deleted takes its element with it. A value
+an element cannot hold exactly (a description of several lines, a subject
+with a comma in it) stays in the block. A page must have a title, so
+imprint will not remove it unless the command is given `--force`. A page
+with no `<head>` of its own, such as a fragment or a component file, has
+everything in the block.
 
 A picture keeps this information as XMP and nowhere else. What a camera or
 another program wrote elsewhere in the file (EXIF, IPTC, a PNG's text
