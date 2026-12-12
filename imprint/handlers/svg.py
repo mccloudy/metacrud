@@ -28,7 +28,6 @@ then read with the declarations of those elements, and written back whole.
 """
 from __future__ import annotations
 
-import codecs
 import re
 import xml.etree.ElementTree as ET
 from typing import Match, Optional, Tuple
@@ -36,11 +35,9 @@ from typing import Match, Optional, Tuple
 from ..model import Metadata, ImprintError
 from ..registry import Handler, register
 from .. import xmp
+from .encoding import xml_encoding
 
 SVG_ROOT = "{http://www.w3.org/2000/svg}svg"
-_BOMS = ((codecs.BOM_UTF8, "utf-8"), (codecs.BOM_UTF16_LE, "utf-16-le"),
-         (codecs.BOM_UTF16_BE, "utf-16-be"))
-_DECLARED = re.compile(br"^<\?xml[^>]*?encoding\s*=\s*[\"']([A-Za-z0-9._-]+)[\"']")
 # Everything in an XML document that starts with '<'.  A tag has a name; a
 # comment, CDATA section, processing instruction or DOCTYPE has none.
 _TOKEN = re.compile(
@@ -166,20 +163,10 @@ def _check(data: bytes) -> None:
         raise ImprintError("not an SVG file")
 
 
-def _encoding(data: bytes) -> Tuple[bytes, str]:
-    """The byte-order mark and encoding of an XML file: as its mark says,
-    else as its XML declaration says, else UTF-8."""
-    for bom, encoding in _BOMS:
-        if data.startswith(bom):
-            return bom, encoding
-    declared = _DECLARED.match(data)
-    return b"", declared.group(1).decode("ascii") if declared else "utf-8"
-
-
 def _text(data: bytes) -> Tuple[bytes, str, str]:
     """An SVG file as (byte-order mark, encoding, text)."""
     _check(data)
-    bom, encoding = _encoding(data)
+    bom, encoding = xml_encoding(data)
     try:
         return bom, encoding, data[len(bom):].decode(encoding)
     except (LookupError, UnicodeDecodeError):

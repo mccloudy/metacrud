@@ -89,7 +89,8 @@ TEXT_FAMILY = ["sample.py", "sample.sh", "sample_script", "sample.c", "sample.go
                "sample.rkt", "sample.bat", "sample.md", "sample_plain.md", "sample.html",
                "sample.css", "sample.ml", "sample.tex", "sample.f90", "sample.vb", "sample.ini",
                "Makefile", "sample.yaml", "sample.toml",
-               "sample.rst", "sample.mdx", "sample.adoc", "sample.org", "sample_drawer.org"]
+               "sample.rst", "sample.mdx", "sample.adoc", "sample.org", "sample_drawer.org",
+               "sample.xml", "sample.xhtml"]
 ALL += TEXT_FAMILY
 
 TRICKY = [
@@ -533,6 +534,10 @@ class SourceAndMarkdownTests(Base):
         "sample_drawer.org": [":PROPERTIES:", ":ID:       1f3c9d2e-aaaa-bbbb-cccc-0123456789ab",
                               ":CATEGORY: notes", ":END:"],
         "sample.html": ["<!DOCTYPE html>"],
+        "sample.xml": ['<?xml version="1.0" encoding="UTF-8"?>', "<!DOCTYPE catalog>"],
+        "sample.xhtml": ['<?xml version="1.0" encoding="UTF-8"?>',
+                         '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" '
+                         '"http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">'],
         "sample.css": ['@charset "UTF-8";'],
     }
 
@@ -2535,6 +2540,158 @@ class NotebookTests(Base):
                 code, out, err = self.run_cli("set", path, "dc:subject=x")
                 self.assertNotEqual(code, 0)
                 self.assertEqual((out, err), ("", "imprint: %s\n" % message))
+                self.assertEqual(rb(path), content)
+
+
+class XmlTests(Base):
+    """XML and XHTML: the block is a processing instruction, and the file stays well-formed."""
+
+    SAMPLES = ("sample.xml", "sample.xhtml")
+    OLD_FORM = (b"<!-- ---imprint 1.0---\n@prefix dc = http://purl.org/dc/elements/1.1/\n"
+                b"dc:title = Written the old way --\\x3e here\n---end--- -->\n\n")
+
+    def write(self, name, content):
+        path = os.path.join(self.dir, name)
+        wb(path, content)
+        return path
+
+    def well_formed(self, data):
+        from xml.parsers import expat
+        try:
+            expat.ParserCreate().Parse(data, True)
+        except expat.ExpatError:
+            return False
+        return True
+
+    def test_block_is_a_processing_instruction_and_the_file_is_well_formed(self):
+        for name in self.SAMPLES:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                before = ET.tostring(ET.fromstring(rb(path)))
+                self.fill(path)
+                lines = rb(path).decode("utf-8").split("\n")
+                self.assertEqual(lines[2], "<?imprint ---imprint 1.0---")
+                self.assertEqual(lines[lines.index("---end--- ?>") + 1], "")
+                self.assertTrue(self.well_formed(rb(path)))
+                self.assertEqual(ET.tostring(ET.fromstring(rb(path))), before)
+                self.assertEqual(imprint.handler_for(path).name, "xml")
+
+    def test_no_value_can_end_the_instruction(self):
+        """Not for an XML parser ("?>") and not for an HTML one, which stops at the first ">"."""
+        from html.parser import HTMLParser
+        path = self.copy("sample.xhtml")
+        md = imprint.read(path)
+        values = ["a ?> b", "c > d", "e \\x3e f", "g \\> h \\\\x3e i", "<p>visible?</p>"]
+        md.set("dc:subject", values)
+        md.set("dc:title", ["x"], ("column", "a > b"))
+        imprint.write(path, md)
+        text = rb(path).decode("utf-8")
+        block = text[text.index("<?imprint"):text.index("---end--- ?>")]
+        self.assertNotIn(">", block)
+        self.assertEqual(imprint.read(path), md)
+        self.assertEqual(imprint.read(path).get("dc:subject"), values)
+        self.assertTrue(self.well_formed(rb(path)))
+        seen = []
+        parser = HTMLParser()
+        parser.handle_pi = seen.append
+        parser.handle_data = seen.append
+        parser.feed(text)
+        self.assertEqual(len([item for item in seen if "imprint 1.0" in item]), 1)
+        self.assertFalse([item for item in seen if "visible?" in item and "imprint" not in item])
+
+    def test_block_in_the_old_comment_form_is_read_and_replaced(self):
+        original = rb(os.path.join(FIXTURES, "sample.xhtml"))
+        at = original.index(b"<html")
+        path = self.write("old.xhtml", original[:at] + self.OLD_FORM + original[at:])
+        self.assertFalse(self.well_formed(rb(path)))
+        md = imprint.read(path)
+        self.assertEqual(md.get("dc:title"), ["Written the old way --> here"])
+        md.set("dc:subject", ["added"])
+        imprint.write(path, md)
+        data = rb(path)
+        self.assertNotIn(b"<!-- ---imprint", data)
+        self.assertEqual(data.count(b"<?imprint ---imprint 1.0---"), 1)
+        self.assertTrue(self.well_formed(data))
+        self.assertEqual(imprint.read(path), md)
+        self.assertEqual(self.run_cli("clear", path), (0, "", ""))
+        self.assertEqual(rb(path), original)
+
+    def test_html_files_keep_the_comment_form(self):
+        path = self.copy("sample.html")
+        self.fill(path)
+        self.assertIn(b"<!-- ---imprint 1.0---", rb(path))
+        self.assertNotIn(b"<?imprint", rb(path))
+
+    def test_declared_encoding_is_kept(self):
+        content = ('<?xml version="1.0" encoding="ISO-8859-1"?>\n<doc>caf\u00e9</doc>\n'
+                   ).encode("latin-1")
+        path = self.write("latin.xml", content)
+        self.assertEqual(self.run_cli("set", path, "dc:title=Entr\u00e9e"), (0, "", ""))
+        data = rb(path)
+        self.assertIn("dc:title = Entr\u00e9e".encode("latin-1"), data)
+        self.assertTrue(self.well_formed(data))
+        self.assertEqual(ET.fromstring(data).text, "caf\u00e9")
+        self.assertEqual(imprint.read(path).get("dc:title"), ["Entr\u00e9e"])
+        code, out, err = self.run_cli("set", path, "dc:title=\u2603")
+        self.assertNotEqual(code, 0)
+        self.assertEqual(err, "imprint: the file's encoding (ISO-8859-1) cannot hold this metadata\n")
+        self.assertEqual(rb(path), data)
+        self.run_cli("clear", path)
+        self.assertEqual(rb(path), content)
+
+    def test_utf16_with_a_mark_works_and_other_encodings_are_refused(self):
+        text = '<?xml version="1.0" encoding="UTF-16"?>\n<doc>caf\u00e9</doc>\n'
+        marked = b"\xff\xfe" + text.encode("utf-16-le")
+        path = self.write("marked.xml", marked)
+        md = self.fill(path)
+        self.assertTrue(rb(path).startswith(b"\xff\xfe"))
+        self.assertTrue(self.well_formed(rb(path)))
+        self.assertEqual(imprint.read(path), md)
+        self.run_cli("clear", path)
+        self.assertEqual(rb(path), marked)
+        for label, content in (("no mark", text.encode("utf-16-le")),
+                               ("unknown", text.replace("UTF-16", "no-such").encode("utf-8")),
+                               ("not like ASCII", text.replace("UTF-16", "cp037").encode("cp037"))):
+            with self.subTest(label):
+                path = self.write("refused.xml", content)
+                code, out, err = self.run_cli("set", path, "dc:title=x")
+                self.assertNotEqual(code, 0)
+                self.assertEqual(rb(path), content)
+
+    def test_layouts_of_the_first_lines_stay_well_formed(self):
+        cases = {
+            "nothing before the outer element": "<doc>text</doc>\n",
+            "all on one line": '<?xml version="1.0"?><doc>text</doc>\n',
+            "DOCTYPE over several lines": ('<?xml version="1.0"?>\n<!DOCTYPE doc [\n'
+                                           '  <!ENTITY who "World">\n]>\n<doc>&who;</doc>\n'),
+            "DOCTYPE with a subset begun on its line": (
+                '<?xml version="1.0"?>\n<!DOCTYPE doc [ <!ENTITY who "World">\n'
+                '  <!ENTITY more "x">\n]>\n<doc>&who;</doc>\n'),
+            "an entity of a DTD that is not read": (
+                '<?xml version="1.0"?>\n<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" '
+                '"http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">\n'
+                '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>a&nbsp;b</p></body></html>\n'),
+            "crlf": '<?xml version="1.0"?>\r\n<doc>text</doc>\r\n',
+        }
+        for label, text in cases.items():
+            with self.subTest(label):
+                path = self.write("layout.xml", text.encode("utf-8"))
+                md = self.fill(path)
+                self.assertTrue(self.well_formed(rb(path)))
+                self.assertEqual(imprint.read(path), md)
+                self.run_cli("clear", path)
+                self.assertEqual(rb(path), text.encode("utf-8"))
+
+    def test_files_that_are_not_well_formed_are_refused(self):
+        for label, content in (("not closed", b'<?xml version="1.0"?>\n<doc><a></doc>\n'),
+                               ("two outer elements", b"<a/>\n<b/>\n"),
+                               ("not XML", b"just some text\n")):
+            with self.subTest(label):
+                path = self.write("broken.xml", content)
+                code, out, err = self.run_cli("set", path, "dc:title=x")
+                self.assertNotEqual(code, 0)
+                self.assertEqual(out, "")
+                self.assertTrue(err.startswith("imprint: XML is not well-formed"), err)
                 self.assertEqual(rb(path), content)
 
 
@@ -8412,6 +8569,25 @@ class IndependentParserTests(Base):
                 self.assertEqual((checked.returncode, checked.stderr), (0, b""))
                 self.assertEqual((before.returncode, after.returncode), (0, 0))
                 self.assertEqual(after.stdout, before.stdout)
+
+    def test_xml_with_xmllint(self):
+        if not shutil.which("xmllint"):
+            self.skipTest("xmllint not installed")
+        for name in XmlTests.SAMPLES:
+            with self.subTest(name):
+                path = self.copy(name)
+                self.fill(path)
+                checked = subprocess.run(["xmllint", "--noout", path], capture_output=True)
+                self.assertEqual((checked.returncode, checked.stderr), (0, b""))
+        # In canonical form the file is the same but for the one instruction.
+        path = self.copy("sample.xml")
+        before = subprocess.run(["xmllint", "--c14n", path], capture_output=True)
+        self.fill(path)
+        after = subprocess.run(["xmllint", "--c14n", path], capture_output=True)
+        self.assertEqual((before.returncode, after.returncode, after.stderr), (0, 0, b""))
+        added = re.findall(rb"<\?imprint .*?\?>\n", after.stdout, flags=re.S)
+        self.assertEqual(len(added), 1)
+        self.assertEqual(after.stdout.replace(added[0], b""), before.stdout)
 
     def test_svg_saved_again_by_inkscape(self):
         if not shutil.which("inkscape"):

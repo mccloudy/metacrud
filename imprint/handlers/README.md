@@ -16,6 +16,8 @@ how to change it without disturbing anything else.
 | `odf.py` | OpenDocument text, spreadsheet, presentation, drawing | `meta.xml` |
 | `notebook.py` | Jupyter notebooks | The notebook's `metadata` object: its own `title` and `authors`, and one `imprint` member |
 | `text.py` | TXT, CSV, source code, Markdown, MDX, reStructuredText, AsciiDoc, Org, HTML, CSS | Comment block at the top of the file |
+| `text.py` | XML, XHTML | The same block in a `<?imprint ... ?>` processing instruction |
+| `encoding.py` | (no format) | How a text file is encoded: byte-order mark, XML declaration |
 
 ## The contract
 

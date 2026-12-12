@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE catalog>
+<!-- a comment before the outer element -->
+<catalog xmlns="http://example.org/catalog" updated="2026-12-01">
+  <item id="a1" note="x &gt; y">Café ☃ &amp; more</item>
+  <item id="a2"><![CDATA[<raw> text ]]></item>
+  <?keep this instruction?>
+</catalog>
