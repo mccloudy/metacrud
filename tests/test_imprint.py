@@ -103,8 +103,7 @@ ALL = ["sample.txt", "sample.csv", "sample.png", "sample.jpg", "sample_exif.jpg"
        "sample.wav", "sample_8bit.wav", "sample_info.wav", "sample.avi",
        "sample.mp3", "sample_id3v23.mp3", "sample_id3v24.mp3", "sample_padded.mp3",
        "sample.flac", "sample_bare.flac", "sample.ogg", "sample.opus",
-       "sample.mp4", "sample_faststart.mp4", "sample_fragmented.mp4", "sample.m4a",
-       "sample.mov", "sample_padded.mov",
+       "sample_fragmented.mp4", "sample.mov", "sample_padded.mov",
        "sample.heic", "sample.avif", "sample_exif.avif"]
 
 # Signed with a certificate made for the purpose (tests/make_signed_fixtures.py):
@@ -422,8 +421,7 @@ class CrudTests(Base):
                      "sample.zip", "sample_comment.zip",
                      "sample.wav", "sample.avi",
                      "sample.mp3", "sample.flac", "sample_bare.flac",
-                     "sample.ogg", "sample.opus", "sample.mp4", "sample_faststart.mp4",
-                     "sample_fragmented.mp4", "sample.m4a",
+                     "sample.ogg", "sample.opus", "sample_fragmented.mp4",
                      "sample.mov", "sample_padded.mov",
                      "sample.heic", "sample.avif", "sample_exif.avif",
                      "sample.json", "sample_compact.json", "sample_crlf.json",
@@ -4739,13 +4737,101 @@ class OggTests(Base):
 
 
 class Mp4Tests(Base):
-    """MP4: the XMP packet in a 'uuid' box after everything else."""
+    """MP4: the XMP packet in a 'uuid' box after everything else; the
+    tags of the file's own are read and never written."""
 
     SAMPLES = ("sample.mp4", "sample_faststart.mp4", "sample_fragmented.mp4", "sample.m4a")
     XMP_ID = bytes.fromhex("BE7ACFCB97A942E89C71999491E3AFAC")
 
     def boxes(self, path):
         return mp4_mod.parse_boxes(rb(path))
+
+    def tone(self):
+        """What sample.mp4 holds in its own tags."""
+        md = Metadata()
+        md.set("dc:title", ["Tone"])
+        return md
+
+    def test_tags_of_the_file_s_own_are_shown_and_reading_changes_nothing(self):
+        for name, expected in (
+                ("sample.mp4", [("dc:title", "Tone")]),
+                ("sample_faststart.mp4", [("dc:title", "Tone")]),
+                ("sample.m4a", [("dc:title", "Tone"), ("dc:creator", "ffmpeg")]),
+                ("sample_fragmented.mp4", [])):
+            with self.subTest(file=name):
+                path = self.copy(name)
+                original = rb(path)
+                md = imprint.read(path)
+                self.assertEqual([(entry.key, entry.value) for entry in md.entries], expected)
+                self.assertEqual(imprint.write(path, md), [])
+                self.assertEqual(rb(path), original)
+                # A key of another kind is added, and the packet does not repeat the tags.
+                self.assertEqual(self.run_cli("set", path, "local:station=R-17"), (0, "", ""))
+                self.assertNotIn(b"Tone", self.boxes(path)[-1][1][24:]
+                                 if name != "sample_fragmented.mp4" else b"")
+                self.assertEqual([(entry.key, entry.value) for entry in imprint.read(path).entries
+                                  if entry.key != "local:station"], expected)
+                imprint.write(path, md)
+                self.assertEqual(rb(path), original)
+
+    def test_a_key_the_tags_hold_cannot_be_removed(self):
+        path = self.copy("sample.m4a")
+        original = rb(path)
+        for command in (("delete", path, "dc:title"), ("clear", path)):
+            with self.subTest(command=command[0]):
+                self.assertEqual(self.run_cli(*command), (2, "", self.printed(
+                    path, "dc:title: the file's own tag cannot be removed")))
+                self.assertEqual(rb(path), original)
+        with self.assertRaises(ImprintError) as caught:
+            md = imprint.read(path)
+            md.delete("dc:creator")
+            imprint.write(path, md)
+        self.assertEqual(str(caught.exception), self.refusal(
+            path, "dc:creator: the file's own tag cannot be removed"))
+
+    def test_another_value_goes_in_the_packet_and_the_user_is_told_once(self):
+        path = self.copy("sample.mp4")
+        tags = [box for box in self.boxes(path) if box[0] == b"moov"]
+        self.assertEqual(self.run_cli("set", path, "dc:title=Changed"), (0, "", self.printed(
+            path, "dc:title differs from the file's own tag")))
+        self.assertEqual(imprint.read(path).get("dc:title"), ["Changed"])
+        self.assertEqual([box for box in self.boxes(path) if box[0] == b"moov"], tags)
+        self.assertEqual(self.run_cli("set", path, "dc:title=Again", "local:x=1"), (0, "", ""))
+        md = imprint.read(path)
+        md.set("dc:title", ["Tone"])
+        self.assertEqual(imprint.write(path, md), [])
+        md.set("dc:title", ["Other"])
+        self.assertEqual(imprint.write(path, md), ["dc:title differs from the file's own tag"])
+
+    def test_several_values_and_tags_not_understood(self):
+        path = self.copy("sample_fragmented.mp4")
+        boxes = self.boxes(path)
+        at = [kind for kind, _ in boxes].index(b"moov")
+        header = b"".join(raw for kind, raw in mp4_mod.boxes_of(boxes[at][1][8:], "MP4")
+                          if kind != b"udta")
+        data = struct.pack(">II", 1, 0)
+        items = (self.box(b"\xa9ART", self.box(b"data", data + b"Ann Lee")
+                          + self.box(b"data", data + b"Bo Chen"))
+                 + self.box(b"\xa9nam", self.box(b"data", struct.pack(">II", 21, 0) + b"\x00\x01"))
+                 + self.box(b"\xa9day", self.box(b"data", data + b"\xff\xfe"))
+                 + self.box(b"cprt", self.box(b"data", data + "\u00a9 2026".encode("utf-8"))))
+        user = self.box(b"udta", self.box(b"meta", b"\x00" * 4 + self.box(b"ilst", items)))
+        moov = self.box(b"moov", header + user)
+        wb(path, b"".join(raw for _, raw in boxes[:at]) + moov
+           + b"".join(raw for _, raw in boxes[at + 1:]))
+        self.assertEqual([(entry.key, entry.value) for entry in imprint.read(path).entries],
+                         [])
+        items = items.replace(b"\xff\xfe", b"26")
+        user = self.box(b"udta", self.box(b"meta", b"\x00" * 4 + self.box(b"ilst", items)))
+        moov = self.box(b"moov", header + user)
+        wb(path, b"".join(raw for _, raw in boxes[:at]) + moov
+           + b"".join(raw for _, raw in boxes[at + 1:]))
+        self.assertEqual([(entry.key, entry.value) for entry in imprint.read(path).entries], [
+            ("dc:creator", "Ann Lee"), ("dc:creator", "Bo Chen"), ("dc:rights", "\u00a9 2026"),
+            ("dc:date", "26")])
+
+    def box(self, kind, content):
+        return struct.pack(">I4s", 8 + len(content), kind) + content
 
     def test_one_box_is_added_and_nothing_moves(self):
         for name in self.SAMPLES:
@@ -4807,19 +4893,22 @@ class Mp4Tests(Base):
         self.assertNotIn(b"By exiftool", rb(path))
         self.assertEqual(len(rb(path)), len(original) + len(after[-1][1]))
         self.assertEqual(imprint.read(path).get("dc:title"), ["By imprint"])
-        imprint.write(path, Metadata())
-        self.assertEqual(self.boxes(path), after[:-1])
+        # The title goes back to what the file's own tag says; the tag cannot go.
+        imprint.write(path, self.tone())
+        self.assertEqual(self.boxes(path)[:-1], after[:-1])
+        self.assertEqual(imprint.read(path), self.tone())
 
     def test_a_uuid_box_of_someone_else_is_left_alone(self):
         path = self.copy("sample.mp4")
         theirs = struct.pack(">I4s", 8 + 16 + 5, b"uuid") + bytes(range(16)) + b"other"
         wb(path, rb(path) + theirs)
         original = rb(path)
-        self.assertEqual(imprint.read(path).entries, [])
+        self.assertEqual(imprint.read(path), self.tone())
         self.fill(path)
         self.assertEqual(self.boxes(path)[-2][1], theirs)
-        imprint.write(path, Metadata())
-        self.assertEqual(rb(path), original)
+        imprint.write(path, self.tone())
+        self.assertEqual(self.boxes(path)[:-1], mp4_mod.parse_boxes(original))
+        self.assertEqual(imprint.read(path), self.tone())
 
     def test_a_box_with_a_long_length_is_stepped_over(self):
         path = self.copy("sample.mp4")
@@ -4828,8 +4917,9 @@ class Mp4Tests(Base):
         original = rb(path)
         self.fill(path)
         self.assertEqual(self.boxes(path)[-2][1], long_box)
-        imprint.write(path, Metadata())
-        self.assertEqual(rb(path), original)
+        imprint.write(path, self.tone())
+        self.assertEqual(self.boxes(path)[:-1], mp4_mod.parse_boxes(original))
+        self.assertEqual(imprint.read(path), self.tone())
 
     def test_files_not_handled_are_refused(self):
         whole = rb(os.path.join(FIXTURES, "sample.mp4"))
@@ -4868,6 +4958,32 @@ class QuickTimeTests(Base):
 
     def boxes(self, data):
         return mp4_mod.boxes_of(data, "QuickTime file")
+
+    def test_tags_of_the_file_s_own_are_shown_and_never_written(self):
+        path = self.copy("sample_tags.mov")
+        original = rb(path)
+        md = imprint.read(path)
+        self.assertEqual([(entry.key, entry.value) for entry in md.entries], [
+            ("dc:title", "Tone"), ("dc:creator", "ffmpeg"), ("dc:description", "A tone"),
+            ("dc:rights", "(c) 2026"), ("dc:date", "2026")])
+        self.assertEqual(imprint.write(path, md), [])
+        self.assertEqual(rb(path), original)
+        self.assertEqual(self.run_cli("delete", path, "dc:date"), (2, "", self.printed(
+            path, "dc:date: the file's own tag cannot be removed")))
+        self.assertEqual(rb(path), original)
+        self.assertEqual(self.run_cli("set", path, "dc:title=Changed", "local:x=1"),
+                         (0, "", self.printed(path, "dc:title differs from the file's own tag")))
+        after = imprint.read(path)
+        self.assertEqual(after.get("dc:title"), ["Changed"])
+        self.assertEqual(after.get("dc:creator"), ["ffmpeg"])
+        self.assertIn(b"\xa9nam\x00\x04\x55\xc4Tone", rb(path))
+
+    def test_text_in_an_older_language_code_is_read_as_mac_roman(self):
+        path = self.copy("sample_tags.mov")
+        wb(path, rb(path).replace(b"\xa9nam\x00\x04\x55\xc4Tone", b"\xa9nam\x00\x04\x00\x00Caf\x8e"))
+        self.assertEqual(imprint.read(path).get("dc:title"), ["Caf\u00e9"])
+        wb(path, rb(path).replace(b"\xa9nam\x00\x04\x00\x00Caf\x8e", b"\xa9nam\x00\x09\x55\xc4Tone"))
+        self.assertEqual(imprint.read(path).get("dc:title"), [])
 
     def kinds(self, path):
         return [kind for kind, _ in self.boxes(rb(path))]

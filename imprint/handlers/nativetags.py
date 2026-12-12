@@ -23,15 +23,24 @@ XMP reads those tags as well, as a mapping of key to values:
 The packet wins.  A tag only supplies a key the packet has nothing for, and
 such a key is not copied into the packet until its values change, so a file
 tagged by other software is not rewritten by being read and written back.
+
+Where the tags can be changed (MP3, WAV, AVI) the handler brings them into
+step with the packet.  Where they cannot be without moving what the file's
+tables point at (MP4, QuickTime) only the packet is written: a key the
+tags hold cannot be taken away (`require_kept`), and one given another
+value is told to the user (`differing`).
 """
 from __future__ import annotations
 
 import re
 from typing import Dict, List, Optional
 
-from ..model import Entry, Metadata
+from ..model import Entry, ImprintError, Metadata
 
 Tags = Dict[str, List[str]]
+
+STAYS = "%s: the file's own tag cannot be removed"
+DIFFERS = "%s differs from the file's own tag"
 
 _CONTROL = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
 
@@ -65,3 +74,16 @@ def one_value(md: Metadata, key: str) -> Optional[str]:
     when md has none or several."""
     values = md.get(key)
     return values[0] if len(values) == 1 else None
+
+
+def require_kept(md: Metadata, tags: Tags) -> None:
+    """Raise when md lacks a key the tags hold: the tag would stay and
+    the key be read from it again."""
+    for key in tags:
+        if not md.get(key):
+            raise ImprintError(STAYS % key)
+
+
+def differing(held: Metadata, tags: Tags) -> List[str]:
+    """The keys the packet (held) gives other values than the tags do."""
+    return [key for key, values in tags.items() if held.get(key) not in ([], values)]

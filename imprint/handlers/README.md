@@ -13,12 +13,12 @@ how to change it without disturbing anything else.
 | `riff.py` | (no format) | The RIFF container that WebP, WAV and AVI share, and the handler for a `_PMX` chunk and the `INFO` list |
 | `mp3.py` | MP3 | XMP packet in a `PRIV` frame of the ID3v2 tag; a file with no tag gets one; five keys also in the frames players show |
 | `id3text.py` | (no format) | Those frames (`TIT2`, `TPE1`, `TCOP`, `TDRC` or `TYER`, `COMM`) to and from entries |
-| `nativetags.py` | (no format) | A format's own tags beside an XMP packet: the packet wins, a tag supplies a key it lacks |
+| `nativetags.py` | (no format) | A format's own tags beside an XMP packet: the packet wins, a tag supplies a key it lacks; what to refuse and say where the tags cannot be written |
 | `flac.py` | FLAC | Vorbis comments: `TITLE`, `ARTIST`, `DESCRIPTION`, `DATE`, `COPYRIGHT`, `ORGANIZATION` and `LICENSE` for the title, creators, description, date, rights, publisher and license, every other key in one `IMPRINT` comment |
 | `ogg.py` | Ogg Vorbis, Opus | The same comments, in the stream's comment packet; the header's pages are laid out again |
 | `vorbiscomment.py` | (no format) | Vorbis comments to and from entries, for FLAC and Ogg |
-| `mp4.py` | MP4 (`.mp4`, `.m4v`, `.m4a`) | XMP packet in a `uuid` box after everything else, so nothing the file's tables point at moves |
-| `quicktime.py` | QuickTime (`.mov`, `.qt`) | XMP packet in an `XMP_` box in the movie header's user data (`moov/udta`); refused when the sound and pictures would have to move |
+| `mp4.py` | MP4 (`.mp4`, `.m4v`, `.m4a`) | XMP packet in a `uuid` box after everything else, so nothing the file's tables point at moves; the item list (`moov/udta/meta/ilst`) is read, never written |
+| `quicktime.py` | QuickTime (`.mov`, `.qt`) | XMP packet in an `XMP_` box in the movie header's user data (`moov/udta`); refused when the sound and pictures would have to move; the user data's text tags are read, never written |
 | `heif.py` | HEIC, AVIF (`.heic`, `.heif`, `.avif`) | XMP packet as an item of the `meta` box (`iinf`, `iloc`, a `cdsc` reference to the picture), its bytes in an `mdat` box at the end; the picture's offsets are rewritten when `meta` grows, and the user is told |
 | `tiff.py` | TIFF | XMP packet in tag 700 of the first image directory; packet and directory added at the end, nothing moved |
 | `svg.py` | SVG | XMP packet in the `<metadata>` element of the outer `<svg>`, edited in the text |

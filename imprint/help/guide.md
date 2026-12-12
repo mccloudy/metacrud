@@ -941,7 +941,7 @@ uses that place, so other programs see it too.
 | Photos and images (`.jpg`, `.png`, `.gif`, `.webp`, `.tif`, `.svg`) | An XMP packet, the standard used by cameras and photo software |
 | HEIC and AVIF pictures (`.heic`, `.heif`, `.avif`) | An XMP packet, listed in the file as one of its items |
 | MP3, WAV and AVI (`.mp3`, `.wav`, `.avi`) | An XMP packet, and the title, creator, description, rights and date also in the file's own tags, which players show |
-| MP4 and QuickTime (`.mp4`, `.m4a`, `.mov`) | An XMP packet; players show their own tags, not this |
+| MP4 and QuickTime (`.mp4`, `.m4a`, `.mov`) | An XMP packet; the file's own tags, which players show, are read and never changed |
 | FLAC and Ogg sound (`.flac`, `.ogg`, `.opus`) | Its tags, under the names players show: `TITLE`, `ARTIST`, `DESCRIPTION`, `DATE`, `COPYRIGHT`, `ORGANIZATION` (the publisher) and `LICENSE` (`dcterms:license`); everything else in one tag named `IMPRINT` |
 | PDF | The document's XMP metadata, with title, author, subject and keywords also in the PDF's own fields |
 | Word, Excel, PowerPoint | The document properties, as shown under File > Info |
@@ -1022,6 +1022,24 @@ The value is in the packet all the same.
 Nothing else in the file moves: in a WAV or AVI file whose tags come before
 the sound, a tag that has to change is blanked where it is and written
 again at the end of the file.
+
+An MP4 or QuickTime file has such tags too, and imprint shows them for the
+same five keys when the packet has nothing for one. It does not change
+them: they sit in the part of the file that comes before the sound and
+pictures in most files, and those must not move. So a new value for such a
+key goes in the packet alone, and imprint says so once:
+
+```text
+imprint: clip.mp4: dc:title differs from the file's own tag
+```
+
+imprint shows the packet's value from then on; a player goes on showing
+the tag. A key the tags hold cannot be taken away, because the tag would
+still be there:
+
+```text
+imprint: clip.mp4: dc:title: the file's own tag cannot be removed
+```
 
 A tar archive can begin with a header about the whole archive (a "pax
 global header"), which every program that reads tar passes over when it

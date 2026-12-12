@@ -27,6 +27,19 @@ there.  The one box that has to stay last, the index of a fragmented file
 An XMP box other software put elsewhere is blanked where it is, as a 'free'
 box of the same length, and the packet goes to the end.
 
+The tags players show are a list of items in the movie header
+('moov/udta/meta/ilst'), each a box named for the tag holding 'data' boxes
+of text:
+
+    dc:title        ©nam        dc:rights  cprt
+    dc:creator      ©ART        dc:date    ©day
+    dc:description  ©cmt
+
+They are read, and shown for the keys the packet has nothing for.  They
+are never written: the movie header usually comes before the sound and
+pictures, which would move.  So a key they hold cannot be removed, and the
+user is told when the packet gives one another value than its tag.
+
 QuickTime (.mov) and HEIF (.heic, .avif) files begin the same way and keep
 XMP elsewhere; they are not handled here (QuickTime is in `quicktime`).
 """
@@ -38,8 +51,17 @@ from typing import List, Optional, Tuple
 from ..model import Metadata, ImprintError
 from ..registry import Handler, register
 from .. import xmp
+from .nativetags import DIFFERS, Tags, clean, differing, filled, for_packet, require_kept
 
 FILE_TYPE, UUID, FREE, FRAGMENT_INDEX = b"ftyp", b"uuid", b"free", b"mfra"
+MOVIE, USER_DATA, META, ITEM_LIST, ITEM_DATA = b"moov", b"udta", b"meta", b"ilst", b"data"
+ITEM_NAMES = {
+    "dc:title": b"\xa9nam", "dc:creator": b"\xa9ART", "dc:description": b"\xa9cmt",
+    "dc:rights": b"cprt", "dc:date": b"\xa9day",
+}
+_TEXT = 1                   # what a 'data' box says it holds: text in UTF-8
+_DATA_HEADER = 8            # that, and a locale, before the text
+_VERSION = 4                # the version and flags a 'meta' box begins with
 XMP_ID = bytes.fromhex("BE7ACFCB97A942E89C71999491E3AFAC")
 _HEADER = 8                 # the length and the type
 _LONG_HEADER = 16           # the same with an eight-byte length after them
@@ -98,6 +120,52 @@ def brand_of(boxes: List[Box]) -> bytes:
     if not boxes or boxes[0][0] != FILE_TYPE:
         return b""
     return boxes[0][1][_HEADER:_HEADER + 4]
+
+
+def _inside(boxes: List[Box], path: Tuple[bytes, ...], what: str) -> List[Box]:
+    """The boxes inside the first box of each type on the path in turn;
+    none when a box on the path is missing."""
+    for kind in path:
+        found = [box for box in boxes if box[0] == kind]
+        if not found:
+            return []
+        content = content_of(found[0])
+        boxes = boxes_of(content[_VERSION:] if kind == META else content, what)
+    return boxes
+
+
+def _item_texts(item: Box, what: str) -> List[str]:
+    """The texts an item of the list holds."""
+    texts = []
+    for box in boxes_of(content_of(item), what):
+        content = content_of(box)
+        if box[0] == ITEM_DATA and struct.unpack(">I", content[:4].rjust(4, b"\xff"))[0] == _TEXT:
+            texts.append(content[_DATA_HEADER:].decode("utf-8"))
+    return texts
+
+
+def item_tags(parts: List[Box], what: str) -> Tags:
+    """The values the item list in a movie header's boxes holds, by key;
+    nothing when there is no list or it is not understood."""
+    tags: Tags = {}
+    try:
+        items = _inside(parts, (USER_DATA, META, ITEM_LIST), what)
+        for key, name in ITEM_NAMES.items():
+            named = [item for item in items if item[0] == name]
+            texts = _item_texts(named[0], what) if named else []
+            if texts and clean(texts) == texts:
+                tags[key] = texts
+    except (ImprintError, UnicodeDecodeError):
+        return {}
+    return tags
+
+
+def _tags(boxes: List[Box]) -> Tags:
+    """The tags of an MP4 file's own."""
+    try:
+        return item_tags(_inside(boxes, (MOVIE,), WHAT), WHAT)
+    except ImprintError:
+        return {}
 
 
 def parse_boxes(data: bytes) -> List[Box]:
@@ -160,12 +228,15 @@ class Mp4Handler(Handler):
         return head[4:_HEADER] == FILE_TYPE
 
     def read_bytes(self, data: bytes) -> Metadata:
-        return xmp.read_packet(_find(parse_boxes(data))[1])
+        boxes = parse_boxes(data)
+        return filled(xmp.read_packet(_find(boxes)[1]), _tags(boxes))
 
     def write_bytes(self, data: bytes, md: Metadata) -> bytes:
         boxes = parse_boxes(data)
         index, existing = _find(boxes)
-        packet = xmp.update_packet(existing, md)
+        tags = _tags(boxes)
+        require_kept(md, tags)
+        packet = xmp.update_packet(existing, for_packet(md, xmp.read_packet(existing), tags))
         if packet is None and index is None:
             return data
         if index is not None and index == _our_place(boxes) - 1:
@@ -175,3 +246,12 @@ class Mp4Handler(Handler):
         if packet is not None:
             boxes.insert(_our_place(boxes), _xmp_box(packet))
         return b"".join(raw for _, raw in boxes)
+
+    def _differing(self, data: bytes) -> List[str]:
+        """The keys the packet gives other values than the file's own tags."""
+        boxes = parse_boxes(data)
+        return differing(xmp.read_packet(_find(boxes)[1]), _tags(boxes))
+
+    def write_notes(self, old: bytes, new: bytes) -> List[str]:
+        before = self._differing(old)
+        return [DIFFERS % key for key in self._differing(new) if key not in before]
