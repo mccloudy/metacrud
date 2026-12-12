@@ -71,6 +71,7 @@ from imprint.handlers import mp3 as mp3_mod      # noqa: E402
 from imprint.handlers import flac as flac_mod    # noqa: E402
 from imprint.handlers import ogg as ogg_mod      # noqa: E402
 from imprint.handlers import mp4 as mp4_mod      # noqa: E402
+from imprint.handlers import quicktime as quicktime_mod      # noqa: E402
 from imprint.handlers import epub as epub_mod    # noqa: E402
 from imprint.handlers import vorbiscomment      # noqa: E402
 from imprint.model import KNOWN_PREFIXES         # noqa: E402
@@ -94,7 +95,8 @@ ALL = ["sample.txt", "sample.csv", "sample.png", "sample.jpg", "sample_exif.jpg"
        "sample.wav", "sample_8bit.wav", "sample_info.wav", "sample.avi",
        "sample.mp3", "sample_id3v23.mp3", "sample_id3v24.mp3", "sample_padded.mp3",
        "sample.flac", "sample_bare.flac", "sample.ogg", "sample.opus",
-       "sample.mp4", "sample_faststart.mp4", "sample_fragmented.mp4", "sample.m4a"]
+       "sample.mp4", "sample_faststart.mp4", "sample_fragmented.mp4", "sample.m4a",
+       "sample.mov", "sample_padded.mov"]
 
 # Signed with a certificate made for the purpose (tests/make_signed_fixtures.py):
 # as it was, and after two metadata updates that the signature therefore covers.
@@ -4068,13 +4070,241 @@ class Mp4Tests(Base):
                     self.assertTrue(err.startswith(message), err)
                 self.assertEqual(rb(path), content)
 
-    def test_quicktime_and_heif_names_are_not_supported(self):
-        for name in ("clip.mov", "photo.heic", "raw.cr3"):
+    def test_heif_and_raw_names_are_not_supported(self):
+        for name in ("photo.heic", "raw.cr3"):
             with self.subTest(name):
                 path = self.copy("sample.mp4", name)
                 with self.assertRaises(ImprintError) as caught:
                     imprint.read(path)
                 self.assertIn("unsupported format", str(caught.exception))
+
+
+class QuickTimeTests(Base):
+    """QuickTime: the XMP packet in 'moov/udta/XMP_', and nothing the
+    movie's tables point at ever moves."""
+
+    def boxes(self, data):
+        return mp4_mod.boxes_of(data, "QuickTime file")
+
+    def kinds(self, path):
+        return [kind for kind, _ in self.boxes(rb(path))]
+
+    def place_of(self, path, kind):
+        """Where the first top-level box of a type starts in the file."""
+        pos = 0
+        for found, raw in self.boxes(rb(path)):
+            if found == kind:
+                return pos
+            pos += len(raw)
+        raise AssertionError("no %r box" % kind)
+
+    def user_data(self, path):
+        """The boxes in the movie header's user data."""
+        movie = quicktime_mod._Movie(rb(path))
+        return movie.items, movie.tail
+
+    def rebuilt(self, change):
+        """sample.mov with the boxes of its movie header changed by a function."""
+        boxes = self.boxes(rb(os.path.join(FIXTURES, "sample.mov")))
+        parts = change(self.boxes(mp4_mod.content_of(boxes[-1])))
+        boxes[-1] = mp4_mod.build_box(b"moov", b"".join(raw for _, raw in parts), "test")
+        path = os.path.join(self.dir, "rebuilt.mov")
+        wb(path, b"".join(raw for _, raw in boxes))
+        return path
+
+    def frames(self, path):
+        result = subprocess.run([ffmpeg_program(), "-loglevel", "error", "-i", path,
+                                 "-f", "framemd5", "-"], capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def test_the_packet_goes_in_the_movie_headers_user_data(self):
+        path = self.copy("sample.mov")
+        original = rb(path)
+        before = self.boxes(original)
+        md = self.fill(path)
+        self.assertEqual(imprint.read(path), md)
+        after = self.boxes(rb(path))
+        self.assertEqual(after[:-1], before[:-1])
+        self.assertEqual(after[-1][0], b"moov")
+        items, tail = self.user_data(path)
+        self.assertEqual(([kind for kind, _ in items], tail), ([b"\xa9swr", b"XMP_"], b""))
+        self.assertTrue(items[1][1][8:].startswith(b"<?xpacket begin="))
+        self.assertEqual(rb(path)[:self.place_of(path, b"moov")],
+                         original[:self.place_of(path, b"moov")])
+        imprint.write(path, Metadata())
+        self.assertEqual(rb(path), original)
+
+    def test_a_free_box_after_the_header_takes_up_the_difference(self):
+        path = self.copy("sample_padded.mov")
+        original = rb(path)
+        data_at = self.place_of(path, b"mdat")
+        md = self.fill(path)
+        self.assertEqual(imprint.read(path), md)
+        self.assertEqual(len(rb(path)), len(original))
+        self.assertEqual(self.place_of(path, b"mdat"), data_at)
+        self.assertEqual(rb(path)[data_at:], original[data_at:])
+        self.assertEqual(self.kinds(path), [b"ftyp", b"moov", b"free", b"wide", b"mdat"])
+        imprint.write(path, Metadata())
+        self.assertEqual(rb(path), original)
+
+    def test_a_header_that_cannot_grow_is_left_alone(self):
+        md = Metadata()
+        md.set("dc:title", ["A title"])
+        large = Metadata()
+        large.set("dc:description", ["x" * 20000])
+        for name, wanted in (("sample_faststart.mov", md), ("sample_padded.mov", large)):
+            with self.subTest(file=name):
+                path = self.copy(name)
+                original = rb(path)
+                self.assertEqual(imprint.read(path).entries, [])
+                with self.assertRaises(ImprintError) as caught:
+                    imprint.write(path, wanted)
+                self.assertEqual(str(caught.exception), "movie data would have to move")
+                self.assertEqual(rb(path), original)
+        path = self.copy("sample_faststart.mov")
+        code, out, err = self.run_cli("set", path, "title=A title")
+        self.assertEqual((code, out, err), (2, "", "imprint: movie data would have to move\n"))
+
+    def test_padding_that_is_used_up_exactly_is_removed(self):
+        path = self.copy("sample_padded.mov")
+        md = Metadata()
+        md.set("dc:title", ["x"])
+        imprint.write(path, md)
+        spare = len(self.boxes(rb(path))[2][1])
+        md.set("dc:title", ["x" * (1 + spare)])
+        imprint.write(path, md)
+        self.assertEqual(self.kinds(path), [b"ftyp", b"moov", b"wide", b"mdat"])
+        self.assertEqual(imprint.read(path), md)
+        # Four bytes fewer leave no room for a 'free' box: the packet is
+        # filled out with spaces to the length it had.
+        length = len(rb(path))
+        md.set("dc:title", ["x" * (spare - 3)])
+        imprint.write(path, md)
+        self.assertEqual(imprint.read(path), md)
+        self.assertEqual(len(rb(path)), length)
+        self.assertEqual(self.kinds(path), [b"ftyp", b"moov", b"wide", b"mdat"])
+        self.assertIn(b'</x:xmpmeta>\n    <?xpacket end="w"?>', rb(path))
+
+    def test_a_packet_written_by_exiftool_is_changed_and_nothing_moves(self):
+        path = self.copy("sample_exiftool.mov")
+        original = rb(path)
+        self.assertEqual(self.kinds(path), [b"ftyp", b"moov", b"mdat"])
+        md = imprint.read(path)
+        self.assertEqual(md.get("dc:title"), ["By exiftool"])
+        md.set("dc:title", ["By imprint, and longer than it was"])
+        md.set("qudt:hasUnit", ["unit:M"], ("column", "depth"))
+        imprint.write(path, md)
+        self.assertEqual(imprint.read(path), md)
+        self.assertEqual(len(rb(path)), len(original))
+        self.assertEqual(self.kinds(path), [b"ftyp", b"moov", b"free", b"mdat"])
+        data_at = self.place_of(path, b"mdat")
+        self.assertEqual(rb(path)[data_at:], original[data_at:])
+        self.assertNotIn(b"By exiftool", rb(path))
+        imprint.write(path, Metadata())
+        self.assertEqual(self.kinds(path), [b"ftyp", b"moov", b"free", b"mdat"])
+        self.assertEqual(rb(path)[data_at:], original[data_at:])
+        self.assertNotIn(b"xpacket", rb(path))
+
+    def without_user_data(self, parts):
+        return [box for box in parts if box[0] != b"udta"]
+
+    def test_a_header_without_user_data_gets_it_and_loses_it_again(self):
+        path = self.rebuilt(self.without_user_data)
+        original = rb(path)
+        md = self.fill(path)
+        self.assertEqual(imprint.read(path), md)
+        self.assertEqual([kind for kind, _ in self.user_data(path)[0]], [b"XMP_"])
+        imprint.write(path, Metadata())
+        self.assertEqual(rb(path), original)
+
+    def terminated(self, parts):
+        user = parts[-1]
+        return parts[:-1] + [mp4_mod.build_box(
+            b"udta", mp4_mod.content_of(user) + b"\x00\x00\x00\x00", "test")]
+
+    def test_user_data_ended_by_four_zero_bytes_keeps_them_last(self):
+        path = self.rebuilt(self.terminated)
+        original = rb(path)
+        md = self.fill(path)
+        self.assertEqual(imprint.read(path), md)
+        items, tail = self.user_data(path)
+        self.assertEqual(([kind for kind, _ in items], tail),
+                         ([b"\xa9swr", b"XMP_"], b"\x00\x00\x00\x00"))
+        imprint.write(path, Metadata())
+        self.assertEqual(rb(path), original)
+
+    def test_a_file_without_a_file_type_box_and_the_other_extension(self):
+        whole = rb(os.path.join(FIXTURES, "sample.mov"))
+        path = os.path.join(self.dir, "old.qt")
+        wb(path, whole[20:])
+        md = self.fill(path)
+        self.assertEqual(imprint.read(path), md)
+        self.assertEqual(self.kinds(path), [b"wide", b"mdat", b"moov"])
+
+    def twice(self, parts):
+        packet = mp4_mod.build_box(b"XMP_", b"<x/>", "test")
+        user = mp4_mod.build_box(b"udta", packet[1] + packet[1], "test")
+        return parts[:-1] + [user]
+
+    def compressed(self, parts):
+        return [mp4_mod.build_box(b"cmov", b"\x00" * 8, "test")]
+
+    def test_files_not_understood_are_refused_and_left_alone(self):
+        whole = rb(os.path.join(FIXTURES, "sample.mov"))
+        cases = {
+            "MP4 under this name": (rb(os.path.join(FIXTURES, "sample.mp4")),
+                                    "not a QuickTime file"),
+            "cut short": (whole[:-50], "QuickTime file is truncated or damaged"),
+            "no movie header": (whole[:4337], "QuickTime file has no single movie header"),
+            "two movie headers": (whole + whole[4337:],
+                                  "QuickTime file has no single movie header"),
+            "text": (b"not a movie at all", "QuickTime file is truncated or damaged"),
+            "two packets": (rb(self.rebuilt(self.twice)),
+                            "QuickTime file has more than one XMP box"),
+            "compressed header": (rb(self.rebuilt(self.compressed)),
+                                  "compressed QuickTime movie headers are not supported"),
+        }
+        for label, (content, message) in cases.items():
+            with self.subTest(label):
+                path = os.path.join(self.dir, "odd.mov")
+                wb(path, content)
+                for action in (imprint.read, self.fill):
+                    with self.assertRaises(ImprintError) as caught:
+                        action(path)
+                    self.assertEqual(str(caught.exception), message)
+                self.assertEqual(rb(path), content)
+
+    def test_the_movie_plays_the_same(self):
+        if not ffmpeg_program():
+            self.skipTest("ffmpeg not installed")
+        for name in ("sample.mov", "sample_padded.mov", "sample_exiftool.mov"):
+            with self.subTest(file=name):
+                path = self.copy(name)
+                before = self.frames(path)
+                md = imprint.read(path)
+                md.set("dc:title", ["A title"])
+                md.set("dc:creator", ["Ada", "Ben"])
+                imprint.write(path, md)
+                self.assertEqual(self.frames(path), before)
+
+    def test_exiftool_reads_what_is_written(self):
+        if not shutil.which("exiftool"):
+            self.skipTest("exiftool not installed")
+        for name in ("sample.mov", "sample_padded.mov", "sample_exiftool.mov"):
+            with self.subTest(file=name):
+                path = self.copy(name)
+                md = imprint.read(path)
+                md.set("dc:title", ["A title"])
+                md.set("dc:creator", ["Ada", "Ben"])
+                imprint.write(path, md)
+                result = subprocess.run(
+                    ["exiftool", "-validate", "-warning", "-a", "-j", "-XMP-dc:all", path],
+                    capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                read = json.loads(result.stdout.decode("utf-8"))[0]
+                self.assertEqual((read["Validate"], read["Title"], read["Creator"]),
+                                 ("OK", "A title", ["Ada", "Ben"]))
 
 
 class EpubTests(Base):
