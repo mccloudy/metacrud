@@ -248,6 +248,9 @@ class Metadata:
         self.offered: Mapping[str, str] = {}
         # Keys present in the file that imprint cannot edit (structured XMP values).
         self.opaque: List[str] = []
+        # What the reader has to say about the file, for the user and never
+        # stored: part of the metadata could not be read, for instance.
+        self.notes: List[str] = []
 
     # -- prefixes -----------------------------------------------------------
     def declare_prefix(self, prefix: str, iri: str) -> None:
@@ -418,6 +421,7 @@ class Metadata:
         md.entries = list(self.entries)
         md.prefixes = dict(self.prefixes)
         md.opaque = list(self.opaque)
+        md.notes = list(self.notes)
         return md
 
     def __eq__(self, other) -> bool:

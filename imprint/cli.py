@@ -158,6 +158,14 @@ def _print_listing(md: Metadata, stream, flat: bool = False) -> None:
               file=stream)
 
 
+def _read(path: str) -> Metadata:
+    """A file's metadata, with what its reader had to say about it on stderr."""
+    md = read(path)
+    for note in md.notes:
+        print("imprint: %s: %s" % (path, note), file=sys.stderr)
+    return md
+
+
 def _read_to_change(path: str, config: Config) -> Metadata:
     """A file's metadata, in which the prefixes of the local vocabularies need no declaring."""
     md = read(path)
@@ -213,7 +221,7 @@ def _field_document(field: TemplateField) -> dict:
 
 
 def cmd_list(args) -> int:
-    md = read(args.file)
+    md = _read(args.file)
     if args.template is None:
         if args.json:
             print(export.to_json(md))
@@ -234,7 +242,7 @@ def cmd_list(args) -> int:
 
 
 def cmd_get(args) -> int:
-    md = read(args.file)
+    md = _read(args.file)
     scope, key = parse_key(args.key)
     values = md.get(key, scope)
     if not values:
@@ -378,7 +386,7 @@ def _columns_document(columns: List[ColumnDescription]) -> dict:
 
 def cmd_columns(args) -> int:
     usual = column_fields(load_config(args.file))
-    columns = describe_columns(read(args.file), column_names(args.file), usual)
+    columns = describe_columns(_read(args.file), column_names(args.file), usual)
     if args.json:
         print(export.dump_json(_columns_document(columns)))
     else:
@@ -441,7 +449,7 @@ def cmd_apply(args) -> int:
 
 
 def cmd_copy(args) -> int:
-    src = read(args.source)
+    src = _read(args.source)
     dst = read(args.target)
     for name, iri in src.used_prefixes().items():
         dst.prefixes.setdefault(name, iri)
@@ -458,7 +466,7 @@ def cmd_copy(args) -> int:
 
 
 def cmd_export(args) -> int:
-    md = read(args.file)
+    md = _read(args.file)
     if args.format == "json":
         print(export.to_json(md))
     elif args.format == "turtle":

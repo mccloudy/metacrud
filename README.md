@@ -95,6 +95,14 @@ touched. `--no-compact` on a command that writes, or `compact = no` in
 for one command, and `imprint compact FILE ...` drops them without changing
 the metadata.
 
+**Large metadata in a JPEG.** One JPEG segment holds under 64 KB. A larger
+packet is stored as Extended XMP, the XMP specification's way: the largest
+values move to further segments and the rest stay in the standard packet,
+which every reader finds. A reader that knows only the standard packet does
+not see the values that moved. A file whose extended segments do not match
+its packet is read from the standard packet alone, with a note, and is not
+written to.
+
 **Checking.** `imprint check FILE ...` changes nothing and prints one line for
 each thing that looks like a slip, or nothing for a clean file:
 

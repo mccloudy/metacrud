@@ -955,6 +955,13 @@ everything before it. `--no-compact` on a command, or `compact = no` under
 `[pdf]` in `imprint.conf`, keeps the earlier changes; `imprint compact FILE`
 then drops them when you choose.
 
+A photo in a `.jpg` file keeps its information in pieces of at most 64 KB.
+More than that is divided as the XMP standard lays down: the largest values
+go to further pieces and the rest stay in the first, where every program
+looks. Programs that read only the first piece (many simple ones do) will
+not see the values that were moved; photo software and `exiftool` see all
+of them.
+
 `imprint formats` lists every kind of file imprint can label.
 
 ## 10. Reference

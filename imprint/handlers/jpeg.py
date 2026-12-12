@@ -15,8 +15,16 @@
 """JPEG: the XMP packet lives in an APP1 segment labeled 'http://ns.adobe.com/xap/1.0/'.
 
 A JPEG is a start marker followed by segments (marker, length, data) up to the
-compressed image scan.  We insert or replace one APP1 segment in the header;
+compressed image scan.  We insert or replace the XMP segments in the header;
 image data is copied through untouched.
+
+A segment holds under 64 KB.  A larger packet is stored as the XMP
+specification lays down (Part 3, "Extended XMP in JPEG"): a standard packet
+that fits, and the rest cut into further APP1 segments labeled
+'http://ns.adobe.com/xmp/extension/', each carrying the MD5 digest of the
+whole extended part, its length and the piece's offset.  The standard packet
+names the digest; extended segments that do not answer to it are not read,
+and a file that has such segments is not written to.
 """
 from __future__ import annotations
 
@@ -31,8 +39,16 @@ SOI = b"\xff\xd8"
 XMP_HEADER = b"http://ns.adobe.com/xap/1.0/\x00"
 EXIF_HEADER = b"Exif\x00\x00"
 MAX_PACKET = 65535 - 2 - len(XMP_HEADER)
+EXTENSION_HEADER = b"http://ns.adobe.com/xmp/extension/\x00"
+# Signature, digest, full length and offset come before the piece itself.
+_PIECE_AT = 4 + len(EXTENSION_HEADER) + 32 + 4 + 4
+# The size the specification suggests; a reader takes any.
+PIECE_SIZE = 65400
+NOT_READ = "Extended XMP does not match the packet; not read"
+NOT_WRITTEN = "JPEG has Extended XMP that does not match the packet"
 
 Segment = Tuple[int, bytes]  # (marker byte, raw segment bytes including marker and length)
+Piece = Tuple[str, int, int, bytes]  # (digest, length of the whole, offset, data)
 
 
 def parse_header(data: bytes) -> Tuple[List[Segment], int]:
@@ -68,12 +84,98 @@ def _xmp_of(segment: Segment) -> Optional[bytes]:
     return None
 
 
+def _extension_of(segment: Segment) -> Optional[Piece]:
+    """The piece of extended XMP a segment holds, None for any other segment."""
+    marker, raw = segment
+    signed = raw[4:4 + len(EXTENSION_HEADER)] == EXTENSION_HEADER
+    if marker != 0xE1 or not signed or len(raw) < _PIECE_AT:
+        return None
+    digest = raw[_PIECE_AT - 40:_PIECE_AT - 8].decode("ascii", "replace")
+    length, offset = struct.unpack(">II", raw[_PIECE_AT - 8:_PIECE_AT])
+    return digest.upper(), length, offset, raw[_PIECE_AT:]
+
+
+def _joined(pieces: List[Piece], digest: str) -> Optional[bytes]:
+    """The extended part with this digest put together from its pieces, None
+    when a piece is missing or the whole is not what the digest says."""
+    parts, end = [], 0
+    for _, length, offset, data in sorted(p for p in pieces if p[0] == digest):
+        if offset != end:
+            return None
+        parts.append(data)
+        end += len(data)
+    whole = b"".join(parts)
+    if not parts or end != length or xmp.digest_of(whole) != digest:
+        return None
+    return whole
+
+
+def _current_xmp(segments: List[Segment]) -> Tuple[Optional[int], Optional[xmp.Packet], bool]:
+    """(index of the standard XMP segment, the file's whole packet, whether
+    every extended segment belongs to it).
+
+    The packet is the standard one with its extended part taken in.  Extended
+    segments the standard packet does not name are left out, as are those of
+    a part that is incomplete.
+    """
+    pieces = [p for p in map(_extension_of, segments) if p is not None]
+    for index, segment in enumerate(segments):
+        standard = _xmp_of(segment)
+        if standard is not None:
+            break
+    else:
+        return None, None, not pieces
+    packet = xmp.Packet.parse(standard)
+    digest = packet.take_extended_digest()
+    if digest is None:
+        return index, packet, not pieces
+    digest = digest.upper()
+    extended = _joined(pieces, digest)
+    if extended is None:
+        return index, packet, False
+    packet.absorb(xmp.Packet.parse(extended))
+    return index, packet, all(p[0] == digest for p in pieces)
+
+
+def _segment(payload: bytes) -> bytes:
+    return b"\xff\xe1" + struct.pack(">H", len(payload) + 2) + payload
+
+
+def _xmp_segments(packet: xmp.Packet) -> List[bytes]:
+    """The segments that store a packet: one when it fits, as most do, else
+    the standard packet followed by the pieces of its extended part."""
+    standard, extended = xmp.partition(packet, MAX_PACKET)
+    out = [_segment(XMP_HEADER + standard)]
+    if extended is None:
+        return out
+    if len(extended) > 0xFFFFFFFF:
+        raise ImprintError("metadata is too large for a JPEG")
+    head = EXTENSION_HEADER + xmp.digest_of(extended).encode("ascii")
+    for offset in range(0, len(extended), PIECE_SIZE):
+        place = struct.pack(">II", len(extended), offset)
+        out.append(_segment(head + place + extended[offset:offset + PIECE_SIZE]))
+    return out
+
+
+def _insert_at(segments: List[Segment], index: Optional[int]) -> int:
+    """How many of the segments that are not XMP come before the XMP: those
+    before the packet there was, else the leading JFIF and Exif segments."""
+    if index is not None:
+        return sum(1 for s in segments[:index] if _extension_of(s) is None)
+    count = 0
+    for marker, raw in segments:
+        if marker != 0xE0 and not (marker == 0xE1 and raw[4:10] == EXIF_HEADER):
+            break
+        count += 1
+    return count
+
+
 @register
 class JpegHandler(Handler):
     name = "jpeg"
     description = "JPEG image"
     extensions = (".jpg", ".jpeg", ".jpe")
-    storage = "XMP packet in an APP1 segment"
+    storage = "XMP packet in an APP1 segment (Extended XMP past 64 KB)"
     binary = True
 
     @classmethod
@@ -82,53 +184,22 @@ class JpegHandler(Handler):
 
     def read_bytes(self, data: bytes) -> Metadata:
         segments, _ = parse_header(data)
-        for seg in segments:
-            packet = _xmp_of(seg)
-            if packet is not None:
-                return xmp.read_packet(packet)
-        return Metadata()
+        _, packet, sound = _current_xmp(segments)
+        md = packet.to_metadata() if packet is not None else Metadata()
+        if not sound:
+            md.notes.append(NOT_READ)
+        return md
 
     def write_bytes(self, data: bytes, md: Metadata) -> bytes:
         segments, rest = parse_header(data)
-        index, existing = None, None
-        for i, seg in enumerate(segments):
-            packet = _xmp_of(seg)
-            if packet is not None:
-                index, existing = i, packet
-                break
-        packet = xmp.update_packet(existing, md)
-        if packet is None and index is None:
+        index, packet, sound = _current_xmp(segments)
+        if not sound:
+            raise ImprintError(NOT_WRITTEN)
+        packet = packet if packet is not None else xmp.Packet()
+        new = _xmp_segments(packet) if packet.update(md) else []
+        if not new and index is None:
             return data
-        new_seg = None
-        if packet is not None:
-            if len(packet) > MAX_PACKET:
-                raise ImprintError(
-                    "metadata is too large for a JPEG (%d bytes; the limit is %d). "
-                    "Shorten the values." % (len(packet), MAX_PACKET)
-                )
-            payload = XMP_HEADER + packet
-            new_seg = b"\xff\xe1" + struct.pack(">H", len(payload) + 2) + payload
-        out = [SOI]
-        if index is not None:
-            for i, (_, raw) in enumerate(segments):
-                if i == index:
-                    if new_seg is not None:
-                        out.append(new_seg)
-                else:
-                    out.append(raw)
-        else:
-            # Insert after the leading JFIF (APP0) and Exif (APP1) segments.
-            insert_at = 0
-            for i, (marker, raw) in enumerate(segments):
-                if marker == 0xE0 or (marker == 0xE1 and raw[4:10] == EXIF_HEADER):
-                    insert_at = i + 1
-                else:
-                    break
-            for i, (_, raw) in enumerate(segments):
-                if i == insert_at:
-                    out.append(new_seg)
-                out.append(raw)
-            if insert_at >= len(segments):
-                out.append(new_seg)
-        out.append(data[rest:])
-        return b"".join(out)
+        others = [raw for i, (marker, raw) in enumerate(segments)
+                  if i != index and _extension_of((marker, raw)) is None]
+        at = _insert_at(segments, index)
+        return b"".join([SOI] + others[:at] + new + others[at:] + [data[rest:]])
