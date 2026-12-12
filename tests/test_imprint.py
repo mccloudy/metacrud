@@ -37,6 +37,7 @@ import tarfile
 import tempfile
 import unittest
 import warnings
+import wave
 import xml.etree.ElementTree as ET
 import zipfile
 from unittest import mock
@@ -64,6 +65,7 @@ from imprint.handlers import webp as webp_mod    # noqa: E402
 from imprint.handlers import tiff as tiff_mod    # noqa: E402
 from imprint.handlers import notebook as notebook_mod    # noqa: E402
 from imprint.handlers import ziparchive as zip_mod    # noqa: E402
+from imprint.handlers import riff as riff_mod    # noqa: E402
 from imprint.model import KNOWN_PREFIXES         # noqa: E402
 from imprint import completion, keys, manpage     # noqa: E402
 from imprint import rdfterms, values              # noqa: E402
@@ -79,7 +81,8 @@ ALL = ["sample.txt", "sample.csv", "sample.png", "sample.jpg", "sample_exif.jpg"
        "sample.pdf", "sample_xrefstream.pdf", "sample_with_xmp.pdf",
        "sample.docx", "sample.pptx", "sample.xlsx",
        "sample.odt", "sample.ods", "sample.odp", "sample.ipynb",
-       "sample.zip", "sample_comment.zip"]
+       "sample.zip", "sample_comment.zip",
+       "sample.wav", "sample_8bit.wav", "sample_info.wav", "sample.avi"]
 
 # Signed with a certificate made for the purpose (tests/make_signed_fixtures.py):
 # as it was, and after two metadata updates that the signature therefore covers.
@@ -123,6 +126,15 @@ def have(module):
         return True
     except Exception:
         return False
+
+
+def ffmpeg_program():
+    """The ffmpeg to check sound and video with: the one on PATH, else the
+    one the imageio-ffmpeg package carries, else None."""
+    found = shutil.which("ffmpeg")
+    if found or not have("imageio_ffmpeg"):
+        return found
+    return importlib.import_module("imageio_ffmpeg").get_ffmpeg_exe()
 
 
 def rb(path):
@@ -376,7 +388,8 @@ class CrudTests(Base):
                      "sample_exif.jpg", "sample.gif", "sample_animated.gif",
                      "sample_exif.webp", "sample_animated.webp",
                      "sample.svg", "sample_inkscape.svg", "sample.ipynb",
-                     "sample.zip", "sample_comment.zip"] + TEXT_FAMILY:
+                     "sample.zip", "sample_comment.zip",
+                     "sample.wav", "sample_info.wav", "sample.avi"] + TEXT_FAMILY:
             with self.subTest(file=name):
                 path = self.copy(name)
                 original = sha(path)
@@ -889,7 +902,7 @@ class SafetyTests(Base):
 
     def test_truncated_files_refused(self):
         for name in ("sample.png", "sample.jpg", "sample.gif", "sample.webp", "sample.tif",
-                     "sample.docx", "sample.odt", "sample.zip"):
+                     "sample.docx", "sample.odt", "sample.zip", "sample.wav", "sample.avi"):
             path = self.copy(name)
             data = rb(path)
             # A JPEG or TIFF cut inside its image data still has an intact header or
@@ -2988,6 +3001,123 @@ class OdfTests(Base):
         self.assertIn(handler, imprint.supported_formats())
         for extension in (".odt", ".ods", ".odp", ".odg", ".ott", ".ots", ".otp", ".otg"):
             self.assertIn(extension, handler.extensions)
+
+
+class RiffMediaTests(Base):
+    """WAV and AVI: the XMP packet in a '_PMX' chunk after the others."""
+
+    WAV = ("sample.wav", "sample_8bit.wav", "sample_info.wav")
+    FORMS = {"sample.wav": b"WAVE", "sample_8bit.wav": b"WAVE", "sample_info.wav": b"WAVE",
+             "sample.avi": b"AVI "}
+
+    def chunks(self, path, name):
+        return riff_mod.parse_chunks(rb(path), self.FORMS[name], "RIFF", unpadded_end=True)[0]
+
+    def frames(self, path):
+        with contextlib.closing(wave.open(path, "rb")) as sound:
+            return sound.getparams(), sound.readframes(sound.getnframes())
+
+    def test_only_the_xmp_chunk_is_added(self):
+        for name in self.FORMS:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                before = self.chunks(path, name)
+                self.fill(path)
+                after = self.chunks(path, name)
+                self.assertEqual(after[:-2], before[:-1])
+                self.assertEqual(after[-2][1][:len(before[-1][1])], before[-1][1])
+                self.assertEqual(after[-1][0], b"_PMX")
+                packet = riff_mod.payload(after[-1])
+                self.assertTrue(packet.startswith(b"<?xpacket begin="))
+                data = rb(path)
+                self.assertEqual(struct.unpack("<I", data[4:8])[0], len(data) - 8)
+                self.assertEqual(len(data) % 2, 0)
+
+    def test_the_sound_is_the_same(self):
+        for name in self.WAV:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                before = self.frames(path)
+                self.fill(path)
+                self.assertEqual(self.frames(path), before)
+
+    def test_a_missing_padding_byte_is_added_and_stays(self):
+        path = self.copy("sample_8bit.wav")
+        original = rb(path)
+        self.assertEqual(len(original) % 2, 1)
+        self.fill(path)
+        self.assertEqual(self.run_cli("clear", path), (0, "", ""))
+        cleared = rb(path)
+        self.assertEqual(cleared[:4] + cleared[8:], original[:4] + original[8:] + b"\x00")
+        self.assertEqual(struct.unpack("<I", cleared[4:8])[0], len(cleared) - 8)
+        self.fill(path)
+        self.run_cli("clear", path)
+        self.assertEqual(rb(path), cleared)
+
+    def test_chunk_is_replaced_where_it_is(self):
+        for name in ("sample_info.wav", "sample.avi"):
+            with self.subTest(file=name):
+                path = self.copy(name)
+                self.fill(path)
+                chunks = self.chunks(path, name)
+                moved = [chunks[0], chunks[-1]] + chunks[1:-1]
+                wb(path, riff_mod.assemble(self.FORMS[name], moved, b""))
+                md = imprint.read(path)
+                md.set("dc:title", ["Changed"])
+                imprint.write(path, md)
+                after = self.chunks(path, name)
+                self.assertEqual([code for code, _ in after], [code for code, _ in moved])
+                self.assertEqual(after[0], moved[0])
+                self.assertEqual(after[2:], moved[2:])
+                self.assertEqual(imprint.read(path).get("dc:title"), ["Changed"])
+
+    def test_bytes_after_the_container_are_kept(self):
+        path = self.copy("sample.wav")
+        wb(path, rb(path) + b"appended by something else")
+        original = rb(path)
+        self.fill(path)
+        data = rb(path)
+        self.assertTrue(data.endswith(b"appended by something else"))
+        self.assertEqual(struct.unpack("<I", data[4:8])[0], len(data) - 8 - 26)
+        imprint.write(path, Metadata())
+        self.assertEqual(rb(path), original)
+
+    def test_avi_in_several_parts_is_read_but_not_changed(self):
+        path = self.copy("sample.avi")
+        self.fill(path)
+        further = b"RIFF" + struct.pack("<I", 12) + b"AVIX" + b"JUNK" + struct.pack("<I", 0)
+        wb(path, rb(path) + further)
+        data = rb(path)
+        self.assertEqual(imprint.read(path).get("imprint:project"), ["Apollo"])
+        code, out, err = self.run_cli("set", path, "title=x")
+        self.assertEqual((code, out), (2, ""))
+        self.assertEqual(err, "imprint: AVI in more than one RIFF part cannot be changed\n")
+        self.assertEqual(rb(path), data)
+
+    def test_damaged_and_oversize_files_are_refused(self):
+        wav = rb(os.path.join(FIXTURES, "sample.wav"))
+        avi = rb(os.path.join(FIXTURES, "sample.avi"))
+        cases = {("damaged.wav", "cut short"): wav[:-10],
+                 ("damaged.wav", "chunk past the end"): wav[:40] + struct.pack("<I", 5000) + wav[44:],
+                 ("damaged.wav", "no chunks"): b"RIFF" + struct.pack("<I", 4) + b"WAVE",
+                 ("damaged.wav", "RF64"): b"RF64" + wav[4:],
+                 ("damaged.avi", "cut short"): avi[:len(avi) // 2]}
+        for (name, what), content in cases.items():
+            with self.subTest(file=name, what=what):
+                path = os.path.join(self.dir, name)
+                wb(path, content)
+                code, out, err = self.run_cli("set", path, "dc:title=x")
+                self.assertNotEqual(code, 0)
+                self.assertEqual(out, "")
+                self.assertTrue(err.startswith("imprint: "), err)
+                self.assertEqual(rb(path), content)
+
+    def test_each_riff_form_has_its_own_handler(self):
+        for name, handler in (("sample.wav", "wav"), ("sample.avi", "avi"),
+                              ("sample.webp", "webp")):
+            with self.subTest(file=name):
+                self.assertEqual(imprint.handler_for(self.copy(name)).name, handler)
+                self.assertEqual(imprint.handler_for(self.copy(name, "other.bin")).name, handler)
 
 
 class ZipTests(Base):
@@ -8699,6 +8829,51 @@ class IndependentParserTests(Base):
         added = re.findall(rb"<\?imprint .*?\?>\n", after.stdout, flags=re.S)
         self.assertEqual(len(added), 1)
         self.assertEqual(after.stdout.replace(added[0], b""), before.stdout)
+
+    def test_wav_and_avi_with_exiftool(self):
+        if not shutil.which("exiftool"):
+            self.skipTest("exiftool not installed")
+        for name in RiffMediaTests.FORMS:
+            with self.subTest(name):
+                path = self.copy(name)
+                self.fill(path)
+                tags = json.loads(self.exiftool("-j", "-G1", "-XMP:all", "-validate",
+                                                "-warning", path))[0]
+                self.assertEqual(tags["XMP-dc:Title"], TRICKY[0][1][0])
+                self.assertEqual(tags["XMP-dc:Creator"], ["Jane Doe", "Bob Roe"])
+                self.assertEqual(tags["ExifTool:Validate"], "OK")
+
+    def decoded(self, ffmpeg, path):
+        """A checksum of every decoded frame of sound and picture, as ffmpeg sees them."""
+        result = subprocess.run([ffmpeg, "-v", "error", "-i", path, "-f", "framemd5", "-"],
+                                capture_output=True)
+        self.assertEqual((result.returncode, result.stderr), (0, b""))
+        return result.stdout
+
+    def test_wav_and_avi_decode_the_same_with_ffmpeg(self):
+        ffmpeg = ffmpeg_program()
+        if not ffmpeg:
+            self.skipTest("ffmpeg not installed")
+        for name in RiffMediaTests.FORMS:
+            with self.subTest(name):
+                path = self.copy(name)
+                before = self.decoded(ffmpeg, path)
+                self.assertIn(b"\n0, ", before)
+                self.fill(path)
+                self.assertEqual(self.decoded(ffmpeg, path), before)
+
+    def test_wav_with_mutagen(self):
+        if not have("mutagen"):
+            self.skipTest("mutagen not installed")
+        from mutagen.wave import WAVE
+        for name in RiffMediaTests.WAV:
+            with self.subTest(name):
+                path = self.copy(name)
+                before = WAVE(path).info
+                self.fill(path)
+                after = WAVE(path).info
+                self.assertEqual((after.length, after.sample_rate, after.channels),
+                                 (before.length, before.sample_rate, before.channels))
 
     def test_zip_with_unzip_and_zip(self):
         if not shutil.which("unzip") or not shutil.which("zip"):

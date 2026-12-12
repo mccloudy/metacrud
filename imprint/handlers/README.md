@@ -9,6 +9,8 @@ how to change it without disturbing anything else.
 | `jpeg.py` | JPG | XMP packet in an APP1 segment; past 64 KB, Extended XMP in further APP1 segments |
 | `gif.py` | GIF | XMP packet in an application extension; a GIF 87a file is marked as GIF 89a |
 | `webp.py` | WebP | XMP packet in an `XMP ` chunk, announced in the `VP8X` chunk |
+| `wav.py`, `avi.py` | WAV, AVI | XMP packet in a `_PMX` chunk after the other chunks |
+| `riff.py` | (no format) | The RIFF container that WebP, WAV and AVI share, and the handler for a `_PMX` chunk |
 | `tiff.py` | TIFF | XMP packet in tag 700 of the first image directory; packet and directory added at the end, nothing moved |
 | `svg.py` | SVG | XMP packet in the `<metadata>` element of the outer `<svg>`, edited in the text |
 | `pdf.py` | PDF | XMP metadata stream, appended as an incremental update in place of the earlier metadata-only ones |

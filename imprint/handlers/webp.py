@@ -27,16 +27,16 @@ when the metadata is cleared.
 from __future__ import annotations
 
 import struct
-from typing import List, Optional, Tuple
+from typing import List, Tuple
 
 from ..model import Metadata, ImprintError
 from ..registry import Handler, register
 from .. import xmp
+from .riff import CHUNK_HEADER as _CHUNK_HEADER, Chunk, assemble, build_chunk, find, is_form, payload
+from .riff import parse_chunks as _container_chunks
 
-RIFF, WEBP = b"RIFF", b"WEBP"
+WEBP = b"WEBP"
 EXTENDED, LOSSY, LOSSLESS, XMP_CHUNK = b"VP8X", b"VP8 ", b"VP8L", b"XMP "
-_HEADER_SIZE = 12         # 'RIFF', the length, 'WEBP'
-_CHUNK_HEADER = 8         # the code and the length
 _EXTENDED_SIZE = 10       # flags, three reserved bytes, width and height
 XMP_FLAG, ALPHA_FLAG = 0x04, 0x10
 _LOSSY_START = b"\x9d\x01\x2a"
@@ -44,50 +44,10 @@ _LOSSLESS_SIGNATURE = 0x2F
 _SIZE_BITS = 0x3FFF       # width and height are 14 bits each
 DAMAGED = "WebP is truncated or damaged"
 
-Chunk = Tuple[bytes, bytes]  # (code, the whole chunk as it is in the file)
-
 
 def parse_chunks(data: bytes) -> Tuple[List[Chunk], bytes]:
     """Return (chunks, bytes after the RIFF container)."""
-    if data[:4] != RIFF or data[8:_HEADER_SIZE] != WEBP:
-        raise ImprintError("not a WebP file")
-    end = 8 + struct.unpack("<I", data[4:8])[0]
-    if end > len(data):
-        raise ImprintError(DAMAGED)
-    pos, chunks = _HEADER_SIZE, []
-    while pos < end:
-        if pos + _CHUNK_HEADER > end:
-            raise ImprintError(DAMAGED)
-        code, length = struct.unpack("<4sI", data[pos:pos + _CHUNK_HEADER])
-        after = pos + _CHUNK_HEADER + length + (length & 1)
-        if after > end:
-            raise ImprintError(DAMAGED)
-        chunks.append((code, data[pos:after]))
-        pos = after
-    if not chunks:
-        raise ImprintError(DAMAGED)
-    return chunks, data[end:]
-
-
-def payload(chunk: Chunk) -> bytes:
-    """The data of a chunk, without its header and padding."""
-    raw = chunk[1]
-    length = struct.unpack("<I", raw[4:_CHUNK_HEADER])[0]
-    return raw[_CHUNK_HEADER:_CHUNK_HEADER + length]
-
-
-def build_chunk(code: bytes, content: bytes) -> Chunk:
-    """A chunk holding content, padded to an even length."""
-    padding = b"\x00" * (len(content) & 1)
-    return code, code + struct.pack("<I", len(content)) + content + padding
-
-
-def _find(chunks: List[Chunk]) -> Tuple[Optional[int], Optional[bytes]]:
-    """Where the XMP chunk is among the chunks, and its packet."""
-    for index, chunk in enumerate(chunks):
-        if chunk[0] == XMP_CHUNK:
-            return index, payload(chunk)
-    return None, None
+    return _container_chunks(data, WEBP, "WebP")
 
 
 def _lossy_size(content: bytes) -> Tuple[int, int, bool]:
@@ -139,12 +99,6 @@ def _with_flag(chunks: List[Chunk], has_xmp: bool) -> List[Chunk]:
     return [_flagged(_extended_for(chunks[0]), True)] + chunks
 
 
-def _assemble(chunks: List[Chunk], rest: bytes) -> bytes:
-    """The file made of these chunks, then whatever followed the container."""
-    body = WEBP + b"".join(raw for _, raw in chunks)
-    return RIFF + struct.pack("<I", len(body)) + body + rest
-
-
 @register
 class WebpHandler(Handler):
     name = "webp"
@@ -155,15 +109,15 @@ class WebpHandler(Handler):
 
     @classmethod
     def sniff(cls, head: bytes) -> bool:
-        return head[:4] == RIFF and head[8:_HEADER_SIZE] == WEBP
+        return is_form(head, WEBP)
 
     def read_bytes(self, data: bytes) -> Metadata:
         chunks, _ = parse_chunks(data)
-        return xmp.read_packet(_find(chunks)[1])
+        return xmp.read_packet(find(chunks, XMP_CHUNK)[1])
 
     def write_bytes(self, data: bytes, md: Metadata) -> bytes:
         chunks, rest = parse_chunks(data)
-        index, existing = _find(chunks)
+        index, existing = find(chunks, XMP_CHUNK)
         packet = xmp.update_packet(existing, md)
         if packet is None and index is None:
             return data
@@ -172,4 +126,4 @@ class WebpHandler(Handler):
             chunks = chunks + new
         else:
             chunks = chunks[:index] + new + chunks[index + 1:]
-        return _assemble(_with_flag(chunks, packet is not None), rest)
+        return assemble(WEBP, _with_flag(chunks, packet is not None), rest)
