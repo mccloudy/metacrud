@@ -35,7 +35,8 @@ import json
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
-from ..model import Entry, Metadata, ImprintError, KNOWN_PREFIXES, format_key, parse_key
+from ..model import (Entry, Metadata, ImprintError, format_key, parse_key,
+                     prefixes_beside_native)
 from ..registry import Handler, register
 
 TITLE, AUTHORS, OURS = "title", "authors", "imprint"
@@ -170,24 +171,10 @@ def _authors(existing: List[Dict[str, Any]], names: List[str]) -> List[Dict[str,
     return authors
 
 
-def _uses(entry: Entry, prefix: str) -> bool:
-    return entry.key.startswith(prefix + ":") or entry.value.startswith(prefix + ":")
-
-
-def _stored_prefixes(md: Metadata, others: List[Entry]) -> Dict[str, str]:
-    """The prefixes to keep in the notebook.  Dublin Core's is not kept for
-    the sake of the title and authors alone, which are the notebook's own."""
-    prefixes = md.used_prefixes()
-    unused = not any(_uses(entry, _NATIVE_PREFIX) for entry in others)
-    if unused and prefixes.get(_NATIVE_PREFIX) == KNOWN_PREFIXES[_NATIVE_PREFIX]:
-        del prefixes[_NATIVE_PREFIX]
-    return prefixes
-
-
 def _our_member(md: Metadata) -> Optional[Dict[str, Any]]:
     """The 'imprint' member for md, or None when there is nothing to put in it."""
     others = [entry for entry in md.entries if not _is_native(entry)]
-    prefixes = _stored_prefixes(md, others)
+    prefixes = prefixes_beside_native(md, others, _NATIVE_PREFIX)
     if not others and not prefixes:
         return None
     entries: Dict[str, List[str]] = {}
