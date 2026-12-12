@@ -1154,6 +1154,9 @@ The document's XMP metadata, with title, author, subject and keywords also in th
 Word, Excel, PowerPoint
 The document properties, as shown under File > Info
 .TP
+Older Word, Excel, PowerPoint (\fB.doc\fR, \fB.xls\fR, \fB.ppt\fR)
+The document properties, as shown under File > Info
+.TP
 OpenDocument (\fB.odt\fR, \fB.ods\fR, \fB.odp\fR), as LibreOffice saves
 The document properties, as shown under File > Properties
 .TP
@@ -1382,6 +1385,15 @@ LibreOffice shows as "Created by" and the keywords are its Keywords; other
 keys are its custom properties. A document that has been signed is not
 changed, because any change would make its signature invalid, and one
 saved with a password cannot be read.
+.PP
+A Word, Excel or PowerPoint file of the older kind (\fB.doc\fR, \fB.xls\fR, \fB.ppt\fR)
+keeps the title, authors, keywords, comments, category and dates in the
+fields Office has for them, and other keys as its custom properties, as the
+newer formats do. Only the document's properties are written again, at most
+a few thousand bytes more; the text, sheets and slides are not touched. A
+file that has been cleared holds no entries but is not byte for byte the one
+it was. A document saved with a password is not read, and a signed one is
+not changed.
 .PP
 \fBimprint formats\fR lists every kind of file imprint can label.
 .PP
