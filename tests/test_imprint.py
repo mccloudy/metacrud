@@ -3858,7 +3858,7 @@ class EpubTests(Base):
                 self.assertEqual(imprint.read(path).get("dc:title"), [])
                 # What is gone already is not objected to again.
                 self.assertEqual(self.run_cli("set", path, "imprint:station=R-17"), (0, "", ""))
-                code, out, err = self.run_cli("clear", path, "--force")
+                code, out, err = self.run_cli("clear", path, "-f")
                 self.assertEqual((code, out), (0, ""))
                 self.assertEqual(err.splitlines(),
                                  ["imprint: %s: an EPUB must keep %s" % (path, key)
