@@ -21,6 +21,7 @@ openpyxl, qpdf) run automatically when those are installed and are skipped
 otherwise.
 """
 import contextlib
+import gzip
 import hashlib
 import importlib
 import io
@@ -65,6 +66,7 @@ from imprint.handlers import webp as webp_mod    # noqa: E402
 from imprint.handlers import tiff as tiff_mod    # noqa: E402
 from imprint.handlers import notebook as notebook_mod    # noqa: E402
 from imprint.handlers import ziparchive as zip_mod    # noqa: E402
+from imprint.handlers import tar as tar_mod      # noqa: E402
 from imprint.handlers import jsonfile as json_mod, jsonmember    # noqa: E402
 from imprint.handlers import riff as riff_mod    # noqa: E402
 from imprint.handlers import mp3 as mp3_mod      # noqa: E402
@@ -93,6 +95,8 @@ ALL = ["sample.txt", "sample.csv", "sample.png", "sample.jpg", "sample_exif.jpg"
        "sample.json", "sample_compact.json", "sample_crlf.json", "sample_empty.json",
        "sample.jsonld", "sample_vocab.jsonld",
        "sample.zip", "sample_comment.zip",
+       "sample.tar", "sample_ustar.tar", "sample_pax.tar", "sample_git.tar",
+       "sample_gnutar.tar",
        "sample.wav", "sample_8bit.wav", "sample_info.wav", "sample.avi",
        "sample.mp3", "sample_id3v23.mp3", "sample_id3v24.mp3", "sample_padded.mp3",
        "sample.flac", "sample_bare.flac", "sample.ogg", "sample.opus",
@@ -409,7 +413,13 @@ class CrudTests(Base):
                      "sample.mp3", "sample_id3v23.mp3", "sample_id3v24.mp3",
                      "sample_padded.mp3", "sample.flac", "sample_bare.flac",
                      "sample.ogg", "sample.opus", "sample.mp4", "sample_faststart.mp4",
-                     "sample_fragmented.mp4", "sample.m4a"] + TEXT_FAMILY:
+                     "sample_fragmented.mp4", "sample.m4a",
+                     "sample.mov", "sample_padded.mov",
+                     "sample.heic", "sample.avif", "sample_exif.avif",
+                     "sample.json", "sample_compact.json", "sample_crlf.json",
+                     "sample_empty.json", "sample.jsonld", "sample_vocab.jsonld",
+                     "sample.tar", "sample_ustar.tar", "sample_pax.tar", "sample_git.tar",
+                     "sample_gnutar.tar"] + TEXT_FAMILY:
             with self.subTest(file=name):
                 path = self.copy(name)
                 original = sha(path)
@@ -4928,6 +4938,166 @@ class EpubTests(Base):
 
     def test_epub_handler_is_chosen_by_name_among_zip_packages(self):
         self.assertEqual(imprint.handler_for(self.copy("sample.epub")).name, "epub")
+
+
+class TarTests(Base):
+    """tar: the block is a record in a pax global header at the start of
+    the archive; nothing else in the archive changes."""
+
+    SAMPLES = ("sample.tar", "sample_ustar.tar", "sample_pax.tar", "sample_git.tar",
+               "sample_gnutar.tar")
+    BLOCK = ("---imprint 1.0---\n@prefix dc = http://purl.org/dc/elements/1.1/\n"
+             "dc:title = Survey\n---end---")
+
+    def titled(self):
+        md = Metadata()
+        md.set("dc:title", ["Survey"])
+        return md
+
+    def contents(self, path):
+        """Every member of an archive: its name, kind, size, time and bytes."""
+        with tarfile.open(path, mode="r:") as archive:
+            return [(member.name, member.type, member.size, member.mtime,
+                     archive.extractfile(member).read() if member.isfile() else None)
+                    for member in archive.getmembers()]
+
+    def test_a_global_header_is_put_before_the_first_member(self):
+        for name in ("sample.tar", "sample_ustar.tar", "sample_pax.tar", "sample_gnutar.tar"):
+            with self.subTest(file=name):
+                path = self.copy(name)
+                original = rb(path)
+                imprint.write(path, self.titled())
+                data = rb(path)
+                record = b"110 IMPRINT.block=" + self.BLOCK.encode("utf-8") + b"\n"
+                self.assertEqual(len(record), 110)
+                self.assertEqual(data[:100].rstrip(b"\x00"), b"pax_global_header")
+                self.assertEqual(data[156:157], b"g")
+                self.assertEqual(data[124:136], b"%011o\x00" % len(record))
+                self.assertEqual(data[512:1024], record.ljust(512, b"\x00"))
+                self.assertEqual(data[1024:], original)
+                self.assertEqual(imprint.read(path), self.titled())
+                imprint.write(path, Metadata())
+                self.assertEqual(rb(path), original)
+
+    def test_the_members_are_what_they_were(self):
+        for name in self.SAMPLES:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                before = self.contents(path)
+                md = self.fill(path)
+                self.assertEqual(imprint.read(path), md)
+                self.assertEqual(self.contents(path), before)
+                with tarfile.open(path, mode="r:") as archive:
+                    self.assertIn("IMPRINT.block", archive.pax_headers)
+
+    def test_a_global_header_already_there_gets_the_record(self):
+        path = self.copy("sample_git.tar")
+        original = rb(path)
+        commit = b"52 comment=0123456789abcdef0123456789abcdef01234567\n"
+        self.assertEqual(original[512:512 + len(commit)], commit)
+        imprint.write(path, self.titled())
+        data = rb(path)
+        record = b"110 IMPRINT.block=" + self.BLOCK.encode("utf-8") + b"\n"
+        self.assertEqual(data[512:1024], (commit + record).ljust(512, b"\x00"))
+        self.assertEqual(data[:124] + data[136:148] + data[156:512],
+                         original[:124] + original[136:148] + original[156:512])
+        self.assertEqual(data[1024:], original[1024:])
+        with tarfile.open(path, mode="r:") as archive:
+            self.assertEqual(archive.pax_headers["comment"],
+                             "0123456789abcdef0123456789abcdef01234567")
+        md = self.titled()
+        md.set("dc:description", ["x" * 3000])
+        imprint.write(path, md)
+        self.assertEqual(imprint.read(path), md)
+        self.assertEqual(rb(path)[512:512 + len(commit)], commit)
+        imprint.write(path, Metadata())
+        self.assertEqual(rb(path), original)
+
+    def test_the_length_of_a_record_counts_its_own_digits(self):
+        for size in (1, 70, 76, 77, 78, 79, 80, 975, 976, 977, 9972, 9973, 9974, 99970):
+            with self.subTest(size=size):
+                record = tar_mod._record(b"IMPRINT.block", b"v" * size)
+                length = record.partition(b" ")[0]
+                self.assertEqual(int(length), len(record))
+                self.assertEqual(tar_mod._records(record), [(b"IMPRINT.block", record)])
+
+    def test_gnu_tar_lists_and_extracts_the_same_without_a_word(self):
+        if not shutil.which("tar"):
+            self.skipTest("tar not installed")
+        for name in ("sample.tar", "sample_pax.tar", "sample_git.tar", "sample_gnutar.tar"):
+            with self.subTest(file=name):
+                path = self.copy(name)
+                before = self.listed(path)
+                self.fill(path)
+                self.assertEqual(self.listed(path), before)
+                out = os.path.join(self.dir, "out-" + name)
+                os.mkdir(out)
+                result = subprocess.run(["tar", "-xf", path, "-C", out], capture_output=True)
+                self.assertEqual((result.returncode, result.stdout, result.stderr),
+                                 (0, b"", b""))
+                found = sorted(os.path.relpath(os.path.join(folder, each), out)
+                               for folder, _, files in os.walk(out) for each in files)
+                with tarfile.open(path, mode="r:") as archive:
+                    self.assertEqual(found, sorted(
+                        os.path.normpath(member.name) for member in archive.getmembers()))
+
+    def listed(self, path):
+        result = subprocess.run(["tar", "-tvf", path], capture_output=True)
+        self.assertEqual((result.returncode, result.stderr), (0, b""))
+        return result.stdout
+
+    def with_records(self, whole, records):
+        """sample_git.tar with other bytes for its global header's records."""
+        size = b"%011o\x00" % len(records)
+        header = whole[:124] + size + whole[136:148] + b" " * 8 + whole[156:512]
+        header = header[:148] + b"%06o\x00 " % sum(header) + header[156:]
+        return header + records.ljust(512, b"\x00") + whole[1024:]
+
+    def test_files_not_understood_are_refused_and_left_alone(self):
+        whole = rb(os.path.join(FIXTURES, "sample_git.tar"))
+        compressed = io.BytesIO()
+        with gzip.GzipFile(fileobj=compressed, mode="wb", mtime=0) as packed:
+            packed.write(whole)
+        cases = {
+            "text": (b"not an archive\n" * 40, tar_mod.NOT_TAR),
+            "too short": (whole[:300], tar_mod.NOT_TAR),
+            "not whole blocks": (whole + b"x", tar_mod.NOT_TAR),
+            "compressed": (compressed.getvalue(), tar_mod.NOT_TAR),
+            "a header changed": (whole[:20] + b"X" + whole[21:], tar_mod.NOT_TAR),
+            "a block that is no block": (
+                self.with_records(whole, b"32 IMPRINT.block=something else\n"),
+                tar_mod.NOT_UNDERSTOOD),
+        }
+        for label, (content, message) in cases.items():
+            with self.subTest(label):
+                path = os.path.join(self.dir, "odd.tar")
+                wb(path, content)
+                for action in (imprint.read, self.fill):
+                    with self.assertRaises(ImprintError) as caught:
+                        action(path)
+                    self.assertEqual(str(caught.exception), message)
+                self.assertEqual(rb(path), content)
+
+    def test_compressed_archives_are_not_supported(self):
+        whole = rb(os.path.join(FIXTURES, "sample.tar"))
+        for name in ("archive.tar.gz", "archive.tgz"):
+            with self.subTest(name):
+                path = os.path.join(self.dir, name)
+                with gzip.open(path, "wb") as packed:
+                    packed.write(whole)
+                with self.assertRaises(ImprintError) as caught:
+                    imprint.read(path)
+                self.assertIn("unsupported format", str(caught.exception))
+
+    def test_an_archive_with_no_members_is_read_and_not_written(self):
+        path = self.copy("sample_empty.tar")
+        original = rb(path)
+        self.assertEqual(imprint.read(path).entries, [])
+        self.assertEqual(imprint.write(path, Metadata()), [])
+        with self.assertRaises(ImprintError) as caught:
+            imprint.write(path, self.titled())
+        self.assertEqual(str(caught.exception), tar_mod.NO_MEMBERS)
+        self.assertEqual(rb(path), original)
 
 
 class JsonTests(Base):
