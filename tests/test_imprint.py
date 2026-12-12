@@ -73,6 +73,7 @@ ALL = ["sample.txt", "sample.csv", "sample.png", "sample.jpg", "sample_exif.jpg"
        "sample.gif", "sample_animated.gif",
        "sample.webp", "sample_lossless.webp", "sample_exif.webp", "sample_animated.webp",
        "sample.tif", "sample_be.tif", "sample_pages.tif",
+       "sample.svg", "sample_inkscape.svg",
        "sample.pdf", "sample_xrefstream.pdf", "sample_with_xmp.pdf",
        "sample.docx", "sample.pptx", "sample.xlsx",
        "sample.odt", "sample.ods", "sample.odp"]
@@ -368,7 +369,8 @@ class CrudTests(Base):
         """For formats where our slot is the only change, clearing gives back the exact original."""
         for name in ["sample.txt", "sample.csv", "sample.png", "sample.jpg",
                      "sample_exif.jpg", "sample.gif", "sample_animated.gif",
-                     "sample_exif.webp", "sample_animated.webp"] + TEXT_FAMILY:
+                     "sample_exif.webp", "sample_animated.webp",
+                     "sample.svg", "sample_inkscape.svg"] + TEXT_FAMILY:
             with self.subTest(file=name):
                 path = self.copy(name)
                 original = sha(path)
@@ -2028,6 +2030,183 @@ class TiffTests(Base):
                 code, out, err = self.run_cli("set", path, "dc:title=x")
                 self.assertNotEqual(code, 0)
                 self.assertEqual((out, err), ("", "imprint: %s\n" % message))
+                self.assertEqual(rb(path), content)
+
+
+class SvgTests(Base):
+    """SVG: the XMP packet in the <metadata> element of the outer <svg>, the drawing untouched."""
+
+    SAMPLES = ("sample.svg", "sample_inkscape.svg")
+    PLAIN = ('<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4">'
+             '<rect width="4" height="4"/></svg>\n')
+
+    def write(self, name, content):
+        path = os.path.join(self.dir, name)
+        wb(path, content)
+        return path
+
+    def titled(self, path, title="x"):
+        md = imprint.read(path)
+        md.set("dc:title", [title])
+        imprint.write(path, md)
+
+    def test_metadata_element_is_added_as_the_first_child(self):
+        path = self.copy("sample.svg")
+        original = rb(path).decode("utf-8")
+        self.fill(path)
+        text = rb(path).decode("utf-8")
+        at = original.index("viewBox=\"0 0 64 48\">") + len("viewBox=\"0 0 64 48\">")
+        self.assertEqual(text[:at], original[:at])
+        self.assertTrue(text.endswith(original[at:]))
+        added = text[at:len(text) - len(original[at:])]
+        self.assertTrue(added.startswith("\n<metadata>\n<?xpacket begin="))
+        self.assertTrue(added.endswith("<?xpacket end=\"w\"?>\n</metadata>"))
+        root = ET.fromstring(rb(path))
+        self.assertEqual(root[0].tag, "{http://www.w3.org/2000/svg}metadata")
+        self.assertEqual(root[0][0].tag, "{adobe:ns:meta/}xmpmeta")
+
+    def test_packet_goes_into_the_metadata_element_there_is(self):
+        path = self.copy("sample_inkscape.svg")
+        original = rb(path).decode("utf-8")
+        self.fill(path)
+        text = rb(path).decode("utf-8")
+        at = original.index("id=\"metadata5\">") + len("id=\"metadata5\">")
+        self.assertEqual(text[:at], original[:at])
+        self.assertTrue(text.endswith(original[at:]))
+        self.assertEqual(text.count("<metadata"), 1)
+        work = ET.fromstring(rb(path)).find(
+            ".//{http://creativecommons.org/ns#}Work/{http://purl.org/dc/elements/1.1/}title")
+        self.assertEqual(work.text, "Title kept by Inkscape")
+        self.assertEqual(imprint.read(path).get("dc:title"), TRICKY[0][1])
+
+    def test_packet_is_replaced_where_it_is(self):
+        for name in self.SAMPLES:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                self.fill(path)
+                once = rb(path)
+                self.titled(path, "Another")
+                self.assertEqual(rb(path).count(b"<?xpacket begin="), 1)
+                self.fill(path)
+                self.assertEqual(rb(path), once)
+
+    def test_encoding_mark_and_line_endings_are_kept(self):
+        text = rb(os.path.join(FIXTURES, "sample.svg")).decode("utf-8")
+        utf16 = text.replace('encoding="UTF-8"', 'encoding="UTF-16"')
+        cases = {
+            "utf-8 with a mark": (b"\xef\xbb\xbf", "utf-8", text),
+            "utf-16 little endian": (b"\xff\xfe", "utf-16-le", utf16),
+            "utf-16 big endian": (b"\xfe\xff", "utf-16-be", utf16),
+            "crlf": (b"", "utf-8", text.replace("\n", "\r\n")),
+            "no declaration": (b"", "utf-8", text.split("\n", 1)[1]),
+        }
+        for label, (mark, encoding, content) in cases.items():
+            with self.subTest(label):
+                original = mark + content.encode(encoding)
+                path = self.write("kept.svg", original)
+                md = self.fill(path)
+                data = rb(path)
+                self.assertTrue(data.startswith(mark))
+                filled = data[len(mark):].decode(encoding)
+                self.assertIn("<metadata>", filled)
+                self.assertEqual("\r\n" in content, "\r\n" in filled)
+                self.assertEqual(filled.count("\n") - filled.count("\r\n"),
+                                 0 if "\r\n" in content else filled.count("\n"))
+                self.assertEqual(imprint.read(path), md)
+                self.assertEqual(self.run_cli("clear", path), (0, "", ""))
+                self.assertEqual(rb(path), original)
+
+    def test_an_encoding_that_cannot_hold_the_packet_is_refused(self):
+        content = ('<?xml version="1.0" encoding="ISO-8859-1"?>\n' + self.PLAIN).encode("latin-1")
+        path = self.write("latin.svg", content)
+        self.assertEqual(imprint.read(path).entries, [])
+        code, out, err = self.run_cli("set", path, "dc:title=x")
+        self.assertNotEqual(code, 0)
+        self.assertEqual((out, err),
+                         ("", "imprint: SVG's encoding (ISO-8859-1) cannot hold this metadata\n"))
+        self.assertEqual(rb(path), content)
+
+    def test_prefixed_outer_element_gets_a_prefixed_metadata_element(self):
+        content = ('<s:svg xmlns:s="http://www.w3.org/2000/svg" width="4" height="4">'
+                   '<s:rect width="4" height="4"/></s:svg>').encode("utf-8")
+        path = self.write("prefixed.svg", content)
+        self.titled(path)
+        self.assertIn(b'height="4">\n<s:metadata>\n<?xpacket', rb(path))
+        self.assertEqual(ET.fromstring(rb(path))[0].tag, "{http://www.w3.org/2000/svg}metadata")
+        self.run_cli("clear", path)
+        self.assertEqual(rb(path), content)
+
+    def test_empty_metadata_element_is_opened(self):
+        content = self.PLAIN.replace("<rect", '<metadata id="m" /><rect').encode("utf-8")
+        path = self.write("empty.svg", content)
+        self.titled(path)
+        text = rb(path).decode("utf-8")
+        self.assertIn('<metadata id="m"><?xpacket begin=', text)
+        self.assertIn('<?xpacket end="w"?></metadata><rect', text)
+        self.assertEqual(imprint.read(path).get("dc:title"), ["x"])
+        self.run_cli("clear", path)
+        self.assertEqual(rb(path), content.replace(b'<metadata id="m" />',
+                                                   b'<metadata id="m"></metadata>'))
+
+    def test_a_packet_without_its_wrapper_is_read_and_replaced(self):
+        bare = ('<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF '
+                'xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description '
+                'rdf:about="" xmlns:pdf="http://ns.adobe.com/pdf/1.3/" pdf:Producer="Other"/>'
+                '</rdf:RDF></x:xmpmeta>')
+        content = self.PLAIN.replace("<rect", "<metadata> %s <!-- kept --></metadata><rect" % bare)
+        path = self.write("bare.svg", content.encode("utf-8"))
+        self.assertEqual(imprint.read(path).get("pdf:Producer"), ["Other"])
+        self.titled(path)
+        text = rb(path).decode("utf-8")
+        self.assertEqual(text.count("xmpmeta xmlns"), 1)
+        self.assertIn("<metadata> <?xpacket begin=", text)
+        self.assertIn('<?xpacket end="w"?> <!-- kept --></metadata><rect', text)
+        md = imprint.read(path)
+        self.assertEqual((md.get("dc:title"), md.get("pdf:Producer")), (["x"], ["Other"]))
+
+    def test_only_the_outer_elements_own_metadata_is_used(self):
+        inner = '<g><metadata>not ours</metadata><svg><metadata>nor this</metadata></svg></g>'
+        tricky = ('<?xml version="1.0"?>\n<!DOCTYPE svg [ <!ENTITY gt2 "a > b"> ]>\n'
+                  '<!-- <svg> --><?pi <svg>?>\n'
+                  '<svg xmlns="http://www.w3.org/2000/svg" data-a="x > y" data-b=\'/>\'>'
+                  '<![CDATA[<metadata>]]>%s<rect width="4" height="4"/></svg>\n' % inner)
+        path = self.write("tricky.svg", tricky.encode("utf-8"))
+        self.assertEqual(imprint.read(path).entries, [])
+        self.titled(path)
+        text = rb(path).decode("utf-8")
+        self.assertIn("data-b='/>'>\n<metadata>\n<?xpacket begin=", text)
+        self.assertIn(inner, text)
+        self.run_cli("clear", path)
+        self.assertEqual(rb(path), tricky.encode("utf-8"))
+
+    def test_title_and_desc_are_left_alone(self):
+        path = self.copy("sample.svg")
+        self.titled(path, "From imprint")
+        root = ET.fromstring(rb(path))
+        self.assertEqual(root.find("{http://www.w3.org/2000/svg}title").text, "Sample drawing")
+        self.assertEqual(imprint.read(path).get("dc:description"), [])
+
+    def test_files_that_are_not_svg_or_not_well_formed_are_refused(self):
+        import gzip
+        whole = rb(os.path.join(FIXTURES, "sample.svg"))
+        begun = self.PLAIN.replace("<rect", '<metadata><?xpacket begin="" id="x"?></metadata><rect')
+        cases = {
+            "not well formed": (whole.replace(b"</svg>", b""), "SVG is not well-formed XML"),
+            "another document": (b"<html xmlns='http://www.w3.org/1999/xhtml'/>", "not an SVG file"),
+            "svg in no namespace": (b"<svg><rect/></svg>", "not an SVG file"),
+            "empty": (b'<svg xmlns="http://www.w3.org/2000/svg"/>', "SVG is empty"),
+            "compressed": (gzip.compress(whole), "SVG is not well-formed XML"),
+            "not in its encoding": (b'<?xml version="1.0" encoding="no-such"?>' + whole[39:],
+                                    "SVG is not well-formed XML"),
+            "packet begun and not ended": (begun.encode("utf-8"), "SVG holds XMP that cannot be read"),
+        }
+        for label, (content, message) in cases.items():
+            with self.subTest(label):
+                path = self.write("refused.svg", content)
+                code, out, err = self.run_cli("set", path, "dc:title=x")
+                self.assertNotEqual(code, 0)
+                self.assertEqual(out, "")
+                self.assertTrue(err.startswith("imprint: " + message), err)
                 self.assertEqual(rb(path), content)
 
 
@@ -7869,6 +8048,41 @@ class IndependentParserTests(Base):
                         a.seek(frame)
                         b.seek(frame)
                         self.assertEqual(b.tobytes(), a.tobytes())
+
+    def test_svg_with_exiftool(self):
+        if not shutil.which("exiftool"):
+            self.skipTest("exiftool not installed")
+        for name in SvgTests.SAMPLES:
+            with self.subTest(name):
+                path = self.copy(name)
+                self.fill(path)
+                tags = json.loads(self.exiftool("-j", "-G1", "-XMP:all", path))[0]
+                # exiftool takes a file whose packet is near its start for a plain
+                # XMP file and then names what it finds after the elements around it.
+                title = tags.get("XMP-dc:Title", tags.get("XMP-dc:SvgMetadataTitle"))
+                creator = tags.get("XMP-dc:Creator", tags.get("XMP-dc:SvgMetadataCreator"))
+                self.assertEqual(title, TRICKY[0][1][0])
+                self.assertEqual(creator, ["Jane Doe", "Bob Roe"])
+
+    def drawing(self, root):
+        """Every element of an SVG outside the XMP packet, with its attributes and text."""
+        inside = {id(e) for packet in root.iter("{adobe:ns:meta/}xmpmeta") for e in packet.iter()}
+        return [(e.tag, sorted(e.attrib.items()), (e.text or "").strip())
+                for e in root.iter() if id(e) not in inside]
+
+    def test_svg_drawing_with_an_xml_parser(self):
+        """Parsed by the standard library, the drawing is the same but for the packet."""
+        for name in SvgTests.SAMPLES:
+            with self.subTest(name):
+                path = self.copy(name)
+                before = self.drawing(ET.fromstring(rb(path)))
+                self.fill(path)
+                after = self.drawing(ET.fromstring(rb(path)))
+                added = ("{http://www.w3.org/2000/svg}metadata", [], "")
+                if name == "sample.svg":
+                    self.assertEqual(after[1], added)
+                    del after[1]
+                self.assertEqual(after, before)
 
     def test_large_jpeg_with_pillow(self):
         if not have("PIL"):
