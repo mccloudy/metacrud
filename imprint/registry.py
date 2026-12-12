@@ -40,6 +40,10 @@ class Handler:
     extensions: tuple = ()
     filenames: tuple = ()  # exact file names without a useful extension, e.g. "Makefile"
     storage = ""  # human-readable description of where the metadata lives
+    # Whether other formats that are not handled begin with the same bytes
+    # (camera raw files begin as a TIFF does): such a handler is used only
+    # for a file with one of its own extensions.
+    shared_signature = False
 
     @classmethod
     def sniff(cls, head: bytes) -> bool:
@@ -128,6 +132,8 @@ def handler_for(path: str, data: Optional[bytes] = None) -> Handler:
             # ZIP-based formats share a signature; let the extension decide among them.
             if by_ext is not None and by_ext.sniff(head):
                 return by_ext
+            if handler.shared_signature:
+                raise _unsupported(path)
             return handler
     if by_ext is not None:
         if getattr(by_ext, "binary", False):
@@ -140,7 +146,12 @@ def handler_for(path: str, data: Optional[bytes] = None) -> Handler:
         # A script with no recognized extension: '#' starts a comment in every
         # language that honors a #! line.
         return _BY_EXT[_SCRIPT_EXTENSION]
-    raise ImprintError(
+    raise _unsupported(path)
+
+
+def _unsupported(path: str) -> ImprintError:
+    """The error for a file no handler takes."""
+    return ImprintError(
         "unsupported format: %s (run 'imprint formats' for the supported list)" % path
     )
 

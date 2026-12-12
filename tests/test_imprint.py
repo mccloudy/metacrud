@@ -61,6 +61,7 @@ from imprint.handlers import pdf as pdf_mod      # noqa: E402
 from imprint.handlers import odf as odf_mod      # noqa: E402
 from imprint.handlers import gif as gif_mod      # noqa: E402
 from imprint.handlers import webp as webp_mod    # noqa: E402
+from imprint.handlers import tiff as tiff_mod    # noqa: E402
 from imprint.model import KNOWN_PREFIXES         # noqa: E402
 from imprint import completion, keys, manpage     # noqa: E402
 from imprint import rdfterms, values              # noqa: E402
@@ -71,6 +72,7 @@ import build                                      # noqa: E402
 ALL = ["sample.txt", "sample.csv", "sample.png", "sample.jpg", "sample_exif.jpg",
        "sample.gif", "sample_animated.gif",
        "sample.webp", "sample_lossless.webp", "sample_exif.webp", "sample_animated.webp",
+       "sample.tif", "sample_be.tif", "sample_pages.tif",
        "sample.pdf", "sample_xrefstream.pdf", "sample_with_xmp.pdf",
        "sample.docx", "sample.pptx", "sample.xlsx",
        "sample.odt", "sample.ods", "sample.odp"]
@@ -738,13 +740,13 @@ class SafetyTests(Base):
             imprint.read(path)
 
     def test_truncated_files_refused(self):
-        for name in ("sample.png", "sample.jpg", "sample.gif", "sample.webp", "sample.docx",
-                     "sample.odt"):
+        for name in ("sample.png", "sample.jpg", "sample.gif", "sample.webp", "sample.tif",
+                     "sample.docx", "sample.odt"):
             path = self.copy(name)
             data = rb(path)
-            # A JPEG cut inside its image data still has an intact header, which is
-            # all we touch, so cut that one inside the header instead.
-            wb(path, data[:100] if name.endswith(".jpg") else data[:len(data) // 2])
+            # A JPEG or TIFF cut inside its image data still has an intact header or
+            # directory, which is all we touch, so cut those inside that instead.
+            wb(path, data[:100] if name.endswith((".jpg", ".tif")) else data[:len(data) // 2])
             with self.assertRaises(ImprintError):
                 self.fill(path)
 
@@ -1864,6 +1866,169 @@ class WebpTests(Base):
         wb(path, b"RIFF" + struct.pack("<I", 4) + b"WAVE")
         with self.assertRaises(ImprintError):
             imprint.read(path)
+
+
+class TiffTests(Base):
+    """TIFF: the XMP packet in tag 700 of the first directory, added at the end of the file."""
+
+    SAMPLES = ("sample.tif", "sample_be.tif", "sample_pages.tif")
+
+    def layout(self, data):
+        """The byte order, first directory and packet span of a TIFF."""
+        order = tiff_mod.byte_order(data)
+        directory = tiff_mod.first_directory(data, order)
+        return order, directory, tiff_mod.packet_span(data, order, directory)
+
+    def tags(self, data):
+        order, directory, _ = self.layout(data)
+        return [struct.unpack(order + "H", entry[:2])[0] for entry in directory.entries]
+
+    def test_nothing_in_the_file_moves(self):
+        for name in self.SAMPLES:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                original = rb(path)
+                self.fill(path)
+                data = rb(path)
+                self.assertEqual(data[:4], original[:4])
+                self.assertEqual(data[8:len(original)], original[8:])
+                order, directory, span = self.layout(data)
+                self.assertGreaterEqual(span[0], len(original))
+                self.assertEqual(directory.end, len(data))
+                self.assertEqual(directory.offset % 2, 0)
+
+    def test_directory_copy_differs_in_tag_700_alone(self):
+        for name in self.SAMPLES:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                order, before, _ = self.layout(rb(path))
+                self.fill(path)
+                data = rb(path)
+                _, after, span = self.layout(data)
+                ours = struct.pack(order + "HHII", 700, 1, span[1] - span[0], span[0])
+                self.assertEqual([e for e in after.entries if e != ours], before.entries)
+                self.assertEqual(after.following, before.following)
+                self.assertEqual(self.tags(data), sorted(self.tags(data)))
+                self.assertTrue(data[span[0]:span[1]].startswith(b"<?xpacket begin="))
+
+    def test_file_does_not_grow_with_edits(self):
+        for name in self.SAMPLES:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                self.fill(path)
+                once = rb(path)
+                for title in ("one", "two", "three"):
+                    md = imprint.read(path)
+                    md.set("dc:title", [title])
+                    imprint.write(path, md)
+                self.fill(path)
+                self.assertEqual(rb(path), once)
+
+    def test_a_deleted_value_is_gone_from_the_file(self):
+        path = self.copy("sample.tif")
+        self.assertEqual(self.run_cli("set", path, "dc:title=Confidential draft")[0], 0)
+        self.assertIn(b"Confidential draft", rb(path))
+        self.assertEqual(self.run_cli("set", path, "dc:title=Public")[0], 0)
+        self.assertNotIn(b"Confidential draft", rb(path))
+
+    def test_clearing_leaves_a_directory_without_the_tag(self):
+        for name in self.SAMPLES:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                original = rb(path)
+                order, before, _ = self.layout(original)
+                self.fill(path)
+                self.assertEqual(self.run_cli("clear", path), (0, "", ""))
+                data = rb(path)
+                _, after, span = self.layout(data)
+                self.assertIsNone(span)
+                self.assertEqual(after.entries, before.entries)
+                self.assertEqual(data[8:len(original)], original[8:])
+                self.assertEqual(len(data), len(original) + len(original) % 2
+                                 + before.end - before.offset)
+                self.fill(path)
+                self.run_cli("clear", path)
+                self.assertEqual(rb(path), data)
+
+    def test_a_packet_elsewhere_in_the_file_is_blanked(self):
+        """As other software leaves it: the packet before the image, the directory not last."""
+        path = self.copy("sample.tif")
+        original = rb(path)
+        order, directory, _ = self.layout(original)
+        packet = b"<?xpacket begin='' id='W5M0MpCehiHzreSzNTczkc9d'?><x:xmpmeta xmlns:x='adobe:ns:meta/'>" \
+                 b"<rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'>" \
+                 b"<rdf:Description rdf:about='' xmlns:pdf='http://ns.adobe.com/pdf/1.3/' " \
+                 b"pdf:Producer='Other software'/></rdf:RDF></x:xmpmeta><?xpacket end='w'?>"
+        at = len(original)
+        entry = struct.pack(order + "HHII", 700, 7, len(packet), at + 200)
+        table = struct.pack(order + "H", len(directory.entries) + 1) \
+            + b"".join(directory.entries + [entry]) + directory.following
+        wb(path, original[:4] + struct.pack(order + "I", at) + original[8:] + table
+           + b"\x00" * (200 - len(table)) + packet + b"tail")
+        foreign = rb(path)
+        self.assertEqual(imprint.read(path).get("pdf:Producer"), ["Other software"])
+        self.assertEqual(self.run_cli("set", path, "dc:title=x")[0], 0)
+        data = rb(path)
+        self.assertEqual(data[8:at + 200], foreign[8:at + 200])
+        self.assertEqual(data[at + 200:at + 200 + len(packet)], b"\x00" * len(packet))
+        self.assertEqual(data.count(b"Other software"), 1)
+        md = imprint.read(path)
+        self.assertEqual((md.get("dc:title"), md.get("pdf:Producer")), (["x"], ["Other software"]))
+
+    def test_other_pages_are_reached_as_before(self):
+        path = self.copy("sample_pages.tif")
+        original = rb(path)
+        order, before, _ = self.layout(original)
+        second = struct.unpack(order + "I", before.following)[0]
+        self.assertNotEqual(second, 0)
+        self.fill(path)
+        data = rb(path)
+        _, after, _ = self.layout(data)
+        self.assertEqual(struct.unpack(order + "I", after.following)[0], second)
+        self.assertEqual(data[second:len(original)], original[second:])
+
+    def test_camera_raw_and_mislabeled_files_are_not_taken_for_tiff(self):
+        data = rb(os.path.join(FIXTURES, "sample.tif"))
+        for name in ("photo.nef", "photo.dng", "photo.cr2", "photo.txt", "photo"):
+            with self.subTest(name):
+                path = os.path.join(self.dir, name)
+                wb(path, data)
+                code, out, err = self.run_cli("set", path, "dc:title=x")
+                self.assertNotEqual(code, 0)
+                self.assertTrue(err.startswith("imprint: unsupported format: "), err)
+                self.assertEqual(rb(path), data)
+        path = os.path.join(self.dir, "upper.TIFF")
+        wb(path, data)
+        self.assertEqual(self.run_cli("set", path, "dc:title=x"), (0, "", ""))
+
+    def test_bigtiff_damaged_and_unreadable_files_are_refused(self):
+        whole = rb(os.path.join(FIXTURES, "sample.tif"))
+        filled = self.copy("sample.tif")
+        self.fill(filled)
+        data = rb(filled)
+        order, directory, span = self.layout(data)
+        place = directory.offset + 2 + 12 * self.tags(data).index(700)
+        cases = {
+            "BigTIFF": (b"II\x2b\x00\x08\x00\x00\x00" + whole[8:], "BigTIFF files are not supported"),
+            "directory beyond the end": (whole[:4] + struct.pack("<I", len(whole)) + whole[8:],
+                                         "TIFF is truncated or damaged"),
+            "directory in the header": (whole[:4] + struct.pack("<I", 4) + whole[8:],
+                                        "TIFF is truncated or damaged"),
+            "cut in the directory": (whole[:60], "TIFF is truncated or damaged"),
+            "no entries": (whole[:8] + b"\x00\x00" + whole[10:], "TIFF is truncated or damaged"),
+            "packet beyond the end": (data[:place + 4] + struct.pack("<I", len(data)) + data[place + 8:],
+                                      "TIFF holds XMP that cannot be read"),
+            "packet of another type": (data[:place + 2] + struct.pack("<H", 3) + data[place + 4:],
+                                       "TIFF holds XMP that cannot be read"),
+        }
+        for label, (content, message) in cases.items():
+            with self.subTest(label):
+                path = os.path.join(self.dir, "damaged.tif")
+                wb(path, content)
+                code, out, err = self.run_cli("set", path, "dc:title=x")
+                self.assertNotEqual(code, 0)
+                self.assertEqual((out, err), ("", "imprint: %s\n" % message))
+                self.assertEqual(rb(path), content)
 
 
 class OdfTests(Base):
@@ -7655,6 +7820,55 @@ class IndependentParserTests(Base):
                         b.seek(frame)
                         self.assertEqual(b.tobytes(), a.tobytes())
                         self.assertEqual(b.info.get("duration"), a.info.get("duration"))
+
+    def test_tiff_with_exiftool(self):
+        if not shutil.which("exiftool"):
+            self.skipTest("exiftool not installed")
+        for name in TiffTests.SAMPLES:
+            with self.subTest(name):
+                path = self.copy(name)
+                # Pillow's samples lack tags exiftool wants; nothing may be added to that.
+                verdict = self.exiftool("-validate", "-warning", "-error", "-a", path)
+                self.fill(path)
+                tags = json.loads(self.exiftool("-j", "-G1", "-XMP:all", path))[0]
+                self.assertEqual(tags["XMP-dc:Title"], TRICKY[0][1][0])
+                self.assertEqual(tags["XMP-dc:Creator"], ["Jane Doe", "Bob Roe"])
+                self.assertEqual(self.exiftool("-validate", "-warning", "-error", "-a", path),
+                                 verdict)
+
+    def test_tiff_exiftool_wrote_is_read_and_changed(self):
+        if not shutil.which("exiftool"):
+            self.skipTest("exiftool not installed")
+        for name in TiffTests.SAMPLES:
+            with self.subTest(name):
+                path = self.copy(name)
+                self.exiftool("-overwrite_original", "-XMP-dc:Title=By exiftool",
+                              "-XMP-dc:Subject=one", "-XMP-dc:Subject=two", path)
+                md = imprint.read(path)
+                self.assertEqual(md.get("dc:title"), ["By exiftool"])
+                md.set("dc:title", ["By imprint"])
+                imprint.write(path, md)
+                tags = json.loads(self.exiftool("-j", "-G1", "-XMP:all", path))[0]
+                self.assertEqual(tags["XMP-dc:Title"], "By imprint")
+                self.assertEqual(tags["XMP-dc:Subject"], ["one", "two"])
+
+    def test_tiff_pages_with_pillow(self):
+        if not have("PIL"):
+            self.skipTest("Pillow not installed")
+        from PIL import Image
+        for name in TiffTests.SAMPLES:
+            with self.subTest(name):
+                path = self.copy(name)
+                self.fill(path)
+                with Image.open(os.path.join(FIXTURES, name)) as a, Image.open(path) as b:
+                    self.assertEqual((b.size, b.mode, b.n_frames), (a.size, a.mode, a.n_frames))
+                    self.assertIn(b"<x:xmpmeta", bytes(b.tag_v2[700]))
+                    self.assertEqual({tag: value for tag, value in b.tag_v2.items() if tag != 700},
+                                     dict(a.tag_v2.items()))
+                    for frame in range(a.n_frames):
+                        a.seek(frame)
+                        b.seek(frame)
+                        self.assertEqual(b.tobytes(), a.tobytes())
 
     def test_large_jpeg_with_pillow(self):
         if not have("PIL"):
