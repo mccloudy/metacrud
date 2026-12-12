@@ -60,6 +60,7 @@ from imprint.handlers import png as png_mod, jpeg as jpeg_mod  # noqa: E402
 from imprint.handlers import pdf as pdf_mod      # noqa: E402
 from imprint.handlers import odf as odf_mod      # noqa: E402
 from imprint.handlers import gif as gif_mod      # noqa: E402
+from imprint.handlers import webp as webp_mod    # noqa: E402
 from imprint.model import KNOWN_PREFIXES         # noqa: E402
 from imprint import completion, keys, manpage     # noqa: E402
 from imprint import rdfterms, values              # noqa: E402
@@ -69,6 +70,7 @@ import build                                      # noqa: E402
 
 ALL = ["sample.txt", "sample.csv", "sample.png", "sample.jpg", "sample_exif.jpg",
        "sample.gif", "sample_animated.gif",
+       "sample.webp", "sample_lossless.webp", "sample_exif.webp", "sample_animated.webp",
        "sample.pdf", "sample_xrefstream.pdf", "sample_with_xmp.pdf",
        "sample.docx", "sample.pptx", "sample.xlsx",
        "sample.odt", "sample.ods", "sample.odp"]
@@ -363,7 +365,8 @@ class CrudTests(Base):
     def test_clear_restores_original_bytes(self):
         """For formats where our slot is the only change, clearing gives back the exact original."""
         for name in ["sample.txt", "sample.csv", "sample.png", "sample.jpg",
-                     "sample_exif.jpg", "sample.gif", "sample_animated.gif"] + TEXT_FAMILY:
+                     "sample_exif.jpg", "sample.gif", "sample_animated.gif",
+                     "sample_exif.webp", "sample_animated.webp"] + TEXT_FAMILY:
             with self.subTest(file=name):
                 path = self.copy(name)
                 original = sha(path)
@@ -735,7 +738,8 @@ class SafetyTests(Base):
             imprint.read(path)
 
     def test_truncated_files_refused(self):
-        for name in ("sample.png", "sample.jpg", "sample.gif", "sample.docx", "sample.odt"):
+        for name in ("sample.png", "sample.jpg", "sample.gif", "sample.webp", "sample.docx",
+                     "sample.odt"):
             path = self.copy(name)
             data = rb(path)
             # A JPEG cut inside its image data still has an intact header, which is
@@ -1723,6 +1727,143 @@ class GifTests(Base):
                 with self.assertRaises(ImprintError):
                     self.fill(path)
                 self.assertEqual(rb(path), content)
+
+
+class WebpTests(Base):
+    """WebP: the XMP packet in an 'XMP ' chunk, announced in the 'VP8X' chunk."""
+
+    SIMPLE = ("sample.webp", "sample_lossless.webp")
+    EXTENDED = ("sample_exif.webp", "sample_animated.webp")
+
+    def chunks(self, path):
+        return webp_mod.parse_chunks(rb(path))[0]
+
+    def flags(self, path):
+        first = self.chunks(path)[0]
+        self.assertEqual(first[0], b"VP8X")
+        return webp_mod.payload(first)[0]
+
+    def test_only_the_xmp_chunk_is_added_and_announced(self):
+        for name in self.EXTENDED:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                before = self.chunks(path)
+                self.assertEqual(self.flags(path) & 0x04, 0)
+                self.fill(path)
+                after = self.chunks(path)
+                self.assertEqual(after[1:-1], before[1:])
+                self.assertEqual(after[-1][0], b"XMP ")
+                self.assertEqual(self.flags(path), webp_mod.payload(before[0])[0] | 0x04)
+                self.assertEqual(webp_mod.payload(after[0])[1:], webp_mod.payload(before[0])[1:])
+
+    def test_riff_length_and_padding_are_right(self):
+        for name in self.SIMPLE + self.EXTENDED:
+            for title in ("odd", "even"):
+                with self.subTest(file=name, title=title):
+                    path = self.copy(name)
+                    md = imprint.read(path)
+                    md.set("dc:title", [title])
+                    imprint.write(path, md)
+                    data = rb(path)
+                    self.assertEqual(struct.unpack("<I", data[4:8])[0], len(data) - 8)
+                    self.assertEqual(len(data) % 2, 0)
+                    packet = webp_mod.payload(self.chunks(path)[-1])
+                    self.assertTrue(packet.startswith(b"<?xpacket begin="))
+                    self.assertTrue(packet.rstrip().endswith(b"<?xpacket end=\"w\"?>"))
+
+    def test_simple_file_gets_a_vp8x_chunk_of_its_own_image(self):
+        expected = {"sample.webp": (64, 48, 0), "sample_lossless.webp": (80, 74, 0x10)}
+        for name in self.SIMPLE:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                before = self.chunks(path)
+                self.assertEqual(len(before), 1)
+                self.fill(path)
+                after = self.chunks(path)
+                self.assertEqual([code for code, _ in after], [b"VP8X", before[0][0], b"XMP "])
+                self.assertEqual(after[1], before[0])
+                content = webp_mod.payload(after[0])
+                width = int.from_bytes(content[4:7], "little") + 1
+                height = int.from_bytes(content[7:10], "little") + 1
+                self.assertEqual((width, height, content[0] & ~0x04), expected[name])
+                self.assertEqual(content[1:4], b"\x00\x00\x00")
+
+    def test_clearing_gives_back_a_file_that_had_vp8x(self):
+        for name in self.EXTENDED:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                original = rb(path)
+                self.fill(path)
+                self.assertEqual(self.run_cli("clear", path), (0, "", ""))
+                self.assertEqual(rb(path), original)
+
+    def test_clearing_a_simple_file_leaves_the_vp8x_chunk(self):
+        for name in self.SIMPLE:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                image = self.chunks(path)[0]
+                self.fill(path)
+                self.assertEqual(self.run_cli("clear", path), (0, "", ""))
+                after = self.chunks(path)
+                self.assertEqual([code for code, _ in after], [b"VP8X", image[0]])
+                self.assertEqual(after[1], image)
+                self.assertEqual(self.flags(path) & 0x04, 0)
+                again = rb(path)
+                self.fill(path)
+                self.run_cli("clear", path)
+                self.assertEqual(rb(path), again)
+
+    def test_chunk_is_replaced_where_it_is(self):
+        path = self.copy("sample_exif.webp")
+        self.fill(path)
+        chunks = self.chunks(path)
+        moved = [chunks[0], chunks[1], chunks[3], chunks[2]]
+        body = b"WEBP" + b"".join(raw for _, raw in moved)
+        wb(path, b"RIFF" + struct.pack("<I", len(body)) + body)
+        md = imprint.read(path)
+        md.set("dc:title", ["Moved"])
+        imprint.write(path, md)
+        after = self.chunks(path)
+        self.assertEqual([code for code, _ in after], [b"VP8X", b"VP8 ", b"XMP ", b"EXIF"])
+        self.assertEqual(after[3], chunks[2])
+        self.assertEqual(imprint.read(path).get("dc:title"), ["Moved"])
+
+    def test_bytes_after_the_container_are_kept(self):
+        path = self.copy("sample_exif.webp")
+        wb(path, rb(path) + b"appended by something else")
+        original = rb(path)
+        self.fill(path)
+        data = rb(path)
+        self.assertTrue(data.endswith(b"appended by something else"))
+        self.assertEqual(struct.unpack("<I", data[4:8])[0], len(data) - 8 - 26)
+        self.run_cli("clear", path)
+        self.assertEqual(rb(path), original)
+
+    def test_damaged_and_unknown_files_are_refused(self):
+        whole = rb(os.path.join(FIXTURES, "sample_exif.webp"))
+        simple = rb(os.path.join(FIXTURES, "sample.webp"))
+        lossless = rb(os.path.join(FIXTURES, "sample_lossless.webp"))
+        cases = {"cut short": whole[:-5],
+                 "cut in a chunk header": whole[:4] + struct.pack("<I", 26) + whole[8:34],
+                 "no chunks": b"RIFF" + struct.pack("<I", 4) + b"WEBP",
+                 "lossy image without its start code": simple[:23] + b"\x00" + simple[24:],
+                 "lossless image without its signature": lossless[:20] + b"\x00" + lossless[21:],
+                 "unknown first chunk": simple[:12] + b"ABCD" + simple[16:]}
+        for label, content in cases.items():
+            with self.subTest(label):
+                path = os.path.join(self.dir, "damaged.webp")
+                wb(path, content)
+                code, out, err = self.run_cli("set", path, "dc:title=x")
+                self.assertNotEqual(code, 0)
+                self.assertEqual(out, "")
+                self.assertTrue(err.startswith("imprint: WebP "), err)
+                self.assertEqual(rb(path), content)
+
+    def test_other_riff_files_are_not_taken_for_webp(self):
+        path = os.path.join(self.dir, "sound.webp")
+        wb(path, b"RIFF" + struct.pack("<I", 4) + b"WAVE")
+        with self.assertRaises(ImprintError):
+            imprint.read(path)
 
 
 class OdfTests(Base):
@@ -7465,6 +7606,54 @@ class IndependentParserTests(Base):
                         a.seek(frame)
                         b.seek(frame)
                         self.assertEqual(b.convert("RGB").tobytes(), a.convert("RGB").tobytes())
+                        self.assertEqual(b.info.get("duration"), a.info.get("duration"))
+
+    def test_webp_with_exiftool(self):
+        if not shutil.which("exiftool"):
+            self.skipTest("exiftool not installed")
+        for name in WebpTests.SIMPLE + WebpTests.EXTENDED:
+            with self.subTest(name):
+                path = self.copy(name)
+                self.fill(path)
+                tags = json.loads(self.exiftool("-j", "-G1", "-XMP:all", "-validate",
+                                                "-warning", path))[0]
+                self.assertEqual(tags["XMP-dc:Title"], TRICKY[0][1][0])
+                self.assertEqual(tags["XMP-dc:Creator"], ["Jane Doe", "Bob Roe"])
+                self.assertEqual(tags["ExifTool:Validate"], "OK")
+
+    def test_webp_exiftool_wrote_is_read_and_changed(self):
+        if not shutil.which("exiftool"):
+            self.skipTest("exiftool not installed")
+        for name in WebpTests.SIMPLE + WebpTests.EXTENDED:
+            with self.subTest(name):
+                path = self.copy(name)
+                self.exiftool("-overwrite_original", "-XMP-dc:Title=By exiftool",
+                              "-XMP-dc:Subject=one", "-XMP-dc:Subject=two", path)
+                md = imprint.read(path)
+                self.assertEqual(md.get("dc:title"), ["By exiftool"])
+                md.set("dc:title", ["By imprint"])
+                imprint.write(path, md)
+                tags = json.loads(self.exiftool("-j", "-G1", "-XMP:all", path))[0]
+                self.assertEqual(tags["XMP-dc:Title"], "By imprint")
+                self.assertEqual(tags["XMP-dc:Subject"], ["one", "two"])
+
+    def test_webp_frames_with_pillow(self):
+        if not have("PIL"):
+            self.skipTest("Pillow not installed")
+        from PIL import Image
+        for name in WebpTests.SIMPLE + WebpTests.EXTENDED:
+            with self.subTest(name):
+                path = self.copy(name)
+                self.fill(path)
+                with Image.open(os.path.join(FIXTURES, name)) as a, Image.open(path) as b:
+                    self.assertEqual((b.size, b.mode), (a.size, a.mode))
+                    self.assertEqual(b.n_frames, a.n_frames)
+                    self.assertEqual(b.info.get("exif"), a.info.get("exif"))
+                    self.assertIn(b"<x:xmpmeta", b.info["xmp"])
+                    for frame in range(a.n_frames):
+                        a.seek(frame)
+                        b.seek(frame)
+                        self.assertEqual(b.tobytes(), a.tobytes())
                         self.assertEqual(b.info.get("duration"), a.info.get("duration"))
 
     def test_large_jpeg_with_pillow(self):
