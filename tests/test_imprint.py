@@ -2246,6 +2246,49 @@ class SvgTests(Base):
         md = imprint.read(path)
         self.assertEqual((md.get("dc:title"), md.get("pdf:Producer")), (["x"], ["Other"]))
 
+    def test_a_file_inkscape_saved_is_read_and_changed(self):
+        """Inkscape moves the packet's namespace declarations up to the <svg> element."""
+        path = self.copy("sample_inkscape_saved.svg")
+        original = rb(path).decode("utf-8")
+        start, end = original.index("<?xpacket begin"), original.index("<?xpacket end")
+        self.assertNotIn("xmlns:", original[start:end])
+        md = imprint.read(path)
+        self.assertEqual(md.get("dc:title"), ["Saved by Inkscape \u2014 caf\u00e9"])
+        self.assertEqual(md.get("dc:creator"), ["Jane Doe", "Bob Roe"])
+        self.assertEqual(md.get("qudt:hasUnit", ("column", "air_temp")), ["unit:DEG_C"])
+        md.set("dc:subject", ["added"])
+        imprint.write(path, md)
+        text = rb(path).decode("utf-8")
+        self.assertEqual(text[:start], original[:start])
+        self.assertTrue(text.endswith(original[original.index("?>", end) + 2:]))
+        self.assertEqual(imprint.read(path), md)
+        self.assertEqual(ET.fromstring(rb(path)).tag, "{http://www.w3.org/2000/svg}svg")
+
+    def test_declarations_around_a_packet_do_not_displace_its_own(self):
+        packet = ('<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF><rdf:Description rdf:about="" '
+                  'xmlns:p="http://example.org/inner#" p:kept="inner"/></rdf:RDF></x:xmpmeta>')
+        content = ('<svg xmlns="http://www.w3.org/2000/svg" xmlns:x="http://example.org/other" '
+                   "xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'>"
+                   '<metadata xmlns:p="http://example.org/outer#">%s</metadata></svg>' % packet)
+        path = self.write("declared.svg", content.encode("utf-8"))
+        md = imprint.read(path)
+        self.assertEqual(md.get("p:kept"), ["inner"])
+        self.assertEqual(md.prefixes["p"], "http://example.org/inner#")
+
+    def test_the_nearer_of_two_declarations_around_a_packet_is_used(self):
+        packet = ('<x:xmpmeta><rdf:RDF><rdf:Description rdf:about="" p:kept="near"/>'
+                  '</rdf:RDF></x:xmpmeta>')
+        content = ('<svg xmlns="http://www.w3.org/2000/svg" xmlns:x="adobe:ns:meta/" '
+                   'xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" '
+                   'xmlns:p="http://example.org/far#" xmlns:unused="http://example.org/unused#">'
+                   '<metadata xmlns:p="http://example.org/near#">%s</metadata></svg>' % packet)
+        path = self.write("nearer.svg", content.encode("utf-8"))
+        md = imprint.read(path)
+        self.assertEqual(md.get("p:kept"), ["near"])
+        self.assertEqual(md.prefixes["p"], "http://example.org/near#")
+        self.titled(path)
+        self.assertNotIn(b"unused", rb(path)[rb(path).index(b"<?xpacket"):])
+
     def test_only_the_outer_elements_own_metadata_is_used(self):
         inner = '<g><metadata>not ours</metadata><svg><metadata>nor this</metadata></svg></g>'
         tricky = ('<?xml version="1.0"?>\n<!DOCTYPE svg [ <!ENTITY gt2 "a > b"> ]>\n'
@@ -8306,6 +8349,48 @@ class IndependentParserTests(Base):
         inside = {id(e) for packet in root.iter("{adobe:ns:meta/}xmpmeta") for e in packet.iter()}
         return [(e.tag, sorted(e.attrib.items()), (e.text or "").strip())
                 for e in root.iter() if id(e) not in inside]
+
+    def test_svg_with_xmllint_and_rsvg(self):
+        """A strict parser takes the file, and it is drawn pixel for pixel as before."""
+        if not shutil.which("xmllint") or not shutil.which("rsvg-convert"):
+            self.skipTest("xmllint or rsvg-convert not installed")
+        for name in SvgTests.SAMPLES:
+            with self.subTest(name):
+                path = self.copy(name)
+                before = subprocess.run(["rsvg-convert", path], capture_output=True)
+                self.fill(path)
+                after = subprocess.run(["rsvg-convert", path], capture_output=True)
+                checked = subprocess.run(["xmllint", "--noout", path], capture_output=True)
+                self.assertEqual((checked.returncode, checked.stderr), (0, b""))
+                self.assertEqual((before.returncode, after.returncode), (0, 0))
+                self.assertEqual(after.stdout, before.stdout)
+
+    def test_svg_saved_again_by_inkscape(self):
+        if not shutil.which("inkscape"):
+            self.skipTest("Inkscape not installed")
+        path = self.copy("sample.svg")
+        md = self.fill(path)
+        saved = os.path.join(self.dir, "saved.svg")
+        result = subprocess.run(["inkscape", path, "--export-filename=" + saved],
+                                capture_output=True, timeout=300)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(imprint.read(saved), md)
+        imprint.write(saved, md)
+        self.assertEqual(imprint.read(saved), md)
+
+    def test_tiff_with_tiffinfo(self):
+        if not shutil.which("tiffinfo"):
+            self.skipTest("tiffinfo not installed")
+        for name in TiffTests.SAMPLES:
+            with self.subTest(name):
+                path = self.copy(name)
+                before = subprocess.run(["tiffinfo", path], capture_output=True, text=True)
+                self.fill(path)
+                after = subprocess.run(["tiffinfo", path], capture_output=True, text=True)
+                self.assertEqual((after.returncode, after.stderr), (0, ""))
+                self.assertEqual(after.stdout.count("TIFF Directory"),
+                                 before.stdout.count("TIFF Directory"))
+                self.assertIn("XMLPacket", after.stdout)
 
     def test_svg_drawing_with_an_xml_parser(self):
         """Parsed by the standard library, the drawing is the same but for the packet."""
