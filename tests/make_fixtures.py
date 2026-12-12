@@ -33,6 +33,11 @@ frames = [img, img.rotate(180), img.transpose(Image.FLIP_LEFT_RIGHT)]
 frames[0].save(p("sample_animated.gif"), save_all=True, append_images=frames[1:], duration=120, loop=0)
 img.convert("P").save(p("sample_87a.gif"))
 
+img.save(p("sample.webp"), quality=80)
+img.convert("RGBA").rotate(30, expand=True).save(p("sample_lossless.webp"), lossless=True)
+img.save(p("sample_exif.webp"), quality=80, exif=exif)
+frames[0].save(p("sample_animated.webp"), save_all=True, append_images=frames[1:], duration=120, loop=0)
+
 from reportlab.pdfgen import canvas
 c = canvas.Canvas(p("sample.pdf"), pageCompression=0)
 c.setTitle("Original title"); c.setAuthor("Original Author")
