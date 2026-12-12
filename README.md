@@ -487,6 +487,7 @@ grep '^# ' data.csv                                   # CSV, TXT, # languages
 sed -n '/---imprint/,/---end---/p' main.c notes.md    # any source or Markdown file
 grep -a -A200 '<?xpacket begin' photo.png             # PNG, JPG, PDF
 unzip -p report.docx docProps/core.xml docProps/custom.xml
+unzip -p report.odt meta.xml
 ```
 
 ## Where things are

@@ -1133,6 +1133,9 @@ The document's XMP metadata, with title, author, subject and keywords also in th
 Word, Excel, PowerPoint
 The document properties, as shown under File > Info
 .TP
+OpenDocument (\fB.odt\fR, \fB.ods\fR, \fB.odp\fR), as LibreOffice saves
+The document properties, as shown under File > Properties
+.TP
 Text, CSV, Markdown, source code
 A short block of comment lines at the top of the file
 .PP
@@ -1177,6 +1180,12 @@ go to further pieces and the rest stay in the first, where every program
 looks. Programs that read only the first piece (many simple ones do) will
 not see the values that were moved; photo software and \fBexiftool\fR see all
 of them.
+.PP
+In an OpenDocument file (\fB.odt\fR, \fB.ods\fR, \fB.odp\fR) the author is what
+LibreOffice shows as "Created by" and the keywords are its Keywords; other
+keys are its custom properties. A document that has been signed is not
+changed, because any change would make its signature invalid, and one
+saved with a password cannot be read.
 .PP
 \fBimprint formats\fR lists every kind of file imprint can label.
 .PP

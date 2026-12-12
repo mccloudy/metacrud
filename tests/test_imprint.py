@@ -26,6 +26,7 @@ import importlib
 import io
 import json
 import os
+import pathlib
 import re
 import shlex
 import shutil
@@ -36,7 +37,7 @@ import tarfile
 import tempfile
 import unittest
 import warnings
-import xml.etree.ElementTree
+import xml.etree.ElementTree as ET
 import zipfile
 from unittest import mock
 
@@ -57,6 +58,7 @@ from imprint import gui, load_template, Template, TemplateField   # noqa: E402
 from imprint.cli import build_parser              # noqa: E402
 from imprint.handlers import png as png_mod, jpeg as jpeg_mod  # noqa: E402
 from imprint.handlers import pdf as pdf_mod      # noqa: E402
+from imprint.handlers import odf as odf_mod      # noqa: E402
 from imprint.model import KNOWN_PREFIXES         # noqa: E402
 from imprint import completion, keys, manpage     # noqa: E402
 from imprint import rdfterms, values              # noqa: E402
@@ -66,7 +68,8 @@ import build                                      # noqa: E402
 
 ALL = ["sample.txt", "sample.csv", "sample.png", "sample.jpg", "sample_exif.jpg",
        "sample.pdf", "sample_xrefstream.pdf", "sample_with_xmp.pdf",
-       "sample.docx", "sample.pptx", "sample.xlsx"]
+       "sample.docx", "sample.pptx", "sample.xlsx",
+       "sample.odt", "sample.ods", "sample.odp"]
 
 # Signed with a certificate made for the purpose (tests/make_signed_fixtures.py):
 # as it was, and after two metadata updates that the signature therefore covers.
@@ -730,7 +733,7 @@ class SafetyTests(Base):
             imprint.read(path)
 
     def test_truncated_files_refused(self):
-        for name in ("sample.png", "sample.jpg", "sample.docx"):
+        for name in ("sample.png", "sample.jpg", "sample.docx", "sample.odt"):
             path = self.copy(name)
             data = rb(path)
             # A JPEG cut inside its image data still has an intact header, which is
@@ -1365,7 +1368,7 @@ class JpegExtendedTests(Base):
         self.assertTrue(standard.startswith(b"<?xpacket begin"))
         self.assertTrue(whole.startswith(b"<x:xmpmeta"))
         self.assertNotIn(b"<?xpacket", whole)
-        xml.etree.ElementTree.fromstring(whole)
+        ET.fromstring(whole)
 
     def test_extended_segments_follow_the_standard_one(self):
         path, _ = self.large("sample_exif.jpg")
@@ -1575,6 +1578,290 @@ class JpegExtendedTests(Base):
                          "Stored as: %s  Note: %s" % (editor.storage, self.NOTE))
         editor.load(self.copy("sample.png"))
         self.assertEqual(editor.load_status(), "Stored as: " + editor.storage)
+
+
+class OdfTests(Base):
+    """OpenDocument files: meta.xml alone is changed, in the fields LibreOffice shows."""
+
+    SAMPLES = ("sample.odt", "sample.ods", "sample.odp")
+    MANIFEST = "META-INF/manifest.xml"
+    SIGNATURES = "META-INF/documentsignatures.xml"
+
+    def parts(self, path):
+        """The name and content of each part of a package, in the package's order."""
+        with zipfile.ZipFile(path) as package:
+            self.assertIsNone(package.testzip())
+            return [(info.filename, package.read(info.filename)) for info in package.infolist()]
+
+    def repacked(self, name, replace=(), add=(), drop=()):
+        """A copy of a sample with parts replaced, added or left out."""
+        path = self.copy(name)
+        replace = dict(replace)
+        with zipfile.ZipFile(path) as package:
+            kept = [(info, replace.get(info.filename, package.read(info.filename)))
+                    for info in package.infolist() if info.filename not in drop]
+        with zipfile.ZipFile(path, "w") as package:
+            for info, payload in kept:
+                package.writestr(info, payload)
+            for part, payload in add:
+                package.writestr(part, payload, zipfile.ZIP_DEFLATED)
+        return path
+
+    def with_fields(self, name, fields):
+        """A copy of a sample whose meta.xml holds these elements, given as XML text, and no others."""
+        path = self.copy(name)
+        meta = dict(self.parts(path))["meta.xml"].decode("utf-8")
+        held = re.search(r"<office:meta>.*</office:meta>", meta, re.DOTALL)
+        self.assertIsNotNone(held)
+        self.assertIn("xmlns:dc=", meta)
+        meta = meta.replace(held.group(0), "<office:meta>%s</office:meta>" % fields)
+        return self.repacked(name, replace={"meta.xml": meta.encode("utf-8")})
+
+    def fields(self, path):
+        """The office:meta element of a package."""
+        root = ET.fromstring(dict(self.parts(path))["meta.xml"])
+        return root.find("{%s}meta" % odf_mod.OFFICE)
+
+    def texts(self, path, namespace, local):
+        return [element.text for element in self.fields(path).findall("{%s}%s" % (namespace, local))]
+
+    def user_defined(self, path):
+        """The name and text of each user-defined property."""
+        return {element.get("{%s}name" % odf_mod.META): element.text or ""
+                for element in self.fields(path).findall("{%s}user-defined" % odf_mod.META)}
+
+    def test_only_meta_xml_changes(self):
+        for name in self.SAMPLES:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                before = self.parts(path)
+                self.fill(path)
+                after = self.parts(path)
+                self.assertEqual([part for part, _ in after], [part for part, _ in before])
+                for (part, payload), (_, was) in zip(after, before):
+                    if part != "meta.xml":
+                        self.assertEqual(payload, was, part)
+                self.assertNotEqual(dict(after)["meta.xml"], dict(before)["meta.xml"])
+
+    def test_mimetype_stays_first_and_stored(self):
+        for name in self.SAMPLES:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                self.fill(path)
+                with zipfile.ZipFile(path) as package:
+                    first = package.infolist()[0]
+                self.assertEqual(first.filename, "mimetype")
+                self.assertEqual(first.compress_type, zipfile.ZIP_STORED)
+                self.assertEqual(first.extra, b"")
+                self.assertEqual(rb(path)[30:38], b"mimetype")
+
+    def test_standard_keys_go_to_the_fields_of_the_format(self):
+        path = self.copy("sample.odt")
+        already = set(self.user_defined(path))
+        md = imprint.read(path)
+        md.set("dc:title", ["A title"])
+        md.set("dc:creator", ["Jane Doe"])
+        md.set("dc:description", ["Two\nlines"])
+        md.set("dc:subject", ["sales; retail", "finance"])
+        md.set("dc:language", ["en-GB"])
+        md.set("dcterms:created", ["2026-01-02T03:04:05"])
+        md.set("dcterms:modified", ["2026-02-03T04:05:06.123456789"])
+        md.set("cp:lastModifiedBy", ["Bob Roe"])
+        imprint.write(path, md)
+        dc, meta = odf_mod.DC, odf_mod.META
+        self.assertEqual(self.texts(path, dc, "title"), ["A title"])
+        self.assertEqual(self.texts(path, meta, "initial-creator"), ["Jane Doe"])
+        self.assertEqual(self.texts(path, dc, "description"), ["Two\nlines"])
+        self.assertEqual(self.texts(path, meta, "keyword"), ["sales; retail", "finance"])
+        self.assertEqual(self.texts(path, dc, "language"), ["en-GB"])
+        self.assertEqual(self.texts(path, meta, "creation-date"), ["2026-01-02T03:04:05"])
+        self.assertEqual(self.texts(path, dc, "date"), ["2026-02-03T04:05:06.123456789"])
+        self.assertEqual(self.texts(path, dc, "creator"), ["Bob Roe"])
+        self.assertEqual(self.texts(path, dc, "subject"), [])
+        added = set(self.user_defined(path)) - already
+        self.assertEqual([name for name in added if not name.startswith("@prefix ")], [])
+        self.assertEqual(imprint.read(path), md)
+
+    def test_several_authors_share_the_author_field(self):
+        path = self.copy("sample.odt")
+        md = imprint.read(path)
+        md.set("dc:creator", ["Jane Doe", "Bob Roe"])
+        imprint.write(path, md)
+        self.assertEqual(self.texts(path, odf_mod.META, "initial-creator"), ["Jane Doe; Bob Roe"])
+        self.assertEqual(imprint.read(path).get("dc:creator"), ["Jane Doe", "Bob Roe"])
+
+    def test_a_value_a_field_cannot_hold_is_a_user_defined_property(self):
+        cases = [("dc:title", ["  padded  "], odf_mod.DC, "title"),
+                 ("dc:language", ["en", "fr"], odf_mod.DC, "language"),
+                 ("dc:creator", ["Doe; Jane"], odf_mod.META, "initial-creator"),
+                 ("dcterms:created", ["2026"], odf_mod.META, "creation-date"),
+                 ("dcterms:modified", ["last week"], odf_mod.DC, "date")]
+        for key, values, namespace, local in cases:
+            with self.subTest(key=key, values=values):
+                path = self.copy("sample.odt")
+                md = imprint.read(path)
+                md.set(key, values)
+                imprint.write(path, md)
+                self.assertEqual(self.texts(path, namespace, local), [])
+                named = self.user_defined(path)
+                self.assertEqual(named[key], values[0])
+                if len(values) > 1:
+                    self.assertEqual(named[key + "#2"], values[1])
+                self.assertEqual(imprint.read(path).get(key), values)
+
+    def test_other_keys_are_user_defined_properties_named_by_the_key(self):
+        path = self.copy("sample.ods")
+        self.fill(path)
+        named = self.user_defined(path)
+        self.assertEqual(named["imprint:project"], "Apollo")
+        self.assertEqual(named["imprint:empty"], "")
+        self.assertEqual(named["column[air_temp].qudt:hasUnit"], "unit:DEG_C")
+        self.assertEqual(named["@prefix ex"], "http://example.org/ns#")
+        kinds = {element.get("{%s}name" % odf_mod.META): element.get("{%s}value-type" % odf_mod.META)
+                 for element in self.fields(path).findall("{%s}user-defined" % odf_mod.META)}
+        self.assertEqual((kinds["imprint:project"], kinds["@prefix ex"]), ("string", "string"))
+
+    FOREIGN = ('<meta:initial-creator>Ann Author</meta:initial-creator>'
+               '<dc:creator>Ed Editor</dc:creator>'
+               '<dc:subject>The Subject field</dc:subject>'
+               '<meta:keyword>first</meta:keyword><meta:keyword>second</meta:keyword>'
+               '<meta:editing-cycles>7</meta:editing-cycles>'
+               '<meta:document-statistic meta:page-count="3" meta:word-count="40"/>'
+               '<meta:user-defined meta:name="Budget" meta:value-type="float">12.5'
+               '</meta:user-defined>'
+               '<meta:user-defined meta:name="Reviewed by">Sam</meta:user-defined>')
+
+    def test_reads_the_fields_as_the_application_means_them(self):
+        path = self.with_fields("sample.odt", self.FOREIGN)
+        md = imprint.read(path)
+        self.assertEqual(md.get("dc:creator"), ["Ann Author"])
+        self.assertEqual(md.get("cp:lastModifiedBy"), ["Ed Editor"])
+        self.assertEqual(md.get("dc:subject"), ["first", "second"])
+        self.assertEqual(sorted(md.opaque), ["Budget", "Reviewed by"])
+        self.assertNotIn("The Subject field", [entry.value for entry in md.entries])
+
+    def test_what_other_software_keeps_there_survives(self):
+        path = self.with_fields("sample.odt", self.FOREIGN)
+        self.fill(path)
+        md = imprint.read(path)
+        md.clear()
+        imprint.write(path, md)
+        self.assertEqual(self.texts(path, odf_mod.DC, "subject"), ["The Subject field"])
+        self.assertEqual(self.texts(path, odf_mod.META, "editing-cycles"), ["7"])
+        statistic = self.fields(path).find("{%s}document-statistic" % odf_mod.META)
+        self.assertEqual(statistic.get("{%s}word-count" % odf_mod.META), "40")
+        budget = [element for element in self.fields(path).findall("{%s}user-defined" % odf_mod.META)
+                  if element.get("{%s}name" % odf_mod.META) == "Budget"]
+        self.assertEqual([(element.text, element.get("{%s}value-type" % odf_mod.META))
+                          for element in budget], [("12.5", "float")])
+        self.assertEqual(self.user_defined(path), {"Budget": "12.5", "Reviewed by": "Sam"})
+        root = ET.fromstring(dict(self.parts(path))["meta.xml"])
+        self.assertTrue(root.get("{%s}version" % odf_mod.OFFICE))
+
+    def test_signed_document_is_read_but_not_written(self):
+        path = self.with_fields("sample.odt", "<dc:title>Signed title</dc:title>")
+        with zipfile.ZipFile(path, "a") as package:
+            package.writestr(self.SIGNATURES, "<document-signatures/>")
+        before = rb(path)
+        self.assertEqual(imprint.read(path).get("dc:title"), ["Signed title"])
+        for argv in (["set", path, "dc:title=Changed"], ["delete", path, "dc:title"],
+                     ["clear", path]):
+            with self.subTest(command=argv[0]):
+                code, out, err = self.run_cli(*argv)
+                self.assertNotEqual(code, 0)
+                self.assertEqual(err, "imprint: OpenDocument file is signed\n")
+                self.assertEqual(out, "")
+                self.assertEqual(rb(path), before)
+
+    def test_document_saved_with_a_password_is_refused(self):
+        path = self.copy("sample_encrypted.odt")
+        before = rb(path)
+        with self.assertRaises(ImprintError) as caught:
+            imprint.read(path)
+        self.assertEqual(str(caught.exception), "OpenDocument file is encrypted")
+        code, out, err = self.run_cli("set", path, "dc:title=x")
+        self.assertNotEqual(code, 0)
+        self.assertEqual((out, err), ("", "imprint: OpenDocument file is encrypted\n"))
+        self.assertEqual(rb(path), before)
+
+    def test_document_with_encrypted_parts_is_refused(self):
+        path = self.copy("sample.odt")
+        manifest = dict(self.parts(path))[self.MANIFEST].decode("utf-8")
+        entry = re.search(r"<manifest:file-entry\b[^>]*full-path=\"content.xml\"[^>]*/>", manifest)
+        self.assertIsNotNone(entry)
+        encrypted = (entry.group(0)[:-2] + '><manifest:encryption-data '
+                     'manifest:checksum-type="SHA1/1K" manifest:checksum="x"/>'
+                     '</manifest:file-entry>')
+        path = self.repacked("sample.odt", replace={
+            self.MANIFEST: manifest.replace(entry.group(0), encrypted).encode("utf-8")})
+        before = rb(path)
+        with self.assertRaises(ImprintError) as caught:
+            imprint.read(path)
+        self.assertEqual(str(caught.exception), "OpenDocument file is encrypted")
+        code, _, err = self.run_cli("set", path, "dc:title=x")
+        self.assertNotEqual(code, 0)
+        self.assertEqual(err, "imprint: OpenDocument file is encrypted\n")
+        self.assertEqual(rb(path), before)
+
+    def test_other_packages_and_damaged_parts_are_refused(self):
+        word_as_odt = self.copy("sample.docx", "word.odt")
+        odt_as_word = self.copy("sample.odt", "text.docx")
+        no_manifest = self.repacked("sample.ods", drop=(self.MANIFEST,))
+        other_type = self.repacked("sample.odp", replace={"mimetype": b"application/epub+zip"})
+        bad_meta = self.repacked("sample.odt", replace={"meta.xml": b"<office:document-meta"})
+        for path in (word_as_odt, odt_as_word, no_manifest, other_type, bad_meta):
+            with self.subTest(file=os.path.basename(path)):
+                before = rb(path)
+                with self.assertRaises(ImprintError):
+                    imprint.read(path)
+                with self.assertRaises(ImprintError):
+                    imprint.write(path, Metadata())
+                self.assertEqual(rb(path), before)
+
+    def test_package_put_together_again_by_a_zip_tool_is_accepted(self):
+        path = self.copy("sample.odt")
+        parts = self.parts(path)
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as package:
+            for part, payload in reversed(parts):
+                package.writestr(part, payload)
+        expected = self.fill(path)
+        self.assertEqual(imprint.read(path), expected)
+        self.assertEqual([part for part, _ in self.parts(path)],
+                         [part for part, _ in reversed(parts)])
+
+    def test_package_without_meta_xml_gets_one_listed_in_the_manifest(self):
+        path = self.copy("sample.odt")
+        manifest = dict(self.parts(path))[self.MANIFEST].decode("utf-8")
+        entry = re.search(r"\s*<manifest:file-entry\b[^>]*full-path=\"meta.xml\"[^>]*/>", manifest)
+        self.assertIsNotNone(entry)
+        bare = manifest.replace(entry.group(0), "").encode("utf-8")
+        path = self.repacked("sample.odt", replace={self.MANIFEST: bare}, drop=("meta.xml",))
+        before = self.parts(path)
+        self.assertEqual(imprint.read(path).entries, [])
+        imprint.write(path, imprint.read(path))
+        self.assertEqual(self.parts(path), before)
+
+        expected = self.fill(path)
+        self.assertEqual(imprint.read(path), expected)
+        after = self.parts(path)
+        self.assertEqual([part for part, _ in after], [part for part, _ in before] + ["meta.xml"])
+        for part, payload in before:
+            if part != self.MANIFEST:
+                self.assertEqual(dict(after)[part], payload, part)
+        listed = [element.get("{urn:oasis:names:tc:opendocument:xmlns:manifest:1.0}full-path")
+                  for element in ET.fromstring(dict(after)[self.MANIFEST])]
+        self.assertEqual(listed.count("meta.xml"), 1)
+        self.assertEqual(len(listed), len(ET.fromstring(bare)) + 1)
+        root = ET.fromstring(dict(after)["meta.xml"])
+        self.assertEqual(root.tag, "{%s}document-meta" % odf_mod.OFFICE)
+        self.assertTrue(root.get("{%s}version" % odf_mod.OFFICE))
+
+    def test_python_api_and_formats(self):
+        handler = imprint.handler_for(self.copy("sample.odp"))
+        self.assertEqual(handler.name, "odf")
+        self.assertIn(handler, imprint.supported_formats())
+        for extension in (".odt", ".ods", ".odp", ".odg", ".ott", ".ots", ".otp", ".otg"):
+            self.assertIn(extension, handler.extensions)
 
 
 class TransferTests(Base):
@@ -7154,6 +7441,47 @@ class IndependentParserTests(Base):
         self.assertEqual(props["imprint:project"], "Apollo")
         self.assertEqual(props["column[air_temp].qudt:hasUnit"], "unit:DEG_C")
         self.assertEqual([[c.value for c in r] for r in wb.active.rows], [["a", "b"], [1, 2]])
+
+    def test_opendocument_with_odfpy(self):
+        if not have("odf"):
+            self.skipTest("odfpy not installed")
+        from odf import dc, meta
+        from odf.opendocument import load
+        for name in OdfTests.SAMPLES:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                body = dict(OdfTests.parts(self, path))["content.xml"]
+                self.fill(path)
+                document = load(path)
+                self.assertEqual(str(document.getElementsByType(dc.Title)[0]), TRICKY[0][1][0])
+                self.assertEqual(str(document.getElementsByType(meta.InitialCreator)[0]),
+                                 "Jane Doe; Bob Roe")
+                self.assertEqual([str(keyword) for keyword in document.getElementsByType(meta.Keyword)],
+                                 ["sales", "finance", "north-west"])
+                named = {element.getAttribute("name"): str(element)
+                         for element in document.getElementsByType(meta.UserDefined)}
+                self.assertEqual(named["imprint:project"], "Apollo")
+                self.assertEqual(named["column[air_temp].qudt:hasUnit"], "unit:DEG_C")
+                self.assertEqual(dict(OdfTests.parts(self, path))["content.xml"], body)
+
+    @unittest.skipUnless(shutil.which("soffice"), "LibreOffice not available")
+    def test_opendocument_saved_again_by_libreoffice(self):
+        profile = "-env:UserInstallation=" + pathlib.Path(self.dir, "profile").as_uri()
+        saved = os.path.join(self.dir, "saved")
+        for name in OdfTests.SAMPLES:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                expected = self.fill(path)
+                result = subprocess.run(
+                    ["soffice", profile, "--headless", "--convert-to", name.rsplit(".", 1)[1],
+                     "--outdir", saved, path],
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
+                self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
+                again = os.path.join(saved, name)
+                self.assertNotEqual(rb(again), rb(path))
+                got = imprint.read(again)
+                self.assertEqual(got, expected)
+                self.assertEqual(got.prefixes, imprint.read(path).prefixes)
 
     def test_csv_readable_by_csv_module_when_comments_skipped(self):
         import csv
