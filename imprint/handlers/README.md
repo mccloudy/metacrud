@@ -12,6 +12,8 @@ how to change it without disturbing anything else.
 | `wav.py`, `avi.py` | WAV, AVI | XMP packet in a `_PMX` chunk after the other chunks |
 | `riff.py` | (no format) | The RIFF container that WebP, WAV and AVI share, and the handler for a `_PMX` chunk |
 | `mp3.py` | MP3 | XMP packet in a `PRIV` frame of the ID3v2 tag; a file with no tag gets one |
+| `flac.py` | FLAC | Vorbis comments: `TITLE`, `ARTIST` and `DESCRIPTION` for the title, creators and description, every other key in one `IMPRINT` comment |
+| `vorbiscomment.py` | (no format) | Vorbis comments to and from entries, for FLAC and Ogg |
 | `tiff.py` | TIFF | XMP packet in tag 700 of the first image directory; packet and directory added at the end, nothing moved |
 | `svg.py` | SVG | XMP packet in the `<metadata>` element of the outer `<svg>`, edited in the text |
 | `pdf.py` | PDF | XMP metadata stream, appended as an incremental update in place of the earlier metadata-only ones |

@@ -67,6 +67,8 @@ from imprint.handlers import notebook as notebook_mod    # noqa: E402
 from imprint.handlers import ziparchive as zip_mod    # noqa: E402
 from imprint.handlers import riff as riff_mod    # noqa: E402
 from imprint.handlers import mp3 as mp3_mod      # noqa: E402
+from imprint.handlers import flac as flac_mod    # noqa: E402
+from imprint.handlers import vorbiscomment      # noqa: E402
 from imprint.model import KNOWN_PREFIXES         # noqa: E402
 from imprint import completion, keys, manpage     # noqa: E402
 from imprint import rdfterms, values              # noqa: E402
@@ -84,7 +86,8 @@ ALL = ["sample.txt", "sample.csv", "sample.png", "sample.jpg", "sample_exif.jpg"
        "sample.odt", "sample.ods", "sample.odp", "sample.ipynb",
        "sample.zip", "sample_comment.zip",
        "sample.wav", "sample_8bit.wav", "sample_info.wav", "sample.avi",
-       "sample.mp3", "sample_id3v23.mp3", "sample_id3v24.mp3", "sample_padded.mp3"]
+       "sample.mp3", "sample_id3v23.mp3", "sample_id3v24.mp3", "sample_padded.mp3",
+       "sample.flac", "sample_bare.flac"]
 
 # Signed with a certificate made for the purpose (tests/make_signed_fixtures.py):
 # as it was, and after two metadata updates that the signature therefore covers.
@@ -393,7 +396,7 @@ class CrudTests(Base):
                      "sample.zip", "sample_comment.zip",
                      "sample.wav", "sample_info.wav", "sample.avi",
                      "sample.mp3", "sample_id3v23.mp3", "sample_id3v24.mp3",
-                     "sample_padded.mp3"] + TEXT_FAMILY:
+                     "sample_padded.mp3", "sample.flac", "sample_bare.flac"] + TEXT_FAMILY:
             with self.subTest(file=name):
                 path = self.copy(name)
                 original = sha(path)
@@ -906,7 +909,8 @@ class SafetyTests(Base):
 
     def test_truncated_files_refused(self):
         for name in ("sample.png", "sample.jpg", "sample.gif", "sample.webp", "sample.tif",
-                     "sample.docx", "sample.odt", "sample.zip", "sample.wav", "sample.avi"):
+                     "sample.docx", "sample.odt", "sample.zip", "sample.wav", "sample.avi",
+                     "sample.flac"):
             path = self.copy(name)
             data = rb(path)
             # A JPEG or TIFF cut inside its image data still has an intact header or
@@ -3248,6 +3252,176 @@ class Mp3Tests(Base):
         self.assertIn("unsupported format", str(caught.exception))
         self.assertEqual(imprint.handler_for(self.copy("sample.mp3")).name, "mp3")
         self.assertEqual(imprint.handler_for(self.copy("sample_id3v23.mp3")).name, "mp3")
+
+
+class VorbisCommentTests(unittest.TestCase):
+    """The comments FLAC and Ogg files share: three names of their own, the
+    rest in one IMPRINT comment."""
+
+    def metadata(self):
+        md = Metadata()
+        md.set("dc:title", ["Reef survey"])
+        md.set("dc:creator", ["Ann Lee", "Bo Chen"])
+        md.set("dc:description", ["Line one\nLine two"])
+        md.set("dcterms:license", ["https://creativecommons.org/licenses/by/4.0/"])
+        md.set("qudt:hasUnit", ["unit:M"], ("column", "depth"))
+        return md
+
+    def test_three_keys_have_names_of_their_own(self):
+        comments = vorbiscomment.updated([], self.metadata())
+        self.assertEqual(comments[:4], [b"TITLE=Reef survey", b"ARTIST=Ann Lee",
+                                        b"ARTIST=Bo Chen",
+                                        b"DESCRIPTION=Line one\nLine two"])
+        self.assertEqual(len(comments), 5)
+        lines = comments[4].decode("utf-8").split("\n")
+        self.assertEqual(lines[0][:16], "IMPRINT=@prefix ")
+        self.assertEqual(lines[-2:], [
+            "dcterms:license = https://creativecommons.org/licenses/by/4.0/",
+            "column[depth].qudt:hasUnit = unit:M"])
+        self.assertFalse(any(line.startswith("dc:") for line in lines))
+        self.assertEqual(vorbiscomment.read_comments(comments), self.metadata())
+
+    def test_no_comment_of_ours_without_other_keys(self):
+        md = Metadata()
+        md.set("dc:title", ["Only a title"])
+        self.assertEqual(vorbiscomment.updated([], md), [b"TITLE=Only a title"])
+        self.assertEqual(vorbiscomment.updated([b"TITLE=Only a title"], Metadata()), [])
+
+    def test_a_scoped_title_is_not_the_title(self):
+        md = Metadata()
+        md.set("dc:title", ["Of a column"], ("column", "depth"))
+        self.assertEqual(vorbiscomment.updated([], md),
+                         [b"IMPRINT=@prefix dc = http://purl.org/dc/elements/1.1/\n"
+                          b"column[depth].dc:title = Of a column"])
+
+    def test_names_are_read_in_any_case_and_kept_as_written(self):
+        theirs = [b"Title=Tone", b"artist=One", b"ALBUM=Samples", b"Artist=Two", b"date=2026"]
+        md = vorbiscomment.read_comments(theirs)
+        self.assertEqual(md.get("dc:title"), ["Tone"])
+        self.assertEqual(md.get("dc:creator"), ["One", "Two"])
+        self.assertEqual(len(md.entries), 3)
+        self.assertEqual(vorbiscomment.updated(theirs, md), theirs)
+        md.set("dc:creator", ["One", "Changed", "Third"])
+        self.assertEqual(vorbiscomment.updated(theirs, md),
+                         [b"Title=Tone", b"artist=One", b"ALBUM=Samples", b"Artist=Changed",
+                          b"date=2026", b"ARTIST=Third"])
+        md.delete("dc:creator")
+        self.assertEqual(vorbiscomment.updated(theirs, md),
+                         [b"Title=Tone", b"ALBUM=Samples", b"date=2026"])
+
+    def test_our_comment_is_replaced_where_it_is(self):
+        first = vorbiscomment.updated([b"ALBUM=Samples"], self.metadata())
+        moved = [first[-1]] + first[:-1]
+        md = vorbiscomment.read_comments(moved)
+        md.set("imprint:station", ["R-17"])
+        after = vorbiscomment.updated(moved, md)
+        self.assertEqual(after[1:], moved[1:])
+        self.assertTrue(after[0].endswith(b"\nimprint:station = R-17"))
+
+    def test_a_header_is_built_and_parsed(self):
+        comments = [b"TITLE=caf\xc3\xa9", b"", b"no equals sign"]
+        header = vorbiscomment.build(b"some encoder", comments)
+        self.assertEqual(vorbiscomment.parse(header + b"\x01rest"),
+                         (b"some encoder", comments, len(header)))
+        self.assertEqual(vorbiscomment.read_comments(comments).get("dc:title"), ["café"])
+        for cut in (3, 10, len(header) - 1):
+            with self.subTest(cut=cut):
+                with self.assertRaises(ImprintError):
+                    vorbiscomment.parse(header[:cut])
+
+    def test_a_value_that_is_not_utf8_is_refused(self):
+        with self.assertRaises(ImprintError):
+            vorbiscomment.read_comments([b"TITLE=\xff\xfe"])
+
+
+class FlacTests(Base):
+    """FLAC: the entries as Vorbis comments, every other block and the sound untouched."""
+
+    SAMPLES = ("sample.flac", "sample_tags.flac", "sample_bare.flac")
+
+    def parts(self, path):
+        return flac_mod.parse_blocks(rb(path))
+
+    def comments(self, path):
+        blocks = self.parts(path)[0]
+        return vorbiscomment.parse([content for kind, content in blocks if kind == 4][0])
+
+    def test_only_the_comment_block_changes(self):
+        for name in ("sample.flac", "sample_tags.flac"):
+            with self.subTest(file=name):
+                path = self.copy(name)
+                blocks, sound = self.parts(path)
+                vendor = self.comments(path)[0]
+                self.fill(path)
+                after, sound_after = self.parts(path)
+                self.assertEqual(sound_after, sound)
+                self.assertEqual([kind for kind, _ in after], [kind for kind, _ in blocks])
+                self.assertEqual([block for block in after if block[0] != 4],
+                                 [block for block in blocks if block[0] != 4])
+                self.assertEqual(self.comments(path)[0], vendor)
+                self.assertTrue(vendor.startswith(b"reference libFLAC"))
+
+    def test_a_file_with_no_comment_block_gets_one_after_the_first(self):
+        path = self.copy("sample_bare.flac")
+        original = rb(path)
+        blocks, sound = self.parts(path)
+        self.assertEqual([kind for kind, _ in blocks], [0])
+        self.assertEqual(original[4], 0x80)
+        self.fill(path)
+        after, sound_after = self.parts(path)
+        self.assertEqual((after[0], sound_after), (blocks[0], sound))
+        self.assertEqual([kind for kind, _ in after], [0, 4])
+        data = rb(path)
+        self.assertEqual((data[4], data[4 + 4 + 34]), (0x00, 0x84))
+        self.assertEqual(self.comments(path)[0], b"")
+        self.assertEqual(self.run_cli("clear", path), (0, "", ""))
+        self.assertEqual(rb(path), original)
+
+    def test_tags_already_there_are_the_title_and_creator(self):
+        path = self.copy("sample_tags.flac")
+        original = rb(path)
+        md = imprint.read(path)
+        self.assertEqual([(entry.key, entry.value) for entry in md.entries],
+                         [("dc:title", "Tone"), ("dc:creator", "flac")])
+        imprint.write(path, md)
+        self.assertEqual(rb(path), original)
+        md.set("imprint:station", ["R-17"])
+        md.set("dc:title", ["Reef survey"])
+        imprint.write(path, md)
+        self.assertEqual(self.comments(path)[1],
+                         [b"TITLE=Reef survey", b"artist=flac", b"ALBUM=Samples", b"DATE=2026",
+                          b"IMPRINT=@prefix imprint = urn:imprint:1.0/\nimprint:station = R-17"])
+        imprint.write(path, Metadata())
+        self.assertEqual(self.comments(path)[1], [b"ALBUM=Samples", b"DATE=2026"])
+
+    def test_damaged_files_are_refused(self):
+        whole = rb(os.path.join(FIXTURES, "sample.flac"))
+        tags = rb(os.path.join(FIXTURES, "sample_tags.flac"))
+        cases = {"cut in the blocks": whole[:60],
+                 "block past the end": whole[:5] + b"\xff\xff\xff" + whole[8:],
+                 "first block is not the stream's": b"fLaC\x04" + whole[5:],
+                 "comments cut short": tags.replace(b"\x04\x00\x00\x00\x0a\x00\x00\x00TITLE",
+                                                    b"\x09\x00\x00\x00\x0a\x00\x00\x00TITLE"),
+                 "an ID3 tag in front": b"ID3\x03\x00\x00\x00\x00\x00\x00" + whole}
+        for what, content in cases.items():
+            with self.subTest(what):
+                path = os.path.join(self.dir, "damaged.flac")
+                wb(path, content)
+                for command in (("list", path), ("set", path, "title=x")):
+                    code, out, err = self.run_cli(*command)
+                    self.assertEqual((code, out), (2, ""))
+                    self.assertTrue(err.startswith("imprint: "), err)
+                self.assertEqual(rb(path), content)
+
+    def test_more_than_a_block_holds_is_refused(self):
+        path = self.copy("sample.flac")
+        original = rb(path)
+        md = imprint.read(path)
+        md.set("imprint:long", ["x" * (1 << 24)])
+        with self.assertRaises(ImprintError) as caught:
+            imprint.write(path, md)
+        self.assertIn("too large for a FLAC file", str(caught.exception))
+        self.assertEqual(rb(path), original)
 
 
 class ZipTests(Base):
@@ -9049,6 +9223,70 @@ class IndependentParserTests(Base):
                 # A tagger that saves the file again keeps the packet.
                 after.save()
                 self.assertEqual(imprint.read(path).get("imprint:project"), ["Apollo"])
+
+    def test_flac_with_flac_and_metaflac(self):
+        if not shutil.which("flac") or not shutil.which("metaflac"):
+            self.skipTest("flac or metaflac not installed")
+        for name in FlacTests.SAMPLES:
+            with self.subTest(name):
+                path = self.copy(name)
+                self.fill(path)
+                tested = subprocess.run(["flac", "-t", "-s", path], capture_output=True)
+                self.assertEqual((tested.returncode, tested.stderr), (0, b""))
+                shown = subprocess.run(["metaflac", "--show-tag=TITLE", "--show-tag=ARTIST",
+                                        path], capture_output=True)
+                self.assertEqual(shown.stdout.decode("utf-8").upper().splitlines(),
+                                 [("TITLE=" + TRICKY[0][1][0]).upper(), "ARTIST=JANE DOE",
+                                  "ARTIST=BOB ROE"])
+
+    def test_flac_tagged_by_metaflac_is_read_and_changed(self):
+        if not shutil.which("metaflac"):
+            self.skipTest("metaflac not installed")
+        path = self.copy("sample.flac")
+        self.fill(path)
+        subprocess.run(["metaflac", "--remove-tag=TITLE", "--set-tag=title=By metaflac",
+                        "--set-tag=GENRE=Test", path], check=True)
+        md = imprint.read(path)
+        self.assertEqual(md.get("dc:title"), ["By metaflac"])
+        self.assertEqual(md.get("imprint:project"), ["Apollo"])
+        md.set("dc:title", ["By imprint"])
+        imprint.write(path, md)
+        shown = subprocess.run(["metaflac", "--show-tag=TITLE", "--show-tag=GENRE", path],
+                               capture_output=True)
+        self.assertEqual(shown.stdout.splitlines(), [b"title=By imprint", b"GENRE=Test"])
+
+    def test_flac_decodes_the_same_with_ffmpeg(self):
+        ffmpeg = ffmpeg_program()
+        if not ffmpeg:
+            self.skipTest("ffmpeg not installed")
+        for name in FlacTests.SAMPLES:
+            with self.subTest(name):
+                path = self.copy(name)
+                before = self.decoded(ffmpeg, path)
+                self.assertIn(b"\n0, ", before)
+                self.fill(path)
+                self.assertEqual(self.decoded(ffmpeg, path), before)
+
+    def test_flac_with_mutagen(self):
+        if not have("mutagen"):
+            self.skipTest("mutagen not installed")
+        from mutagen.flac import FLAC
+        for name in FlacTests.SAMPLES:
+            with self.subTest(name):
+                path = self.copy(name)
+                before = FLAC(path)
+                self.fill(path)
+                after = FLAC(path)
+                self.assertEqual(after.info.md5_signature, before.info.md5_signature)
+                self.assertEqual(after["title"], [TRICKY[0][1][0]])
+                self.assertEqual(after["artist"], ["Jane Doe", "Bob Roe"])
+                self.assertEqual(after.get("album"), before.get("album"))
+                # A tagger that saves the file again keeps every value.
+                after["genre"] = "Test"
+                after.save()
+                md = imprint.read(path)
+                self.assertEqual(md.get("imprint:project"), ["Apollo"])
+                self.assertEqual(md.get("qudt:hasUnit", ("column", "air_temp")), ["unit:DEG_C"])
 
     def test_zip_with_unzip_and_zip(self):
         if not shutil.which("unzip") or not shutil.which("zip"):

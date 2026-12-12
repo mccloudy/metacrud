@@ -429,3 +429,19 @@ class Metadata:
             isinstance(other, Metadata)
             and sorted(map(format_line, self.entries)) == sorted(map(format_line, other.entries))
         )
+
+
+def _uses(entry: Entry, prefix: str) -> bool:
+    return entry.key.startswith(prefix + ":") or entry.value.startswith(prefix + ":")
+
+
+def prefixes_beside_native(md: "Metadata", others: List[Entry], native: str) -> Dict[str, str]:
+    """The prefixes to store with others, the entries of md that a format
+    does not keep in fields of its own.  The well-known prefix of the keys
+    it does keep there (native) is left out when none of the others uses
+    it."""
+    prefixes = md.used_prefixes()
+    unused = not any(_uses(entry, native) for entry in others)
+    if unused and prefixes.get(native) == KNOWN_PREFIXES[native]:
+        del prefixes[native]
+    return prefixes
