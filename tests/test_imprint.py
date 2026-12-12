@@ -29,12 +29,14 @@ import os
 import re
 import shlex
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
 import tempfile
 import unittest
 import warnings
+import xml.etree.ElementTree
 import zipfile
 from unittest import mock
 
@@ -737,14 +739,12 @@ class SafetyTests(Base):
             with self.assertRaises(ImprintError):
                 self.fill(path)
 
-    def test_jpeg_size_limit(self):
+    def test_jpeg_has_no_size_limit(self):
         path = self.copy("sample.jpg")
-        before = sha(path)
         md = Metadata()
         md.set("imprint:big", ["y" * 70000])
-        with self.assertRaises(ImprintError):
-            imprint.write(path, md)
-        self.assertEqual(sha(path), before)
+        imprint.write(path, md)
+        self.assertEqual(imprint.read(path), md)
 
     def test_many_pdf_updates_stay_readable(self):
         for name in ("sample.pdf", "sample_xrefstream.pdf"):
@@ -1268,6 +1268,313 @@ class XmpPrefixTests(unittest.TestCase):
         self.assertEqual(md.get("ns0:project"), ["Artemis"])
         self.assertEqual(md.prefixes["imprint"], "http://example.org/theirs#")
         self.assertEqual(md.prefixes["ns0"], "urn:imprint:1.0/")
+
+
+class JpegExtendedTests(Base):
+    """Metadata too large for one JPEG segment is divided as the XMP
+    specification lays down (Part 3, "Extended XMP in JPEG")."""
+
+    SIGNATURE = b"http://ns.adobe.com/xmp/extension/\x00"
+    NOTE = "Extended XMP does not match the packet; not read"
+    REFUSAL = "imprint: JPEG has Extended XMP that does not match the packet\n"
+    BIG = "dc:description"
+
+    def large(self, name="sample.jpg"):
+        """A copy of a fixture given more metadata than a segment holds."""
+        path = self.copy(name)
+        md = self.fill(path)
+        md.set(self.BIG, ["café ☃ <&> " * 20000])
+        for number in range(40):
+            md.set("imprint:k%d" % number, ["value %d " % number * 300])
+        imprint.write(path, md)
+        return path, md
+
+    def pieces(self, data):
+        """(digest, whole length, offset, piece) of every extended segment,
+        taken apart as the specification describes one."""
+        out = []
+        for marker, raw in jpeg_mod.parse_header(data)[0]:
+            body = raw[4:]
+            if marker == 0xE1 and body.startswith(self.SIGNATURE):
+                rest = body[len(self.SIGNATURE):]
+                length, offset = struct.unpack(">II", rest[32:40])
+                out.append((rest[:32].decode("ascii"), length, offset, rest[40:]))
+        return out
+
+    def standard(self, data):
+        """The standard packet's bytes."""
+        packets = [jpeg_mod._xmp_of(s) for s in jpeg_mod.parse_header(data)[0]]
+        return [p for p in packets if p is not None][0]
+
+    def with_pieces(self, data, pieces):
+        """The file with its extended segments replaced by others."""
+        segments, rest = jpeg_mod.parse_header(data)
+        out = [jpeg_mod.SOI]
+        for segment in segments:
+            if jpeg_mod._extension_of(segment) is None:
+                out.append(segment[1])
+            if jpeg_mod._xmp_of(segment) is not None:
+                out.extend(self.piece_segment(*piece) for piece in pieces)
+        return b"".join(out + [data[rest:]])
+
+    def piece_segment(self, digest, length, offset, piece):
+        payload = (self.SIGNATURE + digest.encode("ascii")
+                   + struct.pack(">II", length, offset) + piece)
+        return b"\xff\xe1" + struct.pack(">H", len(payload) + 2) + payload
+
+    def test_large_metadata_round_trips(self):
+        for name in ("sample.jpg", "sample_exif.jpg"):
+            with self.subTest(name):
+                path, md = self.large(name)
+                back = imprint.read(path)
+                self.assertEqual(back, md)
+                self.assertEqual(back.prefixes["ex"], "http://example.org/ns#")
+                self.assertEqual(back.notes, [])
+                self.assertNotIn("HasExtendedXMP", " ".join(e.key for e in back.entries))
+                self.assertNotIn("http://ns.adobe.com/xmp/note/", back.prefixes.values())
+
+    def test_image_and_other_segments_untouched(self):
+        for name in ("sample.jpg", "sample_exif.jpg"):
+            with self.subTest(name):
+                before, rest_before = jpeg_mod.parse_header(rb(os.path.join(FIXTURES, name)))
+                path, _ = self.large(name)
+                data = rb(path)
+                after, rest_after = jpeg_mod.parse_header(data)
+                ours = [s for s in after if jpeg_mod._xmp_of(s) is not None
+                        or jpeg_mod._extension_of(s) is not None]
+                self.assertEqual([s for s in after if s not in ours], before)
+                self.assertEqual(data[rest_after:],
+                                 rb(os.path.join(FIXTURES, name))[rest_before:])
+
+    def test_layout_follows_the_specification(self):
+        path, _ = self.large()
+        data = rb(path)
+        pieces = self.pieces(data)
+        self.assertGreater(len(pieces), 1)
+        whole = b"".join(piece for _, _, _, piece in pieces)
+        digest = hashlib.md5(whole).hexdigest().upper()
+        offset = 0
+        for named, length, at, piece in pieces:
+            self.assertEqual((named, length, at), (digest, len(whole), offset))
+            self.assertLessEqual(len(piece), 65458)
+            offset += len(piece)
+        standard = self.standard(data)
+        self.assertLessEqual(len(standard), 65502)
+        self.assertIn(b"<xmpNote:HasExtendedXMP>" + digest.encode("ascii"), standard)
+        self.assertIn(b'xmlns:xmpNote="http://ns.adobe.com/xmp/note/"', standard)
+        self.assertTrue(standard.startswith(b"<?xpacket begin"))
+        self.assertTrue(whole.startswith(b"<x:xmpmeta"))
+        self.assertNotIn(b"<?xpacket", whole)
+        xml.etree.ElementTree.fromstring(whole)
+
+    def test_extended_segments_follow_the_standard_one(self):
+        path, _ = self.large("sample_exif.jpg")
+        segments = jpeg_mod.parse_header(rb(path))[0]
+        kinds = ["standard" if jpeg_mod._xmp_of(s) is not None
+                 else "extended" if jpeg_mod._extension_of(s) is not None else "other"
+                 for s in segments]
+        first = kinds.index("standard")
+        count = kinds.count("extended")
+        self.assertEqual(kinds[first + 1:first + 1 + count], ["extended"] * count)
+        self.assertEqual(segments[first - 1][1][4:10], b"Exif\x00\x00")
+
+    def test_largest_values_move_first(self):
+        path, _ = self.large()
+        data = rb(path)
+        standard = self.standard(data)
+        whole = b"".join(piece for _, _, _, piece in self.pieces(data))
+        self.assertIn(b"<dc:description>", whole)
+        self.assertNotIn(b"<dc:description>", standard)
+        for small in (b"<dc:title>", b"<imprint:project>", b"<dc:creator>", b"<imprint:scoped>"):
+            self.assertIn(small, standard)
+            self.assertNotIn(small, whole)
+
+    def test_under_the_limit_is_one_segment_as_before(self):
+        for name in ("sample.jpg", "sample_exif.jpg"):
+            with self.subTest(name):
+                path = self.copy(name)
+                md = self.fill(path)
+                data = rb(path)
+                self.assertEqual(self.pieces(data), [])
+                self.assertEqual(self.standard(data), xmp.update_packet(None, md))
+                self.assertNotIn(b"xmpNote", data)
+
+    def test_shrinking_returns_to_one_segment(self):
+        small = self.copy("sample.jpg", "small.jpg")
+        self.fill(small)
+        path, md = self.large()
+        md.set(self.BIG, ["Line one\nLine two\n\twith a tab and <xml> & \"quotes\" = signs"])
+        for number in range(40):
+            md.delete("imprint:k%d" % number)
+        imprint.write(path, md)
+        self.assertEqual(self.pieces(rb(path)), [])
+        self.assertNotIn(b"xmpNote", rb(path))
+        self.assertEqual(imprint.read(path), imprint.read(small))
+        self.assertEqual(len(rb(path)), len(rb(small)))
+
+    def test_clearing_restores_the_file(self):
+        for name in ("sample.jpg", "sample_exif.jpg"):
+            with self.subTest(name):
+                path, _ = self.large(name)
+                self.assertEqual(self.run_cli("clear", path)[0], 0)
+                self.assertEqual(rb(path), rb(os.path.join(FIXTURES, name)))
+
+    def test_pieces_are_read_in_any_order_and_size(self):
+        path, md = self.large()
+        data = rb(path)
+        pieces = self.pieces(data)
+        digest, length = pieces[0][0], pieces[0][1]
+        whole = b"".join(piece for _, _, _, piece in pieces)
+        recut = [(digest, length, at, whole[at:at + 30001])
+                 for at in range(0, length, 30001)]
+        wb(path, self.with_pieces(data, list(reversed(recut))))
+        back = imprint.read(path)
+        self.assertEqual(back, md)
+        self.assertEqual(back.notes, [])
+
+    def unsound_files(self):
+        """(what is wrong, file content) for files whose extended segments
+        do not answer to the standard packet."""
+        path, _ = self.large()
+        data = rb(path)
+        pieces = self.pieces(data)
+        digest, length, _, first = pieces[0]
+        altered = [(digest, length, 0, first[:-1] + b"?")] + pieces[1:]
+        longer = [(d, n + 1, at, piece) for d, n, at, piece in pieces]
+        other = [("0" * 32, n, at, piece) for _, n, at, piece in pieces]
+        plain = self.copy("sample.jpg", "plain.jpg")
+        self.fill(plain)
+        return [
+            ("a piece altered", self.with_pieces(data, altered)),
+            ("a piece missing", self.with_pieces(data, pieces[:-1])),
+            ("the first piece missing", self.with_pieces(data, pieces[1:])),
+            ("every piece missing", self.with_pieces(data, [])),
+            ("a wrong length", self.with_pieces(data, longer)),
+            ("another digest", self.with_pieces(data, other)),
+            ("segments of another packet as well", self.with_pieces(data, pieces + other)),
+            ("segments the packet does not name", self.with_pieces(rb(plain), pieces)),
+        ]
+
+    def test_segments_that_do_not_match_are_not_read(self):
+        for wrong, content in self.unsound_files():
+            with self.subTest(wrong):
+                path = os.path.join(self.dir, "unsound.jpg")
+                wb(path, content)
+                md = imprint.read(path)
+                self.assertEqual(md.notes, [self.NOTE])
+                self.assertEqual(md.get("dc:title"), TRICKY[0][1])
+                self.assertEqual(md.get("imprint:project"), ["Apollo"])
+                self.assertNotIn("HasExtendedXMP", " ".join(e.key for e in md.entries))
+                code, out, err = self.run_cli("list", path)
+                self.assertEqual(code, 0)
+                self.assertIn("imprint:project", out)
+                self.assertEqual(err, "imprint: %s: %s\n" % (path, self.NOTE))
+
+    def test_matching_segments_are_read_beside_strays(self):
+        wrong, content = self.unsound_files()[6]
+        path = os.path.join(self.dir, "unsound.jpg")
+        wb(path, content)
+        self.assertEqual(imprint.read(path).get(self.BIG), ["caf\u00e9 \u2603 <&> " * 20000])
+
+    def test_segments_without_a_packet_are_not_read(self):
+        path, _ = self.large()
+        segments, rest = jpeg_mod.parse_header(rb(path))
+        kept = [s[1] for s in segments if jpeg_mod._xmp_of(s) is None]
+        wb(path, b"".join([jpeg_mod.SOI] + kept + [rb(path)[rest:]]))
+        md = imprint.read(path)
+        self.assertEqual((md.entries, md.notes), ([], [self.NOTE]))
+        self.assertEqual(self.run_cli("set", path, "title=New")[2], self.REFUSAL)
+
+    def test_a_file_with_such_segments_is_not_written_to(self):
+        for wrong, content in self.unsound_files():
+            for command in (["set", "title=New"], ["delete", "dc:title"], ["clear"]):
+                with self.subTest(wrong, command=command[0]):
+                    path = os.path.join(self.dir, "unsound.jpg")
+                    wb(path, content)
+                    code, out, err = self.run_cli(command[0], path, *command[1:])
+                    self.assertNotEqual(code, 0)
+                    self.assertEqual((out, err), ("", self.REFUSAL))
+                    self.assertEqual(rb(path), content)
+                    self.assertEqual(os.listdir(self.dir).count("unsound.jpg"), 1)
+        with self.assertRaises(ImprintError):
+            imprint.write(path, Metadata())
+
+    def test_reads_extended_xmp_written_by_other_software(self):
+        md = imprint.read(os.path.join(FIXTURES, "sample_extended.jpg"))
+        description = " ".join("word%d" % number for number in range(9000))
+        self.assertEqual(md.get("dc:title"), ["Written by exiftool"])
+        self.assertEqual(md.get("dc:subject"), ["one", "two"])
+        self.assertEqual(md.get("dc:description"), [description])
+        self.assertEqual(sorted(set(e.key for e in md.entries)),
+                         ["dc:description", "dc:subject", "dc:title"])
+        self.assertEqual(md.notes, [])
+
+    def test_changes_extended_xmp_written_by_other_software(self):
+        path = self.copy("sample_extended.jpg")
+        before = imprint.read(path)
+        self.assertEqual(self.run_cli("set", path, "project=Apollo")[0], 0)
+        after = imprint.read(path)
+        self.assertEqual(after.get("imprint:project"), ["Apollo"])
+        self.assertEqual(after.get("dc:description"), before.get("dc:description"))
+        self.assertGreater(len(self.pieces(rb(path))), 0)
+        self.assertEqual(self.run_cli("delete", path, "dc:description")[0], 0)
+        self.assertEqual(self.pieces(rb(path)), [])
+        self.assertEqual(imprint.read(path).get("dc:subject"), ["one", "two"])
+
+    def test_structures_of_other_software_survive_the_division(self):
+        structure = (b'<xmpMM:History><rdf:Seq><rdf:li rdf:parseType="Resource">'
+                     b"<stEvt:action>saved</stEvt:action></rdf:li></rdf:Seq></xmpMM:History>")
+        packet = (b'<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF '
+                  b'xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+                  b'<rdf:Description rdf:about="" xmlns:xmpMM="http://ns.adobe.com/xap/1.0/mm/" '
+                  b'xmlns:stEvt="http://ns.adobe.com/xap/1.0/sType/ResourceEvent#">'
+                  + structure + b"</rdf:Description></rdf:RDF></x:xmpmeta>")
+        path = self.copy("sample.jpg")
+        data = rb(path)
+        payload = jpeg_mod.XMP_HEADER + packet
+        segment = b"\xff\xe1" + struct.pack(">H", len(payload) + 2) + payload
+        wb(path, data[:2] + segment + data[2:])
+        md = imprint.read(path)
+        self.assertEqual(md.opaque, ["xmpMM:History"])
+        md.set(self.BIG, ["z" * 150000])
+        imprint.write(path, md)
+        back = imprint.read(path)
+        self.assertEqual(back, md)
+        self.assertEqual(back.opaque, ["xmpMM:History"])
+        self.assertIn(b"<stEvt:action>saved</stEvt:action>", self.standard(rb(path)))
+
+    def test_a_packet_that_cannot_be_divided_is_refused(self):
+        packet = xmp.Packet.parse(
+            b'<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF '
+            b'xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+            b'<rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/" '
+            b'dc:source="' + b"s" * 70000 + b'"/></rdf:RDF></x:xmpmeta>')
+        with self.assertRaises(ImprintError):
+            xmp.partition(packet, jpeg_mod.MAX_PACKET)
+
+    def test_partition_leaves_a_small_packet_whole(self):
+        md = Metadata()
+        md.set("dc:title", ["Small"])
+        packet = xmp.Packet()
+        packet.update(md)
+        self.assertEqual(xmp.partition(packet, jpeg_mod.MAX_PACKET),
+                         (xmp.update_packet(None, md), None))
+
+    def test_notes_are_not_part_of_the_metadata(self):
+        one, other = Metadata(), Metadata()
+        one.notes.append(self.NOTE)
+        self.assertEqual(one, other)
+        self.assertEqual(one.copy().notes, [self.NOTE])
+
+    def test_window_status_carries_the_note(self):
+        path = os.path.join(self.dir, "unsound.jpg")
+        wb(path, self.unsound_files()[0][1])
+        editor = gui.MetadataEditor()
+        editor.load(path)
+        self.assertEqual(editor.load_status(),
+                         "Stored as: %s  Note: %s" % (editor.storage, self.NOTE))
+        editor.load(self.copy("sample.png"))
+        self.assertEqual(editor.load_status(), "Stored as: " + editor.storage)
 
 
 class TransferTests(Base):
@@ -6632,6 +6939,68 @@ class IndependentParserTests(Base):
                 self.assertIsNone(ImageChops.difference(a.convert("RGB"), b.convert("RGB")).getbbox())
                 self.assertEqual(dict(a.getexif()), dict(b.getexif()))
                 self.assertIn(b"Jane Doe", b.info.get("xmp") or b.info.get("XML:com.adobe.xmp", "").encode())
+
+    def large_jpeg(self, name):
+        """A copy of a JPEG given more metadata than one segment holds."""
+        path = self.copy(name)
+        md = self.fill(path)
+        md.set("dc:description", ["caf\u00e9 \u2603 <&> " * 20000])
+        md.set("imprint:notes", ["n" * 90000])
+        imprint.write(path, md)
+        return path, md
+
+    def exiftool(self, *args):
+        result = subprocess.run(["exiftool"] + list(args), capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.decode("utf-8")
+
+    def test_large_jpeg_with_exiftool(self):
+        if not shutil.which("exiftool"):
+            self.skipTest("exiftool not installed")
+        for name in ("sample.jpg", "sample_exif.jpg"):
+            with self.subTest(name):
+                path, md = self.large_jpeg(name)
+                tags = json.loads(self.exiftool("-j", "-G1", "-XMP:all", path))[0]
+                self.assertEqual(tags["XMP-dc:Description"], md.get("dc:description")[0])
+                # exiftool prints a long value of a tag it does not know only with -b.
+                self.assertEqual(self.exiftool("-b", "-XMP-imprint:Notes", path),
+                                 md.get("imprint:notes")[0])
+                self.assertEqual(tags["XMP-dc:Title"], md.get("dc:title")[0])
+                self.assertEqual(tags["XMP-dc:Creator"], md.get("dc:creator"))
+                self.assertEqual(tags["XMP-imprint:Project"], "Apollo")
+                # Whatever exiftool finds wrong with the image was there before.
+                verdict = ["-validate", "-warning", "-a", "-s3"]
+                self.assertEqual(self.exiftool(*verdict + [path]),
+                                 self.exiftool(*verdict + [os.path.join(FIXTURES, name)]))
+
+    def test_jpeg_exiftool_enlarged_is_read(self):
+        if not shutil.which("exiftool"):
+            self.skipTest("exiftool not installed")
+        path = self.copy("sample_exif.jpg")
+        self.fill(path)
+        notes = os.path.join(self.dir, "notes.txt")
+        with open(notes, "w", encoding="utf-8", newline="") as fh:
+            fh.write("caf\u00e9 " * 40000)
+        self.exiftool("-q", "-overwrite_original", "-XMP-dc:Source<=" + notes, path)
+        self.assertIn(b"http://ns.adobe.com/xmp/extension/", rb(path))
+        md = imprint.read(path)
+        self.assertEqual(md.get("dc:source"), ["caf\u00e9 " * 40000])
+        self.assertEqual(md.get("imprint:project"), ["Apollo"])
+        self.assertEqual(md.notes, [])
+
+    def test_large_jpeg_with_pillow(self):
+        if not have("PIL"):
+            self.skipTest("Pillow not installed")
+        from PIL import Image, ImageChops
+        for name in ("sample.jpg", "sample_exif.jpg"):
+            with self.subTest(name):
+                path, _ = self.large_jpeg(name)
+                with Image.open(os.path.join(FIXTURES, name)) as a, Image.open(path) as b:
+                    b.load()
+                    self.assertIsNone(
+                        ImageChops.difference(a.convert("RGB"), b.convert("RGB")).getbbox())
+                    self.assertEqual(dict(a.getexif()), dict(b.getexif()))
+                    self.assertIn(b"Jane Doe", b.info.get("xmp"))
 
     def test_pdf_with_pypdf(self):
         if not have("pypdf"):

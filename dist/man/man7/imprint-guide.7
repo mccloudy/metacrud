@@ -1171,6 +1171,13 @@ everything before it. \fB\-\-no\-compact\fR on a command, or \fBcompact = no\fR 
 \fB[pdf]\fR in \fBimprint.conf\fR, keeps the earlier changes; \fBimprint compact FILE\fR
 then drops them when you choose.
 .PP
+A photo in a \fB.jpg\fR file keeps its information in pieces of at most 64 KB.
+More than that is divided as the XMP standard lays down: the largest values
+go to further pieces and the rest stay in the first, where every program
+looks. Programs that read only the first piece (many simple ones do) will
+not see the values that were moved; photo software and \fBexiftool\fR see all
+of them.
+.PP
 \fBimprint formats\fR lists every kind of file imprint can label.
 .PP
 .SH "10. REFERENCE"

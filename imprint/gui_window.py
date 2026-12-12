@@ -728,7 +728,7 @@ class App(tk.Tk):
             messagebox.showerror(WINDOW_TITLE, str(exc), parent=self)
             return
         self.path_var.set(os.path.abspath(path))
-        self.status.set("Stored as: " + self.editor.storage)
+        self.status.set(self.editor.load_status())
         self._refresh()
         self.timer.log("file loaded (%d entries)" % len(self.editor.md.entries))
 

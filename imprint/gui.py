@@ -323,6 +323,12 @@ class MetadataEditor:
         self.path, self.md, self.storage, self.dirty = path, md, handler.storage, False
         self.tabular, self.header = tabular, header
 
+    def load_status(self) -> str:
+        """The status line for a file just read: where its metadata is kept,
+        and anything the reader had to say about it."""
+        return "  ".join(["Stored as: " + self.storage]
+                         + ["Note: " + note for note in self.md.notes])
+
     def save(self) -> None:
         """Write the metadata to the open file. Raises ImprintError or OSError."""
         write(self.path, self.md, compact=self.config.compact)

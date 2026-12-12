@@ -26,10 +26,17 @@ Mapping between the key-value model and XMP:
     any other key, several values              rdf:Bag
     scoped keys (column[x].key = v)            imprint:scoped, an rdf:Bag of "key = value" lines
     prefix declarations                        xmlns declarations
+
+A packet too large for its place in a file (one JPEG segment) is divided by
+`partition` into a standard packet and an extended part, as the XMP
+specification lays down for JPEG (Part 3, "Extended XMP in JPEG"); `absorb`
+puts the two together again.
 """
 from __future__ import annotations
 
+import hashlib
 import io
+import operator
 import re
 import xml.etree.ElementTree as ET
 from typing import Dict, List, Optional, Tuple
@@ -42,6 +49,8 @@ from .model import (
 RDF_NS = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
 X_NS = "adobe:ns:meta/"
 XML_NS = "http://www.w3.org/XML/1998/namespace"
+NOTE_NS = "http://ns.adobe.com/xmp/note/"
+NOTE_PREFIX = "xmpNote"
 
 PACKET_BEGIN = '<?xpacket begin="﻿" id="W5M0MpCehiHzreSzNTczkc9d"?>'
 PACKET_END = '<?xpacket end="w"?>'
@@ -53,6 +62,9 @@ BAG = {
     "dc:type", "xmpRights:Owner",
 }
 SCOPED_KEY = "%s:scoped" % FM_PREFIX
+# In a standard packet: the digest of the extended part that belongs to it.
+EXTENDED_TAG = "{%s}HasExtendedXMP" % NOTE_NS
+_DIGEST_PLACEHOLDER = "0" * 32
 
 
 def _q(ns: str, local: str) -> str:
@@ -214,6 +226,54 @@ class Packet:
             self.nsmap[prefix] = ns
         return "%s:%s" % (prefix, local)
 
+    # -- standard and extended parts ----------------------------------------
+    def take_extended_digest(self) -> Optional[str]:
+        """Remove the note naming this packet's extended part and return the
+        digest it gave, None when the packet has no extended part."""
+        digest = None
+        for d in self.descriptions():
+            digest = d.attrib.pop(EXTENDED_TAG, digest)
+            for el in d.findall(EXTENDED_TAG):
+                digest = el.text or ""
+                d.remove(el)
+        if digest is not None and self.nsmap.get(NOTE_PREFIX) == NOTE_NS:
+            del self.nsmap[NOTE_PREFIX]
+        return digest
+
+    def _set_extended_digest(self, digest: str) -> None:
+        self.take_extended_digest()
+        self.nsmap[NOTE_PREFIX] = NOTE_NS
+        ET.SubElement(self._main_description(), EXTENDED_TAG).text = digest
+
+    def absorb(self, extended: "Packet") -> None:
+        """Take in the properties of this packet's extended part.  A property
+        the packet has already is left as the packet has it."""
+        target = self._main_description()
+        present = {el.tag for d in self.descriptions() for el in d}
+        present.update(a for d in self.descriptions() for a in d.attrib)
+        for d in extended.descriptions():
+            for attr, value in d.attrib.items():
+                if _split(attr)[0] not in (RDF_NS, XML_NS) and attr not in present:
+                    target.set(attr, value)
+            for el in d:
+                if el.tag not in present:
+                    target.append(el)
+        for prefix, uri in extended.nsmap.items():
+            self.nsmap.setdefault(prefix, uri)
+
+    def _properties_by_size(self) -> List[Tuple[int, ET.Element, ET.Element]]:
+        """(bytes as written, description, element) of every property written
+        as an element, largest first."""
+        writer = _PacketWriter(self.nsmap)
+        out = []
+        for d in self.descriptions():
+            for el in d:
+                lines: List[str] = []
+                writer.emit(el, 3, lines)
+                out.append((len("\n".join(lines).encode("utf-8")) + 1, d, el))
+        out.sort(key=operator.itemgetter(0), reverse=True)
+        return out
+
     # -- model <- packet ----------------------------------------------------
     def _values_of(self, el: ET.Element) -> Optional[List[str]]:
         """Values of a property element, or None if it is a structure we do not edit."""
@@ -345,6 +405,11 @@ class Packet:
             ):
                 self.rdf.remove(d)
 
+    def update(self, md: Metadata) -> bool:
+        """apply md; whether anything is left to store."""
+        self.apply(md)
+        return bool(md.prefixes) or not self.is_empty()
+
     def is_empty(self) -> bool:
         return all(
             len(d) == 0 and all(_split(a)[0] in (RDF_NS, XML_NS) for a in d.attrib)
@@ -352,14 +417,54 @@ class Packet:
         )
 
     # -- serialization ------------------------------------------------------
-    def serialize(self) -> bytes:
+    def serialize(self, wrapper: bool = True) -> bytes:
+        """The packet as bytes; without its wrapper for an extended part."""
         writer = _PacketWriter(self.nsmap)
         lines: List[str] = []
         writer.emit(self.root, 0, lines)
         ns_decl = " ".join('xmlns:%s="%s"' % (p, _escape_attr(u))
                            for p, u in writer.extra.items())
         body = "\n".join(lines).replace(" @NS@", (" " + ns_decl) if ns_decl else "")
+        if not wrapper:
+            return body.encode("utf-8")
         return ("%s\n%s\n%s" % (PACKET_BEGIN, body, PACKET_END)).encode("utf-8")
+
+
+def digest_of(extended: bytes) -> str:
+    """The digest by which a standard packet and the segments of an extended
+    part name that part: its MD5 as 32 capital hexadecimal digits."""
+    try:
+        md5 = hashlib.md5(extended, usedforsecurity=False)
+    except TypeError:  # Python 3.8 has no such argument
+        md5 = hashlib.md5(extended)
+    return md5.hexdigest().upper()
+
+
+def partition(packet: Packet, limit: int) -> Tuple[bytes, Optional[bytes]]:
+    """The packet as (standard packet, extended part), the standard packet no
+    larger than limit.  The extended part is None when the whole fits.
+
+    The largest properties go to the extended part first, so that as many as
+    possible stay where every reader finds them.  The packet is changed.
+    """
+    whole = packet.serialize()
+    if len(whole) <= limit:
+        return whole, None
+    movable = packet._properties_by_size()
+    extended = Packet(nsmap=packet.nsmap)
+    packet._set_extended_digest(_DIGEST_PLACEHOLDER)
+    size = len(packet.serialize())
+    while size > limit and movable:
+        moved, description, element = movable.pop(0)
+        description.remove(element)
+        extended._main_description().append(element)
+        # The sizes are a close guide; the packet itself has the last word.
+        size = size - moved if size - moved > limit else len(packet.serialize())
+    if size > limit:
+        raise ImprintError("XMP packet cannot be divided to fit %d bytes" % limit)
+    rest = extended.serialize(wrapper=False)
+    packet._set_extended_digest(digest_of(rest))
+    return packet.serialize(), rest
 
 
 def _usual_prefixes(nsmap: Dict[str, str]) -> Dict[str, str]:
@@ -397,7 +502,4 @@ def read_packet(data: Optional[bytes]) -> Metadata:
 def update_packet(existing: Optional[bytes], md: Metadata) -> Optional[bytes]:
     """Return new packet bytes for md, or None if the result holds no properties."""
     packet = Packet.parse(existing) if existing else Packet()
-    packet.apply(md)
-    if packet.is_empty() and not md.prefixes:
-        return None
-    return packet.serialize()
+    return packet.serialize() if packet.update(md) else None
