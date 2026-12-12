@@ -108,6 +108,15 @@ is there for whoever wants a shape a few lines of script can read: set
 a file keeps the form it has, and `--json-form plain|json-ld` on a command
 that writes converts it. The guide shows both side by side.
 
+**Pictures, PDF, sound and video.** These keep the metadata as XMP, in one of
+two forms that are both always read. Plain, the default, keeps a key about a
+part of the file as one readable line and a value as the text you gave, with
+a list of what each prefix stands for so it can always be turned into RDF.
+RDF describes each column as a structure of its own and writes a value that
+names a term as a link. Set `form = rdf` under `[xmp]` in `imprint.conf`, or
+give `--xmp-form plain|rdf` to a command that writes to convert a file.
+`imprint export` gives full RDF from either.
+
 **Large metadata in a JPEG.** One JPEG segment holds under 64 KB. A larger
 packet is stored as Extended XMP, the XMP specification's way: the largest
 values move to further segments and the rest stay in the standard packet,
@@ -323,6 +332,10 @@ type =
   (the default: a standard other software reads) or `plain` (two simple
   lists for your own scripts). A file that has metadata keeps its form;
   `--json-form` converts it.
+- `form` under `[xmp]`: the form a picture, PDF, sound or video file gets
+  its metadata in: `plain` (the default: readable lines) or `rdf` (structures
+  and links for RDF tools). A file that shows a form keeps it; `--xmp-form`
+  converts it.
 - `[column fields]`: the fields every column of a table is described by, in
   the window's column views and by short name in `imprint column`. Each line
   is a short name, then the key it is stored under; the built-in ones are

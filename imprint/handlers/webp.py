@@ -106,6 +106,7 @@ class WebpHandler(Handler):
     extensions = (".webp",)
     storage = "XMP packet in an 'XMP ' chunk"
     binary = True
+    form_kind = "xmp"
 
     @classmethod
     def sniff(cls, head: bytes) -> bool:

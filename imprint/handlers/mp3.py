@@ -156,6 +156,7 @@ class Mp3Handler(Handler):
     # for .mp3; and an MP3 file may have no tag, so the content is checked
     # here instead of by sniff().
     shared_signature = True
+    form_kind = "xmp"
 
     @classmethod
     def sniff(cls, head: bytes) -> bool:

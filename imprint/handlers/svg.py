@@ -239,6 +239,7 @@ class SvgHandler(Handler):
     extensions = (".svg",)
     storage = "XMP packet in the <metadata> element"
     binary = False
+    form_kind = "xmp"
 
     def read_bytes(self, data: bytes) -> Metadata:
         _, _, text = _text(data)

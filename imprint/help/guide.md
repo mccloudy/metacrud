@@ -844,6 +844,9 @@ compact = no
 [json]
 form = plain
 
+[xmp]
+form = rdf
+
 [column fields]
 source = dcterms:source
 type =
@@ -859,7 +862,10 @@ a change to a PDF drops the earlier ones (section 9); it is `yes` unless you
 say otherwise, and `--compact` or `--no-compact` decides for one command.
 `form` names the form a JSON file or a notebook gets its information in,
 `json-ld` unless you say otherwise or `plain` (section 9, "JSON files");
-`--json-form` decides for one command.
+`--json-form` decides for one command. Under `[xmp]`, `form` names the form
+a picture, PDF, sound or video file gets it in, `plain` unless you say
+otherwise or `rdf` (section 9, "the two forms of XMP"); `--xmp-form` decides
+for one command.
 
 `column fields` changes the fields every column of a table is described by,
 which are `unit`, `kind`, `type` and `desc` unless you say otherwise. Each
@@ -990,32 +996,6 @@ looks. Programs that read only the first piece (many simple ones do) will
 not see the values that were moved; photo software and `exiftool` see all
 of them.
 
-What you say about a part of a file (`column[depth].qudt:hasUnit = unit:M`)
-is kept in an XMP packet as a description of that part, which other
-software can read as it reads any XMP structure and an RDF tool as
-statements. Columns are in `csvw:tableSchema`, the term CSV on the Web has
-for them, and other parts in `imprint:part`:
-
-```text
-csvw:tableSchema
-  csvw:column            a sequence, one item for each column
-    csvw:name            depth
-    qudt:hasUnit         a link to http://qudt.org/vocab/unit/M
-imprint:part             one item for each other part
-  imprint:partType       sheet
-  imprint:partName       Summary
-```
-
-XMP is narrower than RDF, so a packet is not word for word what
-`imprint export` prints. The columns are an XMP sequence where the export
-has an RDF list, because XMP has no lists. Several values of one key are
-one property holding a bag, because XMP lets a structure hold a property
-once. A value that names a term (`unit:M`, or a web address) is stored as a
-link by its full address, because XMP knows no prefixed names; any other
-value is text. Earlier versions kept these keys as lines of text in
-`imprint:scoped`; such a file is still read and is brought up to date the
-next time it is written. In every other kind of file they are lines.
-
 A tar archive can begin with a header about the whole archive (a "pax
 global header"), which every program that reads tar passes over when it
 does not know what is in it. imprint's block goes there, under the name
@@ -1049,6 +1029,91 @@ only when the file has spare room after the header, or the new information
 fits where the old was, and otherwise says
 `no room for metadata without moving the movie data` and leaves the file
 alone.
+
+In an OpenDocument file (`.odt`, `.ods`, `.odp`) the author is what
+LibreOffice shows as "Created by" and the keywords are its Keywords; other
+keys are its custom properties. A document that has been signed is not
+changed, because any change would make its signature invalid, and one
+saved with a password cannot be read.
+
+A Word, Excel or PowerPoint file of the older kind (`.doc`, `.xls`, `.ppt`)
+keeps the title, authors, keywords, comments, category and dates in the
+fields Office has for them, and other keys as its custom properties, as the
+newer formats do. Only the document's properties are written again, at most
+a few thousand bytes more; the text, sheets and slides are not touched. A
+file that has been cleared holds no entries but is not byte for byte the one
+it was. A document saved with a password is not read, and a signed one is
+not changed.
+
+`imprint formats` lists every kind of file imprint can label.
+
+### Pictures, PDF, sound and video: the two forms of XMP
+
+An XMP packet is read by people, by simple programs and by RDF tools, and
+they do not want the same thing. So imprint can write what differs between
+them in two forms, and reads both whichever is set. The title, the author
+and every other key of the file as a whole are ordinary XMP properties in
+both; the forms differ in what you say about a part of the file
+(`column[depth].qudt:hasUnit = unit:M`) and in a value that names a term
+(`unit:M`).
+
+Plain, which is what a file gets unless you say otherwise:
+
+```text
+imprint:scoped
+  column[depth].qudt:hasUnit = unit:M
+  sheet[Summary].local:reviewed = yes
+imprint:prefixes
+  qudt = http://qudt.org/schema/qudt/
+  unit = http://qudt.org/vocab/unit/
+```
+
+Each key about a part is one line, written as you type it and as
+`imprint list --flat` prints it, and a value is the text you gave. Anyone
+can read it, and a few lines of any script can. `imprint:prefixes` says
+what each prefix stands for when nothing else in the packet does, so the
+lines can always be turned into RDF: other software that saves the file
+again forgets such a prefix, and keeps this list.
+
+RDF:
+
+```text
+csvw:tableSchema
+  csvw:column            a sequence, one item for each column
+    csvw:name            depth
+    qudt:hasUnit         a link to http://qudt.org/vocab/unit/M
+imprint:part             one item for each other part
+  imprint:partType       sheet
+  imprint:partName       Summary
+  local:reviewed         yes
+```
+
+Each part is a description of its own, which other software reads as it
+reads any XMP structure and an RDF tool as statements. Columns are in
+`csvw:tableSchema`, the term CSV on the Web has for them, and other parts in
+`imprint:part`. A value that names a term, or is a web address, is a link
+by its full address, on a part and on the file itself, so an RDF tool is
+given the unit and not the letters `unit:M`.
+
+Plain is the default because it can be read by eye and holds nothing other
+XMP software has not met: lists of text. Choose RDF when RDF tools read the
+files themselves: put `form = rdf` under `[xmp]` in `imprint.conf`. Nothing
+is lost either way: `imprint export` prints full RDF from a file in either
+form. A file that shows one form keeps it, whatever the setting; a file
+with nothing that differs between them takes the setting. To change a
+file, give `--xmp-form plain` or `--xmp-form rdf` to any command that
+writes:
+
+```text
+imprint set chart.png --xmp-form rdf title="Survey"
+```
+
+XMP is narrower than RDF, so the RDF form is not word for word what
+`imprint export` prints. The columns are an XMP sequence where the export
+has an RDF list, because XMP has no lists. Several values of one key are
+one property holding a bag, because XMP lets a structure hold a property
+once. A link is written by its full address, because XMP knows no prefixed
+names. In every other kind of file these keys are lines.
 
 ### JSON files
 
@@ -1127,23 +1192,6 @@ it does when that context sets `@vocab`, and imprint says so when it
 writes. A file whose top level is not an object (a list, say) has nowhere
 for the member and is not changed, nor is one that already has an `imprint`
 member that is something else.
-
-In an OpenDocument file (`.odt`, `.ods`, `.odp`) the author is what
-LibreOffice shows as "Created by" and the keywords are its Keywords; other
-keys are its custom properties. A document that has been signed is not
-changed, because any change would make its signature invalid, and one
-saved with a password cannot be read.
-
-A Word, Excel or PowerPoint file of the older kind (`.doc`, `.xls`, `.ppt`)
-keeps the title, authors, keywords, comments, category and dates in the
-fields Office has for them, and other keys as its custom properties, as the
-newer formats do. Only the document's properties are written again, at most
-a few thousand bytes more; the text, sheets and slides are not touched. A
-file that has been cleared holds no entries but is not byte for byte the one
-it was. A document saved with a password is not read, and a signed one is
-not changed.
-
-`imprint formats` lists every kind of file imprint can label.
 
 ## 10. Reference
 

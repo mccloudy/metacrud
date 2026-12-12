@@ -33,7 +33,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from ..model import Entry, Metadata, ImprintError, prefixes_beside_native
 from ..registry import Handler, register
 from .jsonfile import decoded, members
-from .jsonmember import FORMS, JSON_LD, OURS, build_member, chosen_form, read_member
+from .jsonmember import OURS, build_member, chosen_form, form_of, read_member
 
 TITLE, AUTHORS, NAME = "title", "authors", "name"
 TITLE_KEY, CREATOR_KEY = "dc:title", "dc:creator"
@@ -161,7 +161,7 @@ class NotebookHandler(Handler):
     extensions = (".ipynb",)
     storage = "the notebook's metadata object"
     binary = False
-    forms = FORMS
+    form_kind = "json"
 
     def read_bytes(self, data: bytes) -> Metadata:
         metadata = _metadata_of(decoded(data, NOT_JSON)[1])
@@ -171,16 +171,15 @@ class NotebookHandler(Handler):
         entries, prefixes = _our_entries(metadata)
         md.entries.extend(entries)
         md.prefixes.update(prefixes)
+        if OURS in metadata:
+            md.form = form_of(metadata[OURS])
         return md
 
     def write_bytes(self, data: bytes, md: Metadata) -> bytes:
-        return self.write_formed(data, md, JSON_LD, True)
-
-    def write_formed(self, data: bytes, md: Metadata, form: str, keep: bool) -> bytes:
         bom, text = decoded(data, NOT_JSON)
         metadata = _metadata_of(text)
         _our_entries(metadata)
-        new = _updated(metadata, md, chosen_form(metadata.get(OURS), form, keep))
+        new = _updated(metadata, md, chosen_form(metadata.get(OURS), md.form))
         if new == metadata:
             return data
         start, end = metadata_span(text)

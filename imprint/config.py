@@ -68,7 +68,7 @@ import re
 from dataclasses import dataclass
 from typing import Dict, List, Mapping, Optional, Tuple
 
-from .model import ImprintError, normalize_key
+from .model import ImprintError, STORED_FORMS, normalize_key
 
 CONFIG_NAME = "imprint.conf"
 # Names one configuration file to read in place of the usual three.
@@ -94,11 +94,13 @@ _SETTINGS: Dict[str, Tuple[str, ...]] = {
     "values": ("split",),
     "pdf": ("compact",),
     "json": ("form",),
+    "xmp": ("form",),
 }
 
-# The forms a JSON file or notebook can keep its metadata in; the first is
-# the one a file gets when nothing is said.
-JSON_FORMS = ("json-ld", "plain")
+# The forms a JSON file or notebook, and a file that keeps its metadata as
+# XMP, can keep it in; the first is the one a file gets when nothing is said.
+JSON_FORMS = STORED_FORMS["json"]
+XMP_FORMS = STORED_FORMS["xmp"]
 
 # The views the window can open with, as its buttons name them; the first
 # is the one it opens with when nothing is said.
@@ -131,7 +133,8 @@ class Config:
     that names them.  `split` is None when values are not to be split.
     `compact` says whether a write to a PDF drops the metadata updates
     earlier writes left in it.  `json_form` is the form a JSON file or
-    notebook that has no metadata yet gets it in.  `column_fields` holds what the files
+    notebook that has no metadata yet gets it in, `xmp_form` the form a
+    file that keeps its metadata as XMP and shows neither form gets.  `column_fields` holds what the files
     say about the usual fields of a column, as (short name, key) pairs in the
     order they are written, the winning file's first; a blank key takes the
     short name away.  `files` lists where configuration was looked for, the
@@ -147,6 +150,7 @@ class Config:
     split: Optional[str] = None
     compact: bool = True
     json_form: str = JSON_FORMS[0]
+    xmp_form: str = XMP_FORMS[0]
     column_fields: Tuple[Tuple[str, str], ...] = ()
     files: Tuple[ConfigFile, ...] = ()
 
@@ -244,16 +248,19 @@ class _Merged:
             view=self._view(),
             split=_unquoted(self.single.get(("values", "split"), "")) or None,
             compact=self._switch(("pdf", "compact"), True),
-            json_form=self._json_form(),
+            json_form=self._form("json"),
+            xmp_form=self._form("xmp"),
             column_fields=tuple(self.column_fields.items()),
             files=files,
         )
 
-    def _json_form(self) -> str:
-        text = self.single.get(("json", "form"), JSON_FORMS[0]).lower().strip()
-        if text not in JSON_FORMS:
-            raise ImprintError("%s: form in [json] is %r; write one of: %s"
-                               % (self.origin[("json", "form")], text, ", ".join(JSON_FORMS)))
+    def _form(self, kind: str) -> str:
+        """The form named for a kind of format, "json" or "xmp"."""
+        forms = STORED_FORMS[kind]
+        text = self.single.get((kind, "form"), forms[0]).lower().strip()
+        if text not in forms:
+            raise ImprintError("%s: form in [%s] is %r; write one of: %s"
+                               % (self.origin[(kind, "form")], kind, text, ", ".join(forms)))
         return text
 
     def _view(self) -> str:

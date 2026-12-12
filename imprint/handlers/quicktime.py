@@ -177,6 +177,7 @@ class QuickTimeHandler(Handler):
     # An old QuickTime file has no 'ftyp' box to know it by, so the
     # extension is enough and the handler checks the rest.
     binary = False
+    form_kind = "xmp"
 
     @classmethod
     def sniff(cls, head: bytes) -> bool:

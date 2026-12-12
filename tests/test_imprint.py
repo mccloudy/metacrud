@@ -989,7 +989,7 @@ class FormerBareKeyTests(Base):
         self.assertNotIn(self.OLD, rb(path))
 
     def test_imprints_own_terms_stay_where_they_are(self):
-        for term in ("scoped", "part", "partType", "partName"):
+        for term in ("scoped", "prefixes", "part", "partType", "partName"):
             with self.subTest(term=term):
                 md = Metadata()
                 md.set("imprint:" + term, ["x"])
@@ -1000,6 +1000,8 @@ class FormerBareKeyTests(Base):
         md.set("local:reviewed", ["yes"], ("sheet", "Summary"))
         imprint.write(path, md)
         self.assertIn(b'xmlns:imprint="urn:imprint:1.0/"', rb(path))
+        self.assertIn(b"<imprint:scoped>", rb(path))
+        imprint.write(path, md, xmp_form="rdf", keep_form=False)
         self.assertIn(b"<imprint:partType>sheet</imprint:partType>", rb(path))
 
     def test_a_file_that_gives_either_prefix_a_namespace_of_its_own_is_left_alone(self):
@@ -1558,8 +1560,9 @@ class XmpPrefixTests(unittest.TestCase):
         self.assertEqual(again, md)
         self.assertEqual(again.get("local:project"), ["Apollo"])
         self.assertEqual(again.get("dcterms:source"), ["the archive", "the library"])
-        self.assertIn(b"<csvw:name>depth</csvw:name>", packet)
-        self.assertNotIn(b"urn:imprint:1.0/", packet)
+        self.assertIn(b"<rdf:li>column[depth].qudt:hasUnit = unit:M</rdf:li>", packet)
+        self.assertIn(b'xmlns:imprint="urn:imprint:1.0/"', packet)
+        self.assertNotIn(b"ns0", packet)
         self.assertIn(b'xmlns:local="urn:imprint:local/"', packet)
         self.assertNotIn(b"imprint:project", packet)
         self.assertNotIn(b"ns0", packet)
@@ -1588,9 +1591,312 @@ def element_shape(element):
     return [(el.tag, sorted(el.attrib.items()), (el.text or "").strip()) for el in element.iter()]
 
 
+class XmpFormTests(Base):
+    """XMP keeps what differs between people and machines in one of two
+    forms: plain lines, the default, or RDF structures and links."""
+
+    XMP_FILES = [
+        "sample.png", "sample.jpg", "sample.gif", "sample.webp", "sample.tif", "sample.svg",
+        "sample.pdf", "sample.wav", "sample.avi", "sample.mp3", "sample.mp4", "sample.mov",
+        "sample.avif", "sample.heic"]
+    UNIT = "http://qudt.org/vocab/unit/"
+
+    def described(self):
+        md = Metadata()
+        md.set("dc:title", ["Survey"])
+        md.set("dc:type", ["dcmitype:Dataset"])
+        md.declare_prefix("dcmitype", "http://purl.org/dc/dcmitype/")
+        md.declare_prefix("unit", self.UNIT)
+        md.declare_prefix("lab", "https://example.org/lab/")
+        md.set("dcterms:source", ["https://example.org/archive"])
+        md.set("qudt:hasUnit", ["unit:M"], ("column", "depth"))
+        md.set("dc:subject", ["reef", "lab:Probe"], ("column", "depth"))
+        md.set("local:reviewed", ["yes"], ("sheet", "Summary"))
+        return md
+
+    def packet(self, path):
+        """The XMP packet of a PNG file, as text."""
+        found = re.search(rb"<\?xpacket begin=.*<\?xpacket end=.w.\?>", rb(path), re.S)
+        return found.group(0).decode("utf-8")
+
+    def test_plain_is_what_a_file_gets_in_every_xmp_format(self):
+        for name in self.XMP_FILES:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                md = self.described()
+                imprint.write(path, md)
+                read = imprint.read(path)
+                self.assertEqual(read, md)
+                self.assertEqual(read.form, "plain")
+                for prefix in ("unit", "lab", "dcmitype", "qudt"):
+                    self.assertEqual(read.prefixes[prefix], md.used_prefixes()[prefix])
+                stored = rb(path)
+                self.assertIn(b"<rdf:li>column[depth].qudt:hasUnit = unit:M</rdf:li>", stored)
+                self.assertIn(b"<rdf:li>dcmitype:Dataset</rdf:li>", stored)
+                self.assertNotIn(b"csvw:tableSchema", stored)
+                self.assertNotIn(b"rdf:resource", stored)
+
+    def test_the_plain_packet(self):
+        md = self.described()
+        packet = xmp.update_packet(None, md).decode("utf-8")
+        self.assertIn(
+            "   <dcterms:source>https://example.org/archive</dcterms:source>\n"
+            "   <imprint:scoped>\n"
+            "    <rdf:Bag>\n"
+            "     <rdf:li>column[depth].qudt:hasUnit = unit:M</rdf:li>\n"
+            "     <rdf:li>column[depth].dc:subject = reef</rdf:li>\n"
+            "     <rdf:li>column[depth].dc:subject = lab:Probe</rdf:li>\n"
+            "     <rdf:li>sheet[Summary].local:reviewed = yes</rdf:li>\n"
+            "    </rdf:Bag>\n"
+            "   </imprint:scoped>\n"
+            "   <imprint:prefixes>\n"
+            "    <rdf:Bag>\n"
+            "     <rdf:li>dcmitype = http://purl.org/dc/dcmitype/</rdf:li>\n"
+            "     <rdf:li>unit = http://qudt.org/vocab/unit/</rdf:li>\n"
+            "     <rdf:li>lab = https://example.org/lab/</rdf:li>\n"
+            "     <rdf:li>qudt = http://qudt.org/schema/qudt/</rdf:li>\n"
+            "     <rdf:li>local = urn:imprint:local/</rdf:li>\n"
+            "    </rdf:Bag>\n"
+            "   </imprint:prefixes>\n", packet)
+        # dc and dcterms name elements, so the packet's own declarations do.
+        self.assertNotIn("<rdf:li>dc = ", packet)
+        self.assertNotIn("<rdf:li>dcterms = ", packet)
+
+    def test_the_rdf_form_links_values_of_the_file_itself_too(self):
+        md = self.described()
+        md.form = xmp.RDF
+        packet = xmp.update_packet(None, md)
+        self.assertIn(b'<rdf:li rdf:resource="http://purl.org/dc/dcmitype/Dataset"/>', packet)
+        self.assertIn(b'<dcterms:source rdf:resource="https://example.org/archive"/>', packet)
+        self.assertIn(b'<qudt:hasUnit rdf:resource="http://qudt.org/vocab/unit/M"/>', packet)
+        self.assertIn(b"<rdf:li>reef</rdf:li>", packet)
+        self.assertIn(b'<rdf:li rdf:resource="https://example.org/lab/Probe"/>', packet)
+        self.assertNotIn(b"imprint:scoped", packet)
+        read = xmp.read_packet(packet)
+        self.assertEqual(read, md)
+        self.assertEqual(read.form, "rdf")
+        self.assertEqual(read.get("dc:type"), ["dcmitype:Dataset"])
+        # The title is words, never a link.
+        self.assertIn(b'<rdf:li xml:lang="x-default">Survey</rdf:li>', packet)
+
+    def test_no_list_of_prefixes_when_every_one_names_an_element(self):
+        md = Metadata()
+        md.set("dc:title", ["Survey"])
+        md.set("local:project", ["Alpha"])
+        md.declare_prefix("unit", self.UNIT)           # declared, used by nothing
+        packet = xmp.update_packet(None, md)
+        self.assertNotIn(b"imprint:prefixes", packet)
+        self.assertNotIn(b"urn:imprint:1.0/", packet)
+        self.assertEqual(xmp.read_packet(packet).prefixes["unit"], self.UNIT)
+        self.assertIsNone(xmp.read_packet(packet).form)
+
+    def test_the_list_is_never_shown_as_a_key(self):
+        packet = xmp.update_packet(None, self.described())
+        read = xmp.read_packet(packet)
+        self.assertFalse([e.key for e in read.entries if "prefixes" in e.key])
+        self.assertEqual(read.opaque, [])
+
+    def test_prefixes_are_read_from_the_list_when_nothing_declares_them(self):
+        """What other software leaves when it saves the file again: the
+        values and the list, without the declarations."""
+        packet = xmp.update_packet(None, self.described()).decode("utf-8")
+        for prefix in ("unit", "lab", "dcmitype", "qudt"):
+            packet, found = re.subn(r' xmlns:%s="[^"]*"' % prefix, "", packet)
+            self.assertEqual(found, 1)
+        read = xmp.read_packet(packet.encode("utf-8"))
+        self.assertEqual(read, self.described())
+        self.assertEqual(read.prefixes["lab"], "https://example.org/lab/")
+        self.assertEqual(read.prefixes["unit"], self.UNIT)
+        read.form = xmp.RDF
+        linked = xmp.update_packet(packet.encode("utf-8"), read)
+        self.assertIn(b'rdf:resource="https://example.org/lab/Probe"', linked)
+
+    def test_a_declaration_wins_over_the_list(self):
+        packet = xmp.update_packet(None, self.described()).decode("utf-8")
+        packet = packet.replace("<rdf:li>lab = https://example.org/lab/</rdf:li>",
+                                "<rdf:li>lab = https://example.org/other/</rdf:li>")
+        self.assertEqual(xmp.read_packet(packet.encode("utf-8")).prefixes["lab"],
+                         "https://example.org/lab/")
+
+    def test_a_file_keeps_the_form_it_shows(self):
+        for form, other in (("plain", "rdf"), ("rdf", "plain")):
+            with self.subTest(form=form):
+                path = self.copy("sample.png")
+                md = self.described()
+                imprint.write(path, md, xmp_form=form)
+                md.set("dc:title", ["Changed"])
+                imprint.write(path, md, xmp_form=other)
+                self.assertEqual(imprint.read(path).form, form)
+                self.assertEqual(imprint.read(path), md)
+
+    def test_a_file_that_shows_neither_takes_the_form_named(self):
+        path = self.copy("sample.png")
+        md = Metadata()
+        md.set("dc:title", ["Survey"])
+        imprint.write(path, md, xmp_form="plain")
+        self.assertIsNone(imprint.read(path).form)
+        md.set("qudt:hasUnit", ["unit:M"], ("column", "depth"))
+        imprint.write(path, md, xmp_form="rdf")
+        self.assertEqual(imprint.read(path).form, "rdf")
+
+    def test_converting_both_ways_keeps_every_entry(self):
+        for name in ("sample.png", "sample.jpg", "sample.pdf", "sample.svg", "sample.mp3"):
+            with self.subTest(file=name):
+                path = self.copy(name)
+                md = self.described()
+                imprint.write(path, md)
+                imprint.write(path, md, xmp_form="rdf", keep_form=False)
+                self.assertEqual(imprint.read(path).form, "rdf")
+                self.assertEqual(imprint.read(path), md)
+                self.assertNotIn(b"imprint:scoped", rb(path))
+                imprint.write(path, md, xmp_form="plain", keep_form=False)
+                self.assertEqual(imprint.read(path).form, "plain")
+                self.assertEqual(imprint.read(path), md)
+                self.assertNotIn(b"csvw:tableSchema", rb(path))
+                self.assertNotIn(b"rdf:resource", rb(path))
+                imprint.write(path, Metadata())
+                self.assertEqual(imprint.read(path).entries, [])
+
+    def test_the_option_converts_and_the_setting_decides_for_a_new_file(self):
+        path = self.copy("sample.png")
+        self.assertEqual(self.run_cli("set", path, "column[depth].qudt:hasUnit=unit:M"),
+                         (0, "", ""))
+        self.assertEqual(imprint.read(path).form, "plain")
+        self.assertEqual(self.run_cli("set", path, "--xmp-form", "rdf", "title=One"),
+                         (0, "", ""))
+        self.assertEqual(imprint.read(path).form, "rdf")
+        self.assertEqual(self.run_cli("set", path, "title=Two"), (0, "", ""))
+        self.assertEqual(imprint.read(path).form, "rdf")
+        self.assertEqual(self.run_cli("set", path, "--xmp-form", "plain", "title=Three"),
+                         (0, "", ""))
+        self.assertEqual(imprint.read(path).form, "plain")
+        # A form named for another kind of file changes nothing here.
+        self.assertEqual(self.run_cli("set", path, "--json-form", "json-ld", "title=Four"),
+                         (0, "", ""))
+        self.assertEqual(imprint.read(path).form, "plain")
+        conf = os.path.join(self.dir, "imprint.conf")
+        wb(conf, b"[xmp]\nform = rdf\n")
+        other = self.copy("sample.jpg")
+        with mock.patch.dict(os.environ, {"IMPRINT_CONFIG": conf}):
+            self.assertEqual(self.run_cli("set", other, "column[depth].qudt:hasUnit=unit:M"),
+                             (0, "", ""))
+            self.assertEqual(imprint.read(other).form, "rdf")
+            self.assertEqual(self.run_cli("set", path, "title=Five"), (0, "", ""))
+            self.assertEqual(imprint.read(path).form, "plain")
+
+    def test_a_form_that_is_not_one_is_refused(self):
+        path = self.copy("sample.png")
+        with self.assertRaises(ImprintError) as caught:
+            imprint.write(path, self.described(), xmp_form="turtle")
+        self.assertEqual(str(caught.exception), self.refusal(path, "unknown XMP form 'turtle'"))
+        conf = os.path.join(self.dir, "imprint.conf")
+        wb(conf, b"[xmp]\nform = turtle\n")
+        with mock.patch.dict(os.environ, {"IMPRINT_CONFIG": conf}):
+            code, out, err = self.run_cli("set", path, "title=x")
+        self.assertEqual((code, out), (2, ""))
+        self.assertEqual(err, "imprint: %s: form in [xmp] is 'turtle'; write one of: "
+                              "plain, rdf\n" % conf)
+
+    def test_a_file_written_nested_before_there_were_two_forms_is_read_and_kept(self):
+        path = self.copy("former_nested.png")
+        self.assertIn(b'<qudt:hasUnit rdf:resource="http://qudt.org/vocab/unit/M"/>', rb(path))
+        self.assertIn(b"<rdf:li>dcmitype:Dataset</rdf:li>", rb(path))
+        md = imprint.read(path)
+        self.assertEqual(md.form, "rdf")
+        self.assertEqual(md.get("qudt:hasUnit", ("column", "depth")), ["unit:M"])
+        self.assertEqual(md.get("dc:subject", ("sheet", "Summary")), ["totals", "means"])
+        self.assertEqual(md.get("dc:type"), ["dcmitype:Dataset"])
+        md.set("dc:title", ["Changed"])
+        imprint.write(path, md)
+        self.assertEqual(imprint.read(path), md)
+        self.assertEqual(imprint.read(path).form, "rdf")
+        self.assertIn(b'<rdf:li rdf:resource="http://purl.org/dc/dcmitype/Dataset"/>', rb(path))
+
+    def test_a_link_another_program_wrote_is_read_as_the_term(self):
+        packet = (
+            '<x:xmpmeta xmlns:x="adobe:ns:meta/">'
+            '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+            '<rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/">'
+            '<dc:type><rdf:Bag><rdf:li rdf:resource="http://purl.org/dc/dcmitype/Dataset"/>'
+            '</rdf:Bag></dc:type>'
+            '<dc:source rdf:resource="https://example.org/archive"/>'
+            '</rdf:Description></rdf:RDF></x:xmpmeta>').encode("utf-8")
+        read = xmp.read_packet(packet)
+        self.assertEqual(read.get("dc:type"), ["dcmitype:Dataset"])
+        self.assertEqual(read.get("dc:source"), ["https://example.org/archive"])
+        self.assertEqual(read.prefixes["dcmitype"], "http://purl.org/dc/dcmitype/")
+        self.assertEqual(read.form, "rdf")
+
+    def exiftool(self, *args):
+        result = subprocess.run(["exiftool"] + list(args), capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.decode("utf-8")
+
+    def test_exiftool_finds_both_forms_valid_and_a_rewrite_loses_nothing(self):
+        if not shutil.which("exiftool"):
+            self.skipTest("exiftool not installed")
+        for form in ("plain", "rdf"):
+            for name in ("sample.png", "sample.jpg", "sample.pdf", "sample.webp"):
+                with self.subTest(form=form, file=name):
+                    path = self.copy(name)
+                    md = self.described()
+                    imprint.write(path, md, xmp_form=form)
+                    self.assertIn("Validate                        : OK",
+                                  self.exiftool("-validate", "-warning", "-a", path))
+                    self.exiftool("-overwrite_original", "-XMP-dc:Creator=Someone Else", path)
+                    md.set("dc:creator", ["Someone Else"])
+                    read = imprint.read(path)
+                    self.assertEqual(read, md)
+                    self.assertEqual(read.form, form)
+                    self.assertEqual(read.prefixes["lab"], "https://example.org/lab/")
+                    self.assertEqual(read.prefixes["unit"], self.UNIT)
+
+    def test_exiftool_drops_the_declarations_the_list_makes_up_for(self):
+        """The reason for the list: without it a rewrite loses what the
+        prefix of a value stands for."""
+        if not shutil.which("exiftool"):
+            self.skipTest("exiftool not installed")
+        path = self.copy("sample.png")
+        imprint.write(path, self.described())
+        self.assertIn('xmlns:lab="https://example.org/lab/"', self.packet(path))
+        self.exiftool("-overwrite_original", "-XMP-dc:Creator=Someone Else", path)
+        rewritten = self.exiftool("-xmp", "-b", path)
+        self.assertNotIn("xmlns:lab=", rewritten)
+        self.assertIn("lab = https://example.org/lab/", rewritten)
+
+    @unittest.skipUnless(have("rdflib"), "rdflib not installed")
+    def test_a_plain_file_made_rdf_says_what_the_export_says(self):
+        rdflib = importlib.import_module("rdflib")
+        path = self.copy("sample.png")
+        md = Metadata()
+        md.set("dc:type", ["dcmitype:Dataset"])
+        md.declare_prefix("dcmitype", "http://purl.org/dc/dcmitype/")
+        md.declare_prefix("unit", self.UNIT)
+        md.set("qudt:hasUnit", ["unit:M"], ("column", "depth"))
+        imprint.write(path, md)
+        plain = rdflib.Graph().parse(
+            data=ET.tostring(xmp.Packet.parse(self.packet(path).encode("utf-8")).rdf),
+            format="xml", publicID="http://example.org/file")
+        unit = rdflib.URIRef(self.UNIT + "M")
+        self.assertNotIn(unit, set(plain.objects()))
+        imprint.write(path, md, xmp_form="rdf", keep_form=False)
+        linked = rdflib.Graph().parse(
+            data=ET.tostring(xmp.Packet.parse(self.packet(path).encode("utf-8")).rdf),
+            format="xml", publicID="http://example.org/file")
+        qudt = rdflib.Namespace("http://qudt.org/schema/qudt/")
+        self.assertEqual(list(linked.objects(None, qudt.hasUnit)), [unit])
+        # dc:type is a bag in XMP: the file's type is the bag, the term its member.
+        kind = rdflib.URIRef("http://purl.org/dc/dcmitype/Dataset")
+        self.assertIn(kind, set(linked.objects()))
+        self.assertNotIn(kind, set(plain.objects()))
+        exported = rdflib.Graph().parse(data=export.to_turtle(imprint.read(path)),
+                                        format="turtle")
+        self.assertEqual(list(exported.objects(None, qudt.hasUnit)), [unit])
+
+
 class NestedScopedTests(Base):
-    """In XMP a key about a part of the file is a statement in that part's
-    own description, not a line of text."""
+    """In the rdf form of XMP a key about a part of the file is a statement
+    in that part's own description, not a line of text."""
 
     XMP_FILES = ["sample.png", "sample.jpg", "sample.gif", "sample.webp", "sample.tif",
                  "sample.svg", "sample.pdf", "sample.wav", "sample.avi", "sample.mp3",
@@ -1610,7 +1916,17 @@ class NestedScopedTests(Base):
         md.set("dc:subject", ["reef", "unit:M", "https://example.org/b"], ("column", "depth"))
         md.set("local:note", ["a <b> & \"c\""], ("column", "temp ]"))
         md.set("local:reviewed", ["yes"], ("sheet", "Summary"))
+        md.form = xmp.RDF
         return md
+
+    def linked(self):
+        """Metadata with nothing in it, to be written in the rdf form."""
+        md = Metadata()
+        md.form = xmp.RDF
+        return md
+
+    def write(self, path, md):
+        return imprint.write(path, md, xmp_form="rdf")
 
     def packet(self, body):
         return (self.HEAD + body + self.TAIL).encode("utf-8")
@@ -1620,8 +1936,9 @@ class NestedScopedTests(Base):
             with self.subTest(file=name):
                 path = self.copy(name)
                 md = self.described()
-                imprint.write(path, md)
+                self.write(path, md)
                 self.assertEqual(imprint.read(path), md)
+                self.assertEqual(imprint.read(path).form, "rdf")
                 stored = rb(path)
                 self.assertIn(b"<csvw:name>depth</csvw:name>", stored)
                 self.assertIn(b"<imprint:partName>Summary</imprint:partName>", stored)
@@ -1678,7 +1995,7 @@ class NestedScopedTests(Base):
         ]
         for value, written in cases:
             with self.subTest(value=value):
-                md = Metadata()
+                md = self.linked()
                 md.set("qudt:hasUnit", ["unit:FT"], ("column", "a"))
                 md.set("local:v", [value], ("column", "a"))
                 packet = xmp.update_packet(None, md)
@@ -1686,7 +2003,7 @@ class NestedScopedTests(Base):
                 self.assertEqual(xmp.read_packet(packet), md)
 
     def test_a_link_under_a_namespace_declared_twice_stays_text(self):
-        md = Metadata()
+        md = self.linked()
         md.declare_prefix("u", "http://qudt.org/vocab/unit/")
         md.set("local:v", ["u:M"], ("column", "a"))
         packet = xmp.update_packet(None, md)
@@ -1694,7 +2011,7 @@ class NestedScopedTests(Base):
         self.assertEqual(xmp.read_packet(packet), md)
 
     def test_a_key_that_names_its_part_stays_a_line(self):
-        md = Metadata()
+        md = self.linked()
         md.set("csvw:name", ["Depth"], ("column", "depth"))
         md.set("csvw:titles", ["Depth (m)"], ("column", "depth"))
         md.set("imprint:partName", ["x"], ("sheet", "Summary"))
@@ -1704,12 +2021,12 @@ class NestedScopedTests(Base):
         self.assertIn(b"<csvw:titles>Depth (m)</csvw:titles>", packet)
         self.assertEqual(xmp.read_packet(packet), md)
 
-    def test_lines_written_by_an_earlier_version_are_read_and_replaced(self):
+    def test_lines_written_by_an_earlier_version_are_read_and_made_descriptions(self):
         path = self.copy("former_sample.png")
         self.assertIn(b"<rdf:li>column[air_temp].imprint:note = checked</rdf:li>", rb(path))
         md = imprint.read(path)
         self.assertEqual(md.get("local:note", ("column", "air_temp")), ["checked"])
-        imprint.write(path, md)
+        imprint.write(path, md, xmp_form="rdf", keep_form=False)
         self.assertEqual(imprint.read(path), md)
         self.assertNotIn(b"imprint:scoped", rb(path))
         self.assertIn(b"<local:note>checked</local:note>", rb(path))
@@ -1792,18 +2109,22 @@ class NestedScopedTests(Base):
         packet = self.packet(self.FOREIGN[0])
         md = xmp.read_packet(packet)
         md.set("qudt:hasUnit", ["unit:M"], ("column", "depth"))
+        md.form = xmp.RDF
         with self.assertRaises(ImprintError) as caught:
             xmp.update_packet(packet, md)
         self.assertEqual(str(caught.exception), xmp.NOT_OUR_PARTS)
+        # As a line there is nothing in the way.
+        md.form = xmp.PLAIN
+        self.assertEqual(xmp.read_packet(xmp.update_packet(packet, md)), md)
 
     def test_taking_the_scoped_keys_away_leaves_nothing_of_them(self):
         path = self.copy("sample.png")
         md = self.described()
-        imprint.write(path, md)
+        self.write(path, md)
         for scope in (("column", "depth"), ("column", "temp ]"), ("sheet", "Summary")):
             for entry in [e for e in md.entries if e.scope == scope]:
                 md.delete(entry.key, scope)
-        imprint.write(path, md)
+        self.write(path, md)
         stored = rb(path)
         for gone in (b"csvw", b"urn:imprint:1.0/", b"hasUnit", b"partName"):
             self.assertNotIn(gone, stored)
@@ -1815,7 +2136,7 @@ class NestedScopedTests(Base):
         md = self.described()
         for number in range(40):
             md.set("dc:description", ["column %d " % number * 400], ("column", "c%d" % number))
-        imprint.write(path, md)
+        self.write(path, md)
         self.assertEqual(imprint.read(path), md)
         self.assertEqual(imprint.read(path).notes, [])
 
@@ -1830,7 +2151,7 @@ class NestedScopedTests(Base):
         for name in ("sample.png", "sample.jpg", "sample.pdf", "sample.webp"):
             with self.subTest(file=name):
                 path = self.copy(name)
-                imprint.write(path, self.described())
+                self.write(path, self.described())
                 self.assertIn("Validate                        : OK",
                               self.exiftool("-validate", "-warning", "-a", path))
                 read = json.loads(self.exiftool("-struct", "-j", "-G1", path))[0]
@@ -1847,7 +2168,7 @@ class NestedScopedTests(Base):
             with self.subTest(file=name):
                 path = self.copy(name)
                 md = self.described()
-                imprint.write(path, md)
+                self.write(path, md)
                 self.exiftool("-overwrite_original", "-XMP-dc:Creator=Someone Else", path)
                 md.set("dc:creator", ["Someone Else"])
                 self.assertEqual(imprint.read(path), md)
@@ -1989,7 +2310,7 @@ class JpegExtendedTests(Base):
         large = b"<dc:description>\n    <rdf:Alt>"      # the file's own, not a column's
         self.assertIn(large, whole)
         self.assertNotIn(large, standard)
-        for small in (b"<dc:title>", b"<local:project>", b"<dc:creator>", b"<csvw:tableSchema "):
+        for small in (b"<dc:title>", b"<local:project>", b"<dc:creator>", b"<imprint:scoped>"):
             self.assertIn(small, standard)
             self.assertNotIn(small, whole)
 
@@ -6842,6 +7163,7 @@ class ConfigTests(Base):
             "  split values at     ';'",
             "  compact PDFs        yes",
             "  JSON form           json-ld",
+            "  XMP form            plain",
             "  column fields       unit = qudt:hasUnit",
             "                      kind = qudt:hasQuantityKind",
             "                      type = csvw:datatype",
@@ -8942,18 +9264,18 @@ class ManualPageTests(Base):
                         self.assertTrue(action.help, "%s %s has no description"
                                         % (name, action.option_strings))
         for usage in ("\\fBimprint set\\fR [\\-\\-backup] [\\-\\-force] [\\-\\-compact] [\\-\\-no\\-compact] "
-                      "[\\-\\-json\\-form FORM] "
+                      "[\\-\\-json\\-form FORM] [\\-\\-xmp\\-form FORM] "
                       "[\\-\\-prefix NAME=IRI] "
                       "[\\-\\-split TEXT] [\\-\\-no\\-split] "
                       "FILE KEY=VALUE ...",
                       "\\fBimprint list\\fR [\\-\\-flat] [\\-\\-json] [\\-\\-template [NAME]] "
                       "[\\-\\-no\\-default] FILE",
                       "\\fBimprint column\\fR [\\-\\-backup] [\\-\\-force] [\\-\\-compact] [\\-\\-no\\-compact] "
-                      "[\\-\\-json\\-form FORM] "
+                      "[\\-\\-json\\-form FORM] [\\-\\-xmp\\-form FORM] "
                       "FILE NAME [FIELD=VALUE ...]",
                       "\\fBimprint columns\\fR [\\-\\-json] FILE",
                       "\\fBimprint prefix\\fR [\\-\\-backup] [\\-\\-force] [\\-\\-compact] [\\-\\-no\\-compact] "
-                      "[\\-\\-json\\-form FORM] "
+                      "[\\-\\-json\\-form FORM] [\\-\\-xmp\\-form FORM] "
                       "[\\-\\-remove NAME] FILE [NAME=IRI ...]",
                       "\\fBimprint compact\\fR [\\-\\-backup] FILE ...",
                       "\\fBimprint export\\fR [\\-\\-format turtle|json|lines] FILE",
@@ -9358,9 +9680,10 @@ class KeyTests(Base):
             (["set", path, "nosuch:key=x"], []),
             (["columns", path, "--"], ["--help", "--json"]),
             (["set", path, "--json-form", ""], ["json-ld", "plain"]),
+            (["set", path, "--xmp-form", ""], ["plain", "rdf"]),
             (["set", path, "--"], ["--backup", "--compact", "--force", "--help", "--json-form",
                                    "--no-compact", "--no-split",
-                                   "--prefix", "--split"]),
+                                   "--prefix", "--split", "--xmp-form"]),
             (["add", "--split", ",", path, "auth"], ["author="]),
             (["add", "--split", ""], []),
             (["list", path, "--template", ""], ["dublin-core"]),

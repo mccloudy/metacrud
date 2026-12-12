@@ -467,6 +467,7 @@ class HeifHandler(Handler):
     extensions = (".heic", ".heif", ".avif")
     storage = "XMP packet as an item of the 'meta' box, its bytes in a box at the end"
     binary = True
+    form_kind = "xmp"
 
     @classmethod
     def sniff(cls, head: bytes) -> bool:

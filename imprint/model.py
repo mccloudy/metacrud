@@ -47,7 +47,12 @@ FM_NS = "urn:imprint:1.0/"
 
 # The names imprint defines there.  A key typed without a prefix used to be
 # stored in that namespace too, so any other name found in it is such a key.
-OWN_TERMS = frozenset(["scoped", "part", "partType", "partName"])
+OWN_TERMS = frozenset(["scoped", "prefixes", "part", "partType", "partName"])
+
+# The forms a format that has more than one can keep its entries in, by the
+# kind of format, the usual form first.  JSON: JSON-LD, or a plain member.
+# XMP: plain lines, or RDF structures and links.
+STORED_FORMS = {"json": ("json-ld", "plain"), "xmp": ("plain", "rdf")}
 
 # The namespace of keys typed without a prefix ("project" -> "local:project"):
 # a user's own words, kept apart from imprint's terms.
@@ -271,6 +276,10 @@ class Metadata:
         # What the reader has to say about the file, for the user and never
         # stored: part of the metadata could not be read, for instance.
         self.notes: List[str] = []
+        # The form the entries are kept in, for a format that has more than
+        # one (JSON, XMP).  A reader says which the file has, None when the
+        # file shows neither; a write is in the form named here.
+        self.form: Optional[str] = None
 
     # -- prefixes -----------------------------------------------------------
     def declare_prefix(self, prefix: str, iri: str) -> None:
@@ -470,6 +479,7 @@ class Metadata:
         md.prefixes = dict(self.prefixes)
         md.opaque = list(self.opaque)
         md.notes = list(self.notes)
+        md.form = self.form
         return md
 
     def __eq__(self, other) -> bool:

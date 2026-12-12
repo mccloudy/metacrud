@@ -121,6 +121,7 @@ class XmpChunkHandler(Handler):
     label = ""
     binary = True
     storage = "XMP packet in a '_PMX' chunk"
+    form_kind = "xmp"
 
     @classmethod
     def sniff(cls, head: bytes) -> bool:

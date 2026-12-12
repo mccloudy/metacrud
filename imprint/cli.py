@@ -57,7 +57,7 @@ from . import __version__
 from .model import Entry, Metadata, ImprintError, parse_key, format_key, format_scope, \
     split_values
 from .registry import compact, read, write, handler_for, supported_formats
-from .config import JSON_FORMS, Config, load_config
+from .config import JSON_FORMS, XMP_FORMS, Config, load_config
 from .template import (DEFAULT_TEMPLATE, Template, TemplateField, available_templates,
                        load_templates)
 from .vocabulary import (Term, Vocabulary, load_vocabulary, local_prefixes,
@@ -171,11 +171,19 @@ def _print_file_notes(path: str, notes: List[str]) -> None:
         print("imprint: %s: %s" % (path, note), file=sys.stderr)
 
 
+def _keeps_form(path: str, args) -> bool:
+    """Whether a file is to stay in the form it has: no option named
+    another for its kind of format."""
+    named = {"json": args.json_form, "xmp": args.xmp_form}
+    return named.get(handler_for(path).form_kind) is None
+
+
 def _write(path: str, md: Metadata, args, config: Config) -> None:
     """Write a file's metadata, with what its writer had to say about it on stderr."""
     notes = write(path, md, backup=args.backup, compact=_compacting(args, config),
                   force=args.force, json_form=args.json_form or config.json_form,
-                  keep_form=args.json_form is None)
+                  xmp_form=args.xmp_form or config.xmp_form,
+                  keep_form=_keeps_form(path, args))
     _print_file_notes(path, notes)
 
 
@@ -515,6 +523,7 @@ def _config_document(config: Config) -> dict:
         "split": config.split,
         "compact": config.compact,
         "json_form": config.json_form,
+        "xmp_form": config.xmp_form,
         "column_fields": [{"name": field.name, "key": field.key}
                           for field in column_fields(config)],
     }
@@ -538,6 +547,7 @@ def _print_config(config: Config, stream) -> None:
           file=stream)
     print("  %-19s %s" % ("compact PDFs", "yes" if config.compact else "no"), file=stream)
     print("  %-19s %s" % ("JSON form", config.json_form), file=stream)
+    print("  %-19s %s" % ("XMP form", config.xmp_form), file=stream)
     _print_setting("column fields",
                    ["%s = %s" % (field.name, field.key) for field in column_fields(config)],
                    stream)
@@ -835,14 +845,17 @@ def _add_write_options(sp) -> None:
                     help="keep the original as FILE.bak")
     _add_force_option(sp)
     _add_compact_options(sp)
-    _add_json_form_option(sp)
+    _add_form_options(sp)
 
 
-def _add_json_form_option(sp) -> None:
-    """Add the option that names the form a JSON file's metadata is put in."""
+def _add_form_options(sp) -> None:
+    """Add the options that name the form a file's metadata is put in."""
     sp.add_argument("--json-form", choices=JSON_FORMS, metavar="FORM",
                     help="write the metadata of a JSON file or notebook as json-ld or "
                          "plain, converting what is there")
+    sp.add_argument("--xmp-form", choices=XMP_FORMS, metavar="FORM",
+                    help="write metadata kept as XMP (pictures, PDF, sound, video) as "
+                         "plain or rdf, converting what is there")
 
 
 def _add_force_option(sp) -> None:
@@ -962,7 +975,7 @@ def build_parser() -> argparse.ArgumentParser:
                     help="keep the original as TARGET.bak")
     _add_force_option(sp)
     _add_compact_options(sp)
-    _add_json_form_option(sp)
+    _add_form_options(sp)
     sp.set_defaults(func=cmd_copy)
 
     sp = _add_file_command(sub, "export", cmd_export,

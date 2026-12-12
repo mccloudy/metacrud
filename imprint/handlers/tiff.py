@@ -147,6 +147,7 @@ class TiffHandler(Handler):
     storage = "XMP packet in tag 700 of the first image directory"
     binary = True
     shared_signature = True
+    form_kind = "xmp"
 
     @classmethod
     def sniff(cls, head: bytes) -> bool:
