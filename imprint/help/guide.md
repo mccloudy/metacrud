@@ -933,8 +933,8 @@ uses that place, so other programs see it too.
 
 A book must have an identifier, a title and a language to be a valid EPUB.
 imprint shows them like any other key and lets them be changed, but will not
-remove one unless the command is given `--force`, and then it says what the
-book now lacks.
+remove one unless the command is given `--force` (or `-f`), and then it says
+what the book now lacks.
 
 The last of these needs saying plainly. Text files have no hidden place for
 information, so imprint writes a visible block at the top, each line marked as
@@ -1074,5 +1074,5 @@ imprint completion bash|zsh|powershell    a Tab-completion script for a shell
 Commands that change a file accept `--backup`, which keeps the original as
 `FILE.bak`, and `--compact` or `--no-compact`, which say whether a PDF's
 earlier changes are dropped (they are, unless `imprint.conf` says not).
-They also accept `--force`, which removes even what the format says a file
-must have, such as the title of an EPUB book.
+They also accept `--force` (or `-f`), which removes even what the format
+says a file must have, such as the title of an EPUB book.
