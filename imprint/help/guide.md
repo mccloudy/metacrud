@@ -1047,7 +1047,8 @@ phone writes the header at the end of the file, where it can grow freely.
 A movie made for streaming has it at the start; imprint then changes it
 only when the file has spare room after the header, or the new information
 fits where the old was, and otherwise says
-`movie data would have to move` and leaves the file alone.
+`no room for metadata without moving the movie data` and leaves the file
+alone.
 
 ### JSON files
 

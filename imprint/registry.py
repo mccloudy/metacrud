@@ -170,10 +170,23 @@ def _unsupported(path: str) -> ImprintError:
     )
 
 
+def _naming(path: str, refusal: ImprintError) -> ImprintError:
+    """A format's refusal of a file, with the file named first.  A handler
+    sees content, not a path, so what it says names no file."""
+    message = str(refusal)
+    if message.startswith("%s: " % path):
+        return refusal
+    return ImprintError("%s: %s" % (path, message))
+
+
 def read(path: str) -> Metadata:
     with open(path, "rb") as fh:
         data = fh.read()
-    return handler_for(path, data).read(data)
+    handler = handler_for(path, data)
+    try:
+        return handler.read(data)
+    except ImprintError as refusal:
+        raise _naming(path, refusal) from refusal
 
 
 def write(path: str, md: Metadata, backup: bool = False, compact: bool = True,
@@ -193,13 +206,18 @@ def write(path: str, md: Metadata, backup: bool = False, compact: bool = True,
         data = fh.read()
     handler = handler_for(path, data)
     md = md.copy().migrate_legacy()
-    objections = handler.objections(data, md)
-    if objections and not force:
-        raise ImprintError("%s: %s" % (path, objections[0]))
-    if handler.forms:
-        new = handler.write_formed(data, md, json_form, keep_form)
-    else:
-        new = handler.write_compact(data, md) if compact else handler.write_bytes(data, md)
+    try:
+        objections = handler.objections(data, md)
+        if objections and not force:
+            raise ImprintError(objections[0])
+        if handler.forms:
+            new = handler.write_formed(data, md, json_form, keep_form)
+        elif compact:
+            new = handler.write_compact(data, md)
+        else:
+            new = handler.write_bytes(data, md)
+    except ImprintError as refusal:
+        raise _naming(path, refusal) from refusal
     _replace(path, data, new, handler, md, backup)
     return objections + handler.write_notes(data, new)
 
@@ -210,7 +228,11 @@ def objections(path: str, md: Metadata) -> List[str]:
     it is forced.  Usually nothing."""
     with open(path, "rb") as fh:
         data = fh.read()
-    return handler_for(path, data).objections(data, md)
+    handler = handler_for(path, data)
+    try:
+        return handler.objections(data, md)
+    except ImprintError as refusal:
+        raise _naming(path, refusal) from refusal
 
 
 def compact(path: str, backup: bool = False) -> bool:
@@ -219,8 +241,12 @@ def compact(path: str, backup: bool = False) -> bool:
     with open(path, "rb") as fh:
         data = fh.read()
     handler = handler_for(path, data)
-    new = handler.compact_bytes(data)
-    _replace(path, data, new, handler, handler.read(data), backup)
+    try:
+        new = handler.compact_bytes(data)
+        md = handler.read(data)
+    except ImprintError as refusal:
+        raise _naming(path, refusal) from refusal
+    _replace(path, data, new, handler, md, backup)
     return new != data
 
 

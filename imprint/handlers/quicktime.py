@@ -47,7 +47,7 @@ _TERMINATOR = b"\x00\x00\x00\x00"
 _SMALLEST_BOX = 8
 NOT_QUICKTIME = "not a QuickTime file"
 NO_MOVIE = "QuickTime file has no single movie header"
-WOULD_MOVE = "movie data would have to move"
+WOULD_MOVE = "no room for metadata without moving the movie data"
 
 
 def _user_data(content: bytes) -> Tuple[List[Box], bytes]:
