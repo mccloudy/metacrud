@@ -420,9 +420,8 @@ class CrudTests(Base):
                      "sample_exif.webp", "sample_animated.webp",
                      "sample.svg", "sample_inkscape.svg", "sample.ipynb",
                      "sample.zip", "sample_comment.zip",
-                     "sample.wav", "sample_info.wav", "sample.avi",
-                     "sample.mp3", "sample_id3v23.mp3", "sample_id3v24.mp3",
-                     "sample_padded.mp3", "sample.flac", "sample_bare.flac",
+                     "sample.wav", "sample.avi",
+                     "sample.mp3", "sample.flac", "sample_bare.flac",
                      "sample.ogg", "sample.opus", "sample.mp4", "sample_faststart.mp4",
                      "sample_fragmented.mp4", "sample.m4a",
                      "sample.mov", "sample_padded.mov",
@@ -3897,7 +3896,8 @@ class OdfTests(Base):
 
 
 class RiffMediaTests(Base):
-    """WAV and AVI: the XMP packet in a '_PMX' chunk after the others."""
+    """WAV and AVI: the XMP packet in a '_PMX' chunk after the others, and
+    the file's own tags in a list of type 'INFO'."""
 
     WAV = ("sample.wav", "sample_8bit.wav", "sample_info.wav")
     FORMS = {"sample.wav": b"WAVE", "sample_8bit.wav": b"WAVE", "sample_info.wav": b"WAVE",
@@ -3910,21 +3910,145 @@ class RiffMediaTests(Base):
         with contextlib.closing(wave.open(path, "rb")) as sound:
             return sound.getparams(), sound.readframes(sound.getnframes())
 
-    def test_only_the_xmp_chunk_is_added(self):
+    def tags(self, path, name):
+        """The file's own tags, list by list: [(name, content), ...] for each."""
+        return [[(code, riff_mod.payload((code, raw))) for code, raw in riff_mod._tags(chunk)]
+                for chunk in self.chunks(path, name) if riff_mod._is_info(chunk)]
+
+    def test_a_list_of_tags_and_the_xmp_chunk_are_added_last(self):
         for name in self.FORMS:
             with self.subTest(file=name):
                 path = self.copy(name)
                 before = self.chunks(path, name)
                 self.fill(path)
                 after = self.chunks(path, name)
-                self.assertEqual(after[:-2], before[:-1])
-                self.assertEqual(after[-2][1][:len(before[-1][1])], before[-1][1])
-                self.assertEqual(after[-1][0], b"_PMX")
+                self.assertEqual(len(after), len(before) + 2)
+                for was, now in zip(before, after):
+                    if now[0] == b"JUNK" and was[0] != b"JUNK":
+                        self.assertEqual((was[0], len(now[1])), (b"LIST", len(was[1])))
+                        self.assertEqual(now[1][8:], bytes(len(was[1]) - 8))
+                    else:
+                        self.assertEqual(now[1][:len(was[1])], was[1])
+                self.assertEqual([code for code, _ in after[-2:]], [b"LIST", b"_PMX"])
                 packet = riff_mod.payload(after[-1])
                 self.assertTrue(packet.startswith(b"<?xpacket begin="))
                 data = rb(path)
                 self.assertEqual(struct.unpack("<I", data[4:8])[0], len(data) - 8)
                 self.assertEqual(len(data) % 2, 0)
+
+    def test_tags_already_there_are_shown_and_reading_changes_nothing(self):
+        path = self.copy("sample_info.wav")
+        original = rb(path)
+        md = imprint.read(path)
+        self.assertEqual([(entry.key, entry.value) for entry in md.entries],
+                         [("dc:title", "Tone"), ("dc:creator", "ffmpeg")])
+        imprint.write(path, md)
+        self.assertEqual(rb(path), original)
+        # A key of another kind leaves the tags, and the packet does not repeat them.
+        self.assertEqual(self.run_cli("set", path, "local:station=R-17"), (0, "", ""))
+        self.assertEqual(self.chunks(path, "sample_info.wav")[:-1],
+                         self.chunks(self.copy("sample_info.wav", "same.wav"), "sample_info.wav"))
+        self.assertNotIn(b"Tone", self.chunks(path, "sample_info.wav")[-1][1])
+        self.assertEqual(imprint.read(path).get("dc:title"), ["Tone"])
+        imprint.write(path, md)
+        self.assertEqual(rb(path), original)
+
+    def test_the_five_tags_are_kept_in_step(self):
+        for name in ("sample.wav", "sample.avi"):
+            with self.subTest(file=name):
+                path = self.copy(name)
+                original = rb(path)
+                kept = self.tags(path, name)
+                self.assertEqual(self.run_cli(
+                    "set", path, "dc:title=Reef survey", "dc:creator=Ann Lee",
+                    "dc:description=Line one", "dc:rights=(c) 2026", "dc:date=2026-03-14",
+                    "dc:subject=reef"), (0, "", ""))
+                self.assertEqual(self.tags(path, name), kept + [[
+                    (b"INAM", b"Reef survey\x00"),
+                    (b"IART", b"Ann Lee\x00"), (b"ICMT", b"Line one\x00"),
+                    (b"ICOP", b"(c) 2026\x00"), (b"ICRD", b"2026-03-14\x00")]])
+                self.assertEqual(self.run_cli("set", path, "dc:title=Changed"), (0, "", ""))
+                self.assertEqual(self.tags(path, name)[-1][0], (b"INAM", b"Changed\x00"))
+                # A key with several values has no tag, nor has text beyond ASCII.
+                self.assertEqual(self.run_cli("add", path, "dc:creator=Bo Chen"), (0, "", ""))
+                self.assertEqual([code for code, _ in self.tags(path, name)[-1]],
+                                 [b"INAM", b"ICMT", b"ICOP", b"ICRD"])
+                self.assertEqual(self.run_cli("set", path, "dc:rights=\u00a9 2026"), (0, "", ""))
+                self.assertEqual([code for code, _ in self.tags(path, name)[-1]],
+                                 [b"INAM", b"ICMT", b"ICRD"])
+                self.assertEqual(imprint.read(path).get("dc:rights"), ["\u00a9 2026"])
+                self.assertEqual(imprint.read(path).get("dc:creator"), ["Ann Lee", "Bo Chen"])
+                self.assertEqual(self.run_cli("clear", path), (0, "", ""))
+                self.assertEqual(rb(path), original)
+
+    def test_a_list_before_the_sound_is_blanked_when_its_tag_changes(self):
+        path = self.copy("sample_info.wav")
+        before = self.chunks(path, "sample_info.wav")
+        at = [index for index, chunk in enumerate(before) if riff_mod._is_info(chunk)][0]
+        self.assertLess(at, len(before) - 1)
+        self.assertEqual(self.run_cli("set", path, "dc:title=Changed"), (0, "", ""))
+        after = self.chunks(path, "sample_info.wav")
+        self.assertEqual(after[at][0], b"JUNK")
+        self.assertEqual(len(after[at][1]), len(before[at][1]))
+        self.assertEqual(after[:at] + after[at + 1:-2], before[:at] + before[at + 1:])
+        self.assertEqual(self.tags(path, "sample_info.wav"), [[
+            (b"IART", b"ffmpeg\x00"), (b"INAM", b"Changed\x00"),
+            (b"ISFT", dict(self.tags(self.copy("sample_info.wav", "o.wav"),
+                                     "sample_info.wav")[0])[b"ISFT"])]])
+        # Now the list is the last of the file's own chunks and is changed where it is.
+        self.assertEqual(self.run_cli("delete", path, "dc:creator"), (0, "", ""))
+        self.assertEqual([code for code, _ in self.chunks(path, "sample_info.wav")],
+                         [code for code, _ in after])
+        self.assertEqual([code for code, _ in self.tags(path, "sample_info.wav")[0]],
+                         [b"INAM", b"ISFT"])
+
+    def test_the_packet_wins_over_a_tag_and_the_next_write_puts_the_tag_right(self):
+        path = self.copy("sample.wav")
+        self.run_cli("set", path, "dc:title=Ours")
+        data = rb(path)
+        wb(path, data.replace(b"INAM\x05\x00\x00\x00Ours\x00", b"INAM\x05\x00\x00\x00Thei\x00"))
+        self.assertEqual(imprint.read(path).get("dc:title"), ["Ours"])
+        self.run_cli("set", path, "local:station=R-17")
+        self.assertEqual(self.tags(path, "sample.wav"), [[(b"INAM", b"Ours\x00")]])
+
+    def test_text_that_is_not_utf8_is_read_as_latin1(self):
+        path = self.copy("sample.wav")
+        chunks = self.chunks(path, "sample.wav")
+        tags = riff_mod.build_chunk(b"LIST", b"INFO" + riff_mod.build_chunk(b"INAM", b"caf\xe9\x00")[1])
+        wb(path, riff_mod.assemble(b"WAVE", chunks + [tags], b""))
+        self.assertEqual(imprint.read(path).get("dc:title"), ["caf\u00e9"])
+
+    def test_a_damaged_list_of_tags_is_left_alone(self):
+        path = self.copy("sample.wav")
+        chunks = self.chunks(path, "sample.wav")
+        odd = riff_mod.build_chunk(b"LIST", b"INFO" + b"INAM\xff\x00\x00\x00Tone")
+        wb(path, riff_mod.assemble(b"WAVE", chunks + [odd], b""))
+        self.assertEqual(imprint.read(path).entries, [])
+        self.assertEqual(self.run_cli("set", path, "dc:title=Ours"), (0, "", ""))
+        after = self.chunks(path, "sample.wav")
+        self.assertEqual(after[:-1], chunks + [odd])
+        self.assertEqual(imprint.read(path).get("dc:title"), ["Ours"])
+
+    def test_exiftool_and_ffmpeg_see_the_tags(self):
+        if not shutil.which("exiftool"):
+            self.skipTest("exiftool is not installed")
+        for name in ("sample.wav", "sample_info.wav", "sample.avi"):
+            with self.subTest(file=name):
+                path = self.copy(name)
+                self.run_cli("set", path, "dc:title=Reef survey", "dc:creator=Ann Lee",
+                             "dc:date=2026")
+                shown = subprocess.run(["exiftool", "-s", "-a", "-G1", "-RIFF:all", path],
+                                       capture_output=True).stdout.decode("utf-8")
+                pairs = dict(line.split(None, 1)[1].split(": ", 1)
+                             for line in shown.splitlines() if ": " in line)
+                pairs = {key.strip(): value for key, value in pairs.items()}
+                self.assertEqual((pairs["Title"], pairs["Artist"], pairs["DateCreated"]),
+                                 ("Reef survey", "Ann Lee", "2026"))
+                if ffmpeg_program():
+                    probed = subprocess.run([ffmpeg_program(), "-i", path],
+                                            capture_output=True).stderr.decode("utf-8")
+                    self.assertRegex(probed, r"title\s*: Reef survey")
+                    self.assertRegex(probed, r"artist\s*: Ann Lee")
 
     def test_the_sound_is_the_same(self):
         for name in self.WAV:
@@ -3961,8 +4085,9 @@ class RiffMediaTests(Base):
                 after = self.chunks(path, name)
                 self.assertEqual([code for code, _ in after], [code for code, _ in moved])
                 self.assertEqual(after[0], moved[0])
-                self.assertEqual(after[2:], moved[2:])
+                self.assertEqual(after[2:-1], moved[2:-1])
                 self.assertEqual(imprint.read(path).get("dc:title"), ["Changed"])
+                self.assertIn((b"INAM", b"Changed\x00"), self.tags(path, name)[-1])
 
     def test_bytes_after_the_container_are_kept(self):
         path = self.copy("sample.wav")
@@ -4015,15 +4140,25 @@ class RiffMediaTests(Base):
 
 
 class Mp3Tests(Base):
-    """MP3: the XMP packet in a 'PRIV' frame of the ID3v2 tag."""
+    """MP3: the XMP packet in a 'PRIV' frame of the ID3v2 tag, and the
+    frames players show kept in step with it."""
 
     TAGGED = ("sample_id3v23.mp3", "sample_id3v24.mp3", "sample_padded.mp3")
     SAMPLES = ("sample.mp3",) + TAGGED
+    SHOWN = (b"TIT2", b"TPE1", b"TCOP", b"TDRC", b"TYER", b"COMM")
 
     def parts(self, path):
         return mp3_mod.split_file(rb(path))
 
-    def test_one_frame_is_added_after_the_others(self):
+    def frames(self, path):
+        """The tag's frames as (name, content)."""
+        tag = self.parts(path)[0]
+        return [(name, tag.data((name, raw))) for name, raw in tag.frames]
+
+    def others(self, frames):
+        return [frame for frame in frames if frame[0] not in self.SHOWN]
+
+    def test_the_packet_frame_is_added_after_the_others(self):
         for name in self.TAGGED:
             with self.subTest(file=name):
                 path = self.copy(name)
@@ -4031,13 +4166,145 @@ class Mp3Tests(Base):
                 self.fill(path)
                 after, sound_after = self.parts(path)
                 self.assertEqual(sound_after, sound)
-                self.assertEqual(after.frames[:-1], tag.frames)
+                self.assertEqual(self.others(after.frames[:-1]), self.others(tag.frames))
                 self.assertEqual(after.padding, tag.padding)
                 self.assertEqual((after.version, after.revision), (tag.version, tag.revision))
                 name_of, raw = after.frames[-1]
                 self.assertEqual(name_of, b"PRIV")
                 self.assertEqual(raw[8:10], b"\x00\x00")
                 self.assertTrue(raw[10:].startswith(b"XMP\x00<?xpacket begin="))
+
+    def test_frames_already_there_are_shown_and_reading_changes_nothing(self):
+        for name, creator in (("sample_id3v23.mp3", "ffmpeg"), ("sample_id3v24.mp3", "ffmpeg"),
+                              ("sample_padded.mp3", "mutagen")):
+            with self.subTest(file=name):
+                path = self.copy(name)
+                original = rb(path)
+                md = imprint.read(path)
+                self.assertEqual([(entry.key, entry.value) for entry in md.entries],
+                                 [("dc:title", "Tone"), ("dc:creator", creator)])
+                imprint.write(path, md)
+                self.assertEqual(rb(path), original)
+                # A key of another kind leaves the frames, and the packet does not repeat them.
+                self.assertEqual(self.run_cli("set", path, "local:station=R-17"), (0, "", ""))
+                tag = self.parts(path)[0]
+                self.assertEqual(tag.frames[:-1], mp3_mod.split_file(original)[0].frames)
+                self.assertNotIn(b"Tone", tag.frames[-1][1])
+                self.assertEqual(imprint.read(path).get("dc:title"), ["Tone"])
+                imprint.write(path, md)
+                self.assertEqual(rb(path), original)
+
+    def test_the_five_frames_are_kept_in_step(self):
+        path = self.copy("sample.mp3")
+        original = rb(path)
+        self.assertEqual(self.run_cli(
+            "set", path, "dc:title=Reef survey", "dc:creator=Ann Lee", "dc:rights=(c) 2026",
+            "dc:date=2026", "dc:description=Line one", "dc:subject=reef"), (0, "", ""))
+        self.assertEqual(self.frames(path)[:-1], [
+            (b"TIT2", b"\x00Reef survey"), (b"TPE1", b"\x00Ann Lee"),
+            (b"TCOP", b"\x00(c) 2026"), (b"TYER", b"\x002026"),
+            (b"COMM", b"\x00XXX\x00Line one")])
+        self.assertEqual(self.run_cli("set", path, "dc:title=Changed"), (0, "", ""))
+        self.assertEqual(self.frames(path)[0], (b"TIT2", b"\x00Changed"))
+        self.assertEqual([name for name, _ in self.frames(path)],
+                         [b"TIT2", b"TPE1", b"TCOP", b"TYER", b"COMM", b"PRIV"])
+        self.assertEqual(self.run_cli("delete", path, "dc:rights"), (0, "", ""))
+        self.assertEqual([name for name, _ in self.frames(path)],
+                         [b"TIT2", b"TPE1", b"TYER", b"COMM", b"PRIV"])
+        self.assertEqual(self.run_cli("clear", path), (0, "", ""))
+        self.assertEqual(rb(path), original)
+
+    def test_a_frame_holds_only_what_its_version_allows(self):
+        for name, version in (("sample_id3v23.mp3", 3), ("sample_id3v24.mp3", 4)):
+            with self.subTest(file=name):
+                path = self.copy(name)
+                self.assertEqual(self.run_cli(
+                    "set", path, "dc:creator=Ann Lee", "dc:creator=Bo Chen",
+                    "dc:date=2026-03-14T09:30", "dc:title=Riff \u2014 \u2603"), (0, "", ""))
+                frames = dict(self.frames(path))
+                if version == 3:
+                    self.assertNotIn(b"TPE1", frames)
+                    self.assertNotIn(b"TYER", frames)
+                    self.assertEqual(frames[b"TIT2"],
+                                     b"\x01" + "Riff \u2014 \u2603".encode("utf-16"))
+                else:
+                    self.assertEqual(frames[b"TPE1"], b"\x00Ann Lee\x00Bo Chen")
+                    self.assertEqual(frames[b"TDRC"], b"\x002026-03-14T09:30")
+                    self.assertEqual(frames[b"TIT2"],
+                                     b"\x03" + "Riff \u2014 \u2603".encode("utf-8"))
+                self.assertEqual(imprint.read(path).get("dc:creator"), ["Ann Lee", "Bo Chen"])
+                # A date with a time zone, or two dates, has no frame in either.
+                self.run_cli("set", path, "dc:date=2026-03-14T09:30Z")
+                self.assertNotIn(b"TDRC", dict(self.frames(path)))
+                self.run_cli("set", path, "dc:date=2026", "dc:date=2027")
+                self.assertFalse({b"TDRC", b"TYER"} & set(dict(self.frames(path))))
+
+    def test_frames_of_other_software_are_read_in_every_encoding(self):
+        sound = rb(os.path.join(FIXTURES, "sample.mp3"))
+        tag = mp3_mod.Tag(4, 0, [], b"")
+        tag.frames = [
+            tag.frame(b"TIT2", b"\x01" + "caf\u00e9".encode("utf-16") + b"\x00\x00"),
+            tag.frame(b"TPE1", b"\x03Ann Lee\x00Bo Chen\x00"),
+            tag.frame(b"TCOP", b"\x02" + "(c) \u2603".encode("utf-16-be")),
+            tag.frame(b"TDRC", b"\x002026-03"),
+            tag.frame(b"COMM", b"\x00engabout\x00Not this one"),
+            tag.frame(b"COMM", b"\x01eng" + "".encode("utf-16") + b"\x00\x00"
+                      + "Line \u2014 one".encode("utf-16")),
+            tag.frame(b"TALB", b"\x00Samples")]
+        path = os.path.join(self.dir, "theirs.mp3")
+        wb(path, tag.to_bytes() + sound)
+        original = rb(path)
+        md = imprint.read(path)
+        self.assertEqual([(entry.key, entry.value) for entry in md.entries], [
+            ("dc:title", "caf\u00e9"), ("dc:creator", "Ann Lee"), ("dc:creator", "Bo Chen"),
+            ("dc:rights", "(c) \u2603"), ("dc:date", "2026-03"),
+            ("dc:description", "Line \u2014 one")])
+        imprint.write(path, md)
+        self.assertEqual(rb(path), original)
+        md.set("dc:description", ["Changed"])
+        imprint.write(path, md)
+        frames = self.frames(path)
+        self.assertEqual(frames[4], (b"COMM", b"\x00engabout\x00Not this one"))
+        self.assertEqual(frames[5], (b"COMM", b"\x00eng\x00Changed"))
+        self.assertEqual(frames[:4] + frames[6:7], [
+            (name, tag.data((name, raw))) for name, raw in tag.frames[:4] + tag.frames[6:]])
+
+    def test_a_frame_not_understood_is_not_shown_and_stays(self):
+        sound = rb(os.path.join(FIXTURES, "sample.mp3"))
+        tag = mp3_mod.Tag(3, 0, [], b"")
+        packed = tag.frame(b"TIT2", b"\x00Tone")
+        packed = (b"TIT2", packed[1][:9] + b"\x80" + packed[1][10:])
+        tag.frames = [packed, tag.frame(b"TPE1", b"\x00One\x00Two"),
+                      tag.frame(b"TCOP", b"\x07odd"), tag.frame(b"TYER", b"\x01\xff")]
+        path = os.path.join(self.dir, "odd.mp3")
+        wb(path, tag.to_bytes() + sound)
+        self.assertEqual(imprint.read(path).entries, [])
+        self.assertEqual(self.run_cli("set", path, "local:station=R-17"), (0, "", ""))
+        self.assertEqual(self.parts(path)[0].frames[:-1], tag.frames)
+        # Given a value, the key gets a frame that can be read in its place.
+        self.assertEqual(self.run_cli("set", path, "dc:title=Ours"), (0, "", ""))
+        after = self.parts(path)[0].frames
+        self.assertEqual(self.frames(path)[0], (b"TIT2", b"\x00Ours"))
+        self.assertEqual(after[1:-1], tag.frames[1:])
+
+    def test_the_packet_wins_over_a_frame_and_the_next_write_puts_the_frame_right(self):
+        path = self.copy("sample.mp3")
+        self.run_cli("set", path, "dc:title=Ours")
+        wb(path, rb(path).replace(b"\x00Ours", b"\x00Thei", 1))
+        self.assertEqual(self.frames(path)[0], (b"TIT2", b"\x00Thei"))
+        self.assertEqual(imprint.read(path).get("dc:title"), ["Ours"])
+        self.run_cli("set", path, "local:station=R-17")
+        self.assertEqual(self.frames(path)[0], (b"TIT2", b"\x00Ours"))
+
+    def test_clearing_takes_the_shown_frames_and_leaves_the_others(self):
+        for name in ("sample_id3v23.mp3", "sample_id3v24.mp3"):
+            with self.subTest(file=name):
+                path = self.copy(name)
+                before = self.frames(path)
+                self.fill(path)
+                self.assertEqual(self.run_cli("clear", path), (0, "", ""))
+                self.assertEqual(self.frames(path), self.others(before))
+                self.assertEqual(imprint.read(path).entries, [])
 
     def test_the_lengths_are_written_as_the_version_wants(self):
         for name, version in (("sample_id3v23.mp3", 3), ("sample_id3v24.mp3", 4)):
@@ -4069,7 +4336,7 @@ class Mp3Tests(Base):
         tag, sound = self.parts(path)
         self.assertEqual(sound, original)
         self.assertEqual((tag.version, tag.revision, tag.padding), (3, 0, b""))
-        self.assertEqual([name for name, _ in tag.frames], [b"PRIV"])
+        self.assertEqual([name for name, _ in tag.frames], [b"TIT2", b"COMM", b"PRIV"])
         self.assertEqual(self.run_cli("clear", path), (0, "", ""))
         self.assertEqual(rb(path), original)
 
@@ -4084,21 +4351,26 @@ class Mp3Tests(Base):
         imprint.write(path, md)
         after = self.parts(path)[0]
         self.assertEqual([name for name, _ in after.frames], [name for name, _ in tag.frames])
-        self.assertEqual(after.frames[1:], tag.frames[1:])
+        self.assertEqual(after.frames[0][0], b"PRIV")
+        self.assertEqual([frame for frame in after.frames[1:] if frame[0] != b"TIT2"],
+                         [frame for frame in tag.frames[1:] if frame[0] != b"TIT2"])
         self.assertEqual(imprint.read(path).get("dc:title"), ["Changed"])
+        self.assertEqual(dict(self.frames(path))[b"TIT2"], b"\x00Changed")
 
     def test_private_frames_of_others_are_left_alone(self):
         path = self.copy("sample_id3v23.mp3")
         tag, sound = self.parts(path)
-        theirs = tag.frame(b"com.example\x00secret")
+        theirs = tag.frame(b"PRIV", b"com.example\x00secret")
         tag.frames.append(theirs)
         wb(path, tag.to_bytes() + sound)
         original = rb(path)
-        self.assertEqual(imprint.read(path).entries, [])
+        held = imprint.read(path)
+        self.assertEqual(len(held.entries), 2)
         self.fill(path)
         self.assertIn(theirs, self.parts(path)[0].frames)
         imprint.write(path, Metadata())
-        self.assertEqual(rb(path), original)
+        self.assertEqual(self.parts(path)[0].frames,
+                         self.others(mp3_mod.split_file(original)[0].frames))
 
     def test_an_old_tag_is_read_as_empty_and_not_written(self):
         sound = rb(os.path.join(FIXTURES, "sample.mp3"))
@@ -12099,8 +12371,17 @@ class IndependentParserTests(Base):
                 self.assertEqual(after.info.length, before.info.length)
                 ours = [key for key in after.tags if key.startswith("PRIV:XMP:")]
                 self.assertEqual(len(ours), 1)
+                shown = [key for key in after.tags if key[:4] in ("TIT2", "TPE1", "COMM")]
                 self.assertEqual({key: str(value) for key, value in after.tags.items()
-                                  if key not in ours}, kept)
+                                  if key not in ours + shown},
+                                 {key: value for key, value in kept.items()
+                                  if key[:4] not in ("TIT2", "TPE1")})
+                self.assertEqual(after.tags["TIT2"].text, TRICKY[0][1])
+                self.assertEqual(after.tags["COMM::XXX"].text, TRICKY[3][1])
+                if after.tags.version[1] == 4:
+                    self.assertEqual(after.tags["TPE1"].text, TRICKY[1][1])
+                else:
+                    self.assertNotIn("TPE1", after.tags)
                 # A tagger that saves the file again keeps the packet.
                 after.save()
                 self.assertEqual(imprint.read(path).get("local:project"), ["Apollo"])

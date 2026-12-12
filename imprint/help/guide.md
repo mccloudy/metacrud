@@ -940,7 +940,8 @@ uses that place, so other programs see it too.
 |---|---|
 | Photos and images (`.jpg`, `.png`, `.gif`, `.webp`, `.tif`, `.svg`) | An XMP packet, the standard used by cameras and photo software |
 | HEIC and AVIF pictures (`.heic`, `.heif`, `.avif`) | An XMP packet, listed in the file as one of its items |
-| Sound and video (`.mp3`, `.mp4`, `.m4a`, `.mov`, `.wav`, `.avi`) | An XMP packet; players show their own tags, not this |
+| MP3, WAV and AVI (`.mp3`, `.wav`, `.avi`) | An XMP packet, and the title, creator, description, rights and date also in the file's own tags, which players show |
+| MP4 and QuickTime (`.mp4`, `.m4a`, `.mov`) | An XMP packet; players show their own tags, not this |
 | FLAC and Ogg sound (`.flac`, `.ogg`, `.opus`) | Its tags, under the names players show: `TITLE`, `ARTIST`, `DESCRIPTION`, `DATE`, `COPYRIGHT`, `ORGANIZATION` (the publisher) and `LICENSE` (`dcterms:license`); everything else in one tag named `IMPRINT` |
 | PDF | The document's XMP metadata, with title, author, subject and keywords also in the PDF's own fields |
 | Word, Excel, PowerPoint | The document properties, as shown under File > Info |
@@ -1006,6 +1007,21 @@ go to further pieces and the rest stay in the first, where every program
 looks. Programs that read only the first piece (many simple ones do) will
 not see the values that were moved; photo software and `exiftool` see all
 of them.
+
+An MP3, WAV or AVI file has tags of its own that players show: ID3 frames
+in an MP3, an `INFO` list in the other two. imprint keeps five keys there as
+well as in the XMP packet, and brings the tags into step whenever it writes:
+`dc:title`, `dc:creator`, `dc:description`, `dc:rights` and `dc:date`. A
+tag set by other software is shown when the packet has nothing for its key;
+when both have a value, the packet's is shown and the tag is corrected on
+the next change. A tag holds only what its format allows. Most hold one
+value, so a key with several has no tag; an older ID3 tag (version 2.3)
+keeps only a year as its date; an `INFO` tag is written only for plain
+ASCII text, because programs do not agree how to read anything else there.
+The value is in the packet all the same.
+Nothing else in the file moves: in a WAV or AVI file whose tags come before
+the sound, a tag that has to change is blanked where it is and written
+again at the end of the file.
 
 A tar archive can begin with a header about the whole archive (a "pax
 global header"), which every program that reads tar passes over when it
