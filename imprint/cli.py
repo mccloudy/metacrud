@@ -836,7 +836,7 @@ def _add_write_options(sp) -> None:
 
 def _add_force_option(sp) -> None:
     """Add the option that lets a write take away what a format requires."""
-    sp.add_argument("-f", "--force", action="store_true",
+    sp.add_argument("--force", action="store_true",
                     help="remove even what the format says a file must have")
 
 
