@@ -21,6 +21,10 @@ when it has none.  Whatever else that element holds (the RDF that Inkscape
 writes, for one) is left alone, and so are <title> and <desc>.
 
 The encoding, byte-order mark and line endings of the file are kept.
+
+Software that saves the file again may move the packet's namespace
+declarations up to the elements around it, as Inkscape does.  The packet is
+then read with the declarations of those elements, and written back whole.
 """
 from __future__ import annotations
 
@@ -47,6 +51,9 @@ _TOKEN = re.compile(
     r"|<(?P<close>/)?(?P<name>[^\s/>]+)(?:[^>\"']|\"[^\"]*\"|'[^']*')*?(?P<empty>/)?>",
     re.DOTALL)
 _PACKET_BEGIN, _PACKET_END = "<?xpacket begin", "<?xpacket end"
+_DECLARATION = re.compile(r"\sxmlns:([^\s=]+)\s*=\s*(?:\"[^\"]*\"|'[^']*')")
+_PACKET_ROOT = re.compile(r"<(?:[^\s/>:]+:)?xmpmeta(?=[\s/>])")
+_PREFIXED = re.compile(r"[<\s/]([A-Za-z_][\w.\-]*):")
 UNREADABLE = "SVG holds XMP that cannot be read"
 
 Span = Tuple[int, int]
@@ -65,7 +72,7 @@ class _Scan:
     def __init__(self) -> None:
         self.depth = 0                           # elements open at this point
         self.prefix = ""                         # of the outer element, with its colon
-        self.after_root = 0                      # just after the outer start tag
+        self.root_open: Span = (0, 0)            # the outer start tag
         self.metadata_open: Optional[Span] = None    # the start (or empty) tag
         self.metadata_close: Optional[Span] = None   # the end tag; None for an empty tag
         self.packet_start: Optional[int] = None
@@ -120,7 +127,12 @@ class _Scan:
     def _root(self, token: Match, prefix: str, empty: bool) -> None:
         if empty:
             raise ImprintError("SVG is empty")
-        self.prefix, self.after_root = prefix, token.end()
+        self.prefix, self.root_open = prefix, token.span()
+
+    @property
+    def after_root(self) -> int:
+        """Just after the outer start tag."""
+        return self.root_open[1]
 
     def _closed(self, token: Match) -> None:
         self.depth -= 1
@@ -174,9 +186,27 @@ def _text(data: bytes) -> Tuple[bytes, str, str]:
         raise ImprintError("SVG is not in the encoding it declares")
 
 
+def _with_outer_declarations(packet: str, tags: str) -> str:
+    """The packet with the namespace declarations of the start tags around
+    it that it relies on: of the prefixes it uses and does not declare."""
+    root = _PACKET_ROOT.search(packet)
+    if root is None:
+        return packet
+    declared = {found.group(1) for found in _DECLARATION.finditer(packet)}
+    needed = set(_PREFIXED.findall(packet)) - declared
+    # The nearer tag comes later in tags, and its declaration is the one in force.
+    missing = {found.group(1): found.group() for found in _DECLARATION.finditer(tags)
+               if found.group(1) in needed}
+    return packet[:root.end()] + "".join(missing.values()) + packet[root.end():]
+
+
 def _packet_bytes(text: str, scan: _Scan) -> Optional[bytes]:
+    """The packet in the text, able to stand on its own, or None."""
     span = scan.packet
-    return text[span[0]:span[1]].encode("utf-8") if span else None
+    if span is None:
+        return None
+    tags = text[slice(*scan.root_open)] + text[slice(*scan.metadata_open)]
+    return _with_outer_declarations(text[span[0]:span[1]], tags).encode("utf-8")
 
 
 def _new_element(prefix: str, packet: str, newline: str) -> str:
