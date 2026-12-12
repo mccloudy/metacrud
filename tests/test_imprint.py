@@ -1207,6 +1207,69 @@ class PdfCompactTests(Base):
         self.assertIs(imprint.compact, imprint.registry.compact)
 
 
+class XmpPrefixTests(unittest.TestCase):
+    """A packet rewritten by other software may call a namespace anything;
+    the keys read the same and can still be changed."""
+
+    # As pyHanko 0.38 writes the packet back when it signs a PDF.
+    REWRITTEN = (
+        '<?xpacket begin="\ufeff" id="W5M0MpCehiHzreSzNTczkc9d"?>\n'
+        '<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="pyHanko 0.38.2">\n'
+        '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\n'
+        '<rdf:Description xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" '
+        'xmlns:ns0="urn:imprint:1.0/" xmlns:ns1="http://purl.org/dc/terms/" '
+        'xmlns:xmp="http://ns.adobe.com/xap/1.0/" ns0:project="Artemis" rdf:about="" '
+        'xmp:ModifyDate="2026-12-11T17:46:40-07:00">'
+        '<dc:title xmlns:dc="http://purl.org/dc/elements/1.1/"><rdf:Alt>'
+        '<rdf:li xml:lang="x-default">A title</rdf:li></rdf:Alt></dc:title>'
+        '<ns1:source>the archive</ns1:source>'
+        '<ns0:scoped><rdf:Bag><rdf:li>column[depth].qudt:hasUnit = unit:M</rdf:li></rdf:Bag>'
+        '</ns0:scoped>'
+        '</rdf:Description>\n</rdf:RDF>\n</x:xmpmeta>\n<?xpacket end="r"?>'
+    ).encode("utf-8")
+
+    def test_known_namespaces_read_under_their_usual_prefixes(self):
+        md = xmp.read_packet(self.REWRITTEN)
+        self.assertEqual(md.get("imprint:project"), ["Artemis"])
+        self.assertEqual(md.get("dcterms:source"), ["the archive"])
+        self.assertEqual(md.get("dc:title"), ["A title"])
+        self.assertEqual(md.get("qudt:hasUnit", ("column", "depth")), ["unit:M"])
+        self.assertEqual(md.prefixes["imprint"], "urn:imprint:1.0/")
+        self.assertFalse([prefix for prefix in md.prefixes if prefix.startswith("ns")])
+        self.assertFalse([entry.key for entry in md.entries if entry.key.startswith("ns")])
+
+    def test_such_a_packet_can_be_changed(self):
+        md = xmp.read_packet(self.REWRITTEN)
+        md.set("imprint:project", ["Apollo"])
+        md.add("dcterms:source", "the library")
+        md.set("imprint:reviewed", ["yes"])
+        packet = xmp.update_packet(self.REWRITTEN, md)
+        again = xmp.read_packet(packet)
+        self.assertEqual(again, md)
+        self.assertEqual(again.get("imprint:project"), ["Apollo"])
+        self.assertEqual(again.get("dcterms:source"), ["the archive", "the library"])
+        self.assertIn(b'xmlns:imprint="urn:imprint:1.0/"', packet)
+        self.assertNotIn(b"ns0", packet)
+        self.assertNotIn(b"Artemis", packet)
+
+    def test_an_unknown_namespace_keeps_the_packet_s_prefix(self):
+        packet = self.REWRITTEN.replace(b"http://purl.org/dc/terms/", b"http://example.org/other#")
+        md = xmp.read_packet(packet)
+        self.assertEqual(md.get("ns1:source"), ["the archive"])
+        self.assertEqual(md.prefixes["ns1"], "http://example.org/other#")
+
+    def test_a_usual_prefix_given_to_another_namespace_stays_with_it(self):
+        packet = self.REWRITTEN.replace(b'xmlns:xmp="http://ns.adobe.com/xap/1.0/"',
+                                        b'xmlns:xmp="http://ns.adobe.com/xap/1.0/" '
+                                        b'xmlns:imprint="http://example.org/theirs#" '
+                                        b'imprint:mark="theirs"')
+        md = xmp.read_packet(packet)
+        self.assertEqual(md.get("imprint:mark"), ["theirs"])
+        self.assertEqual(md.get("ns0:project"), ["Artemis"])
+        self.assertEqual(md.prefixes["imprint"], "http://example.org/theirs#")
+        self.assertEqual(md.prefixes["ns0"], "urn:imprint:1.0/")
+
+
 class TransferTests(Base):
     """The metadata is ordinary file content, so any byte-exact transfer keeps it."""
 
