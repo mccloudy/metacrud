@@ -1139,7 +1139,7 @@ uses that place, so other programs see it too.
 Photos and images (\fB.jpg\fR, \fB.png\fR, \fB.gif\fR, \fB.webp\fR, \fB.tif\fR, \fB.svg\fR)
 An XMP packet, the standard used by cameras and photo software
 .TP
-Sound and video (\fB.mp3\fR, \fB.mp4\fR, \fB.m4a\fR, \fB.wav\fR, \fB.avi\fR)
+Sound and video (\fB.mp3\fR, \fB.mp4\fR, \fB.m4a\fR, \fB.mov\fR, \fB.wav\fR, \fB.avi\fR)
 An XMP packet; players show their own tags, not this
 .TP
 FLAC and Ogg sound (\fB.flac\fR, \fB.ogg\fR, \fB.opus\fR)
@@ -1247,6 +1247,15 @@ link by its full address, because XMP knows no prefixed names; any other
 value is text. Earlier versions kept these keys as lines of text in
 \fBimprint:scoped\fR; such a file is still read and is brought up to date the
 next time it is written. In every other kind of file they are lines.
+.PP
+A QuickTime movie (\fB.mov\fR) keeps its information in the movie's header,
+where the XMP standard puts it. The header says where each piece of sound
+and picture is in the file, so those must stay where they are. A camera or
+phone writes the header at the end of the file, where it can grow freely.
+A movie made for streaming has it at the start; imprint then changes it
+only when the file has spare room after the header, or the new information
+fits where the old was, and otherwise says
+\fBmovie data would have to move\fR and leaves the file alone.
 .PP
 .SS "JSON files"
 .PP

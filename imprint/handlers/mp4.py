@@ -28,7 +28,7 @@ An XMP box other software put elsewhere is blanked where it is, as a 'free'
 box of the same length, and the packet goes to the end.
 
 QuickTime (.mov) and HEIF (.heic, .avif) files begin the same way and keep
-XMP elsewhere; they are not handled.
+XMP elsewhere; they are not handled here (QuickTime is in `quicktime`).
 """
 from __future__ import annotations
 
@@ -47,34 +47,65 @@ _LENGTH_LIMIT = 1 << 32
 # Major brands of files that are laid out as MP4 is but keep XMP elsewhere.
 _OTHER_BRANDS = (b"qt  ", b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"hevm",
                  b"hevs", b"mif1", b"msf1", b"avif", b"avis", b"crx ")
-DAMAGED = "MP4 is truncated or damaged"
+WHAT = "MP4"
+DAMAGED = "%s is truncated or damaged"
+ENDLESS = "%s whose last box has no length cannot be changed"
 
 Box = Tuple[bytes, bytes]  # (type, the whole box as it is in the file)
 
 
-def parse_boxes(data: bytes) -> List[Box]:
-    """The top-level boxes of the file, which must be nothing but boxes."""
+def boxes_of(data: bytes, what: str) -> List[Box]:
+    """The boxes these bytes are, which must be nothing but boxes; `what`
+    names the kind of file in the error for bytes that are not."""
     pos, boxes = 0, []
     while pos < len(data):
         if pos + _HEADER > len(data):
-            raise ImprintError(DAMAGED)
+            raise ImprintError(DAMAGED % what)
         length, kind = struct.unpack(">I4s", data[pos:pos + _HEADER])
         if length == 1:
             if pos + _LONG_HEADER > len(data):
-                raise ImprintError(DAMAGED)
+                raise ImprintError(DAMAGED % what)
             length = struct.unpack(">Q", data[pos + _HEADER:pos + _LONG_HEADER])[0]
             smallest = _LONG_HEADER
         elif length == 0:
-            raise ImprintError("MP4 whose last box has no length cannot be changed")
+            raise ImprintError(ENDLESS % what)
         else:
             smallest = _HEADER
         if length < smallest or pos + length > len(data):
-            raise ImprintError(DAMAGED)
+            raise ImprintError(DAMAGED % what)
         boxes.append((kind, data[pos:pos + length]))
         pos += length
+    return boxes
+
+
+def content_of(box: Box) -> bytes:
+    """What a box holds, after its length and type."""
+    raw = box[1]
+    long = struct.unpack(">I", raw[:4])[0] == 1
+    return raw[_LONG_HEADER if long else _HEADER:]
+
+
+def build_box(kind: bytes, content: bytes, what: str) -> Box:
+    """A box of this type holding this content."""
+    length = _HEADER + len(content)
+    if length >= _LENGTH_LIMIT:
+        raise ImprintError("metadata too large for %s" % what)
+    return kind, struct.pack(">I4s", length, kind) + content
+
+
+def brand_of(boxes: List[Box]) -> bytes:
+    """The major brand a file declares, b"" when it declares none."""
+    if not boxes or boxes[0][0] != FILE_TYPE:
+        return b""
+    return boxes[0][1][_HEADER:_HEADER + 4]
+
+
+def parse_boxes(data: bytes) -> List[Box]:
+    """The top-level boxes of an MP4 file."""
+    boxes = boxes_of(data, WHAT)
     if not boxes or boxes[0][0] != FILE_TYPE:
         raise ImprintError("not an MP4 file")
-    if boxes[0][1][_HEADER:_HEADER + 4] in _OTHER_BRANDS:
+    if brand_of(boxes) in _OTHER_BRANDS:
         raise ImprintError("QuickTime and HEIF files are not supported")
     return boxes
 
@@ -98,10 +129,7 @@ def _find(boxes: List[Box]) -> Tuple[Optional[int], Optional[bytes]]:
 
 def _xmp_box(packet: bytes) -> Box:
     """The box holding this packet."""
-    length = _HEADER + len(XMP_ID) + len(packet)
-    if length >= _LENGTH_LIMIT:
-        raise ImprintError("metadata too large for an MP4 box")
-    return UUID, struct.pack(">I4s", length, UUID) + XMP_ID + packet
+    return build_box(UUID, XMP_ID + packet, "an MP4 box")
 
 
 def _blanked(box: Box) -> Box:

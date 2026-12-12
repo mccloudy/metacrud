@@ -16,6 +16,7 @@ how to change it without disturbing anything else.
 | `ogg.py` | Ogg Vorbis, Opus | The same comments, in the stream's comment packet; the header's pages are laid out again |
 | `vorbiscomment.py` | (no format) | Vorbis comments to and from entries, for FLAC and Ogg |
 | `mp4.py` | MP4 (`.mp4`, `.m4v`, `.m4a`) | XMP packet in a `uuid` box after everything else, so nothing the file's tables point at moves |
+| `quicktime.py` | QuickTime (`.mov`, `.qt`) | XMP packet in an `XMP_` box in the movie header's user data (`moov/udta`); refused when the sound and pictures would have to move |
 | `tiff.py` | TIFF | XMP packet in tag 700 of the first image directory; packet and directory added at the end, nothing moved |
 | `svg.py` | SVG | XMP packet in the `<metadata>` element of the outer `<svg>`, edited in the text |
 | `pdf.py` | PDF | XMP metadata stream, appended as an incremental update in place of the earlier metadata-only ones |

@@ -932,7 +932,7 @@ uses that place, so other programs see it too.
 | Kind of file | Where it is kept |
 |---|---|
 | Photos and images (`.jpg`, `.png`, `.gif`, `.webp`, `.tif`, `.svg`) | An XMP packet, the standard used by cameras and photo software |
-| Sound and video (`.mp3`, `.mp4`, `.m4a`, `.wav`, `.avi`) | An XMP packet; players show their own tags, not this |
+| Sound and video (`.mp3`, `.mp4`, `.m4a`, `.mov`, `.wav`, `.avi`) | An XMP packet; players show their own tags, not this |
 | FLAC and Ogg sound (`.flac`, `.ogg`, `.opus`) | Its tags: the title, creators and description as `TITLE`, `ARTIST` and `DESCRIPTION`, which players show, everything else in one tag named `IMPRINT` |
 | PDF | The document's XMP metadata, with title, author, subject and keywords also in the PDF's own fields |
 | Word, Excel, PowerPoint | The document properties, as shown under File > Info |
@@ -1012,6 +1012,15 @@ link by its full address, because XMP knows no prefixed names; any other
 value is text. Earlier versions kept these keys as lines of text in
 `imprint:scoped`; such a file is still read and is brought up to date the
 next time it is written. In every other kind of file they are lines.
+
+A QuickTime movie (`.mov`) keeps its information in the movie's header,
+where the XMP standard puts it. The header says where each piece of sound
+and picture is in the file, so those must stay where they are. A camera or
+phone writes the header at the end of the file, where it can grow freely.
+A movie made for streaming has it at the start; imprint then changes it
+only when the file has spare room after the header, or the new information
+fits where the old was, and otherwise says
+`movie data would have to move` and leaves the file alone.
 
 ### JSON files
 
