@@ -17,4 +17,4 @@
 To add a format, create a module here and import it below.  Order matters only
 for content sniffing: more specific signatures first.
 """
-from . import png, jpeg, gif, webp, tiff, svg, pdf, ooxml, odf, notebook, text  # noqa: F401
+from . import png, jpeg, gif, webp, tiff, svg, pdf, ooxml, odf, ziparchive, notebook, text  # noqa: F401

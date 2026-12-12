@@ -924,6 +924,7 @@ uses that place, so other programs see it too.
 | Word, Excel, PowerPoint | The document properties, as shown under File > Info |
 | OpenDocument (`.odt`, `.ods`, `.odp`), as LibreOffice saves | The document properties, as shown under File > Properties |
 | Jupyter notebooks (`.ipynb`) | The notebook's own metadata, the title and authors in its title and authors fields |
+| ZIP archives (`.zip`) | A short block of lines in the archive's comment |
 | XML, XHTML | A short block in a processing instruction (`<?imprint ... ?>`) below the XML declaration |
 | Text, CSV, Markdown and other markup, source code | A short block of comment lines at the top of the file |
 

@@ -63,6 +63,7 @@ from imprint.handlers import gif as gif_mod      # noqa: E402
 from imprint.handlers import webp as webp_mod    # noqa: E402
 from imprint.handlers import tiff as tiff_mod    # noqa: E402
 from imprint.handlers import notebook as notebook_mod    # noqa: E402
+from imprint.handlers import ziparchive as zip_mod    # noqa: E402
 from imprint.model import KNOWN_PREFIXES         # noqa: E402
 from imprint import completion, keys, manpage     # noqa: E402
 from imprint import rdfterms, values              # noqa: E402
@@ -77,7 +78,8 @@ ALL = ["sample.txt", "sample.csv", "sample.png", "sample.jpg", "sample_exif.jpg"
        "sample.svg", "sample_inkscape.svg",
        "sample.pdf", "sample_xrefstream.pdf", "sample_with_xmp.pdf",
        "sample.docx", "sample.pptx", "sample.xlsx",
-       "sample.odt", "sample.ods", "sample.odp", "sample.ipynb"]
+       "sample.odt", "sample.ods", "sample.odp", "sample.ipynb",
+       "sample.zip", "sample_comment.zip"]
 
 # Signed with a certificate made for the purpose (tests/make_signed_fixtures.py):
 # as it was, and after two metadata updates that the signature therefore covers.
@@ -373,7 +375,8 @@ class CrudTests(Base):
         for name in ["sample.txt", "sample.csv", "sample.png", "sample.jpg",
                      "sample_exif.jpg", "sample.gif", "sample_animated.gif",
                      "sample_exif.webp", "sample_animated.webp",
-                     "sample.svg", "sample_inkscape.svg", "sample.ipynb"] + TEXT_FAMILY:
+                     "sample.svg", "sample_inkscape.svg", "sample.ipynb",
+                     "sample.zip", "sample_comment.zip"] + TEXT_FAMILY:
             with self.subTest(file=name):
                 path = self.copy(name)
                 original = sha(path)
@@ -886,7 +889,7 @@ class SafetyTests(Base):
 
     def test_truncated_files_refused(self):
         for name in ("sample.png", "sample.jpg", "sample.gif", "sample.webp", "sample.tif",
-                     "sample.docx", "sample.odt"):
+                     "sample.docx", "sample.odt", "sample.zip"):
             path = self.copy(name)
             data = rb(path)
             # A JPEG or TIFF cut inside its image data still has an intact header or
@@ -2985,6 +2988,106 @@ class OdfTests(Base):
         self.assertIn(handler, imprint.supported_formats())
         for extension in (".odt", ".ods", ".odp", ".odg", ".ott", ".ots", ".otp", ".otg"):
             self.assertIn(extension, handler.extensions)
+
+
+class ZipTests(Base):
+    """ZIP archives: the block in the archive comment, nothing else changed."""
+
+    SAMPLES = ("sample.zip", "sample_comment.zip")
+    THEIRS = b"Survey archive, made by zip.\r\nSecond line."
+
+    def members(self, path):
+        with zipfile.ZipFile(path) as archive:
+            return [(info.filename, info.CRC, info.compress_type, info.header_offset,
+                     archive.read(info.filename)) for info in archive.infolist()]
+
+    def test_only_the_comment_and_its_length_change(self):
+        for name in self.SAMPLES:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                before, comment = zip_mod.split_archive(rb(path))
+                members = self.members(path)
+                self.fill(path)
+                after, block = zip_mod.split_archive(rb(path))
+                self.assertEqual(after, before)
+                self.assertEqual(self.members(path), members)
+                self.assertTrue(block.startswith(comment))
+                with zipfile.ZipFile(path) as archive:
+                    self.assertIsNone(archive.testzip())
+                    self.assertEqual(archive.comment, block)
+
+    def test_the_block_is_the_text_form(self):
+        path = self.copy("sample.zip")
+        md = imprint.read(path)
+        md.set("dc:title", ["Reef caf\u00e9"])
+        md.set("imprint:station", ["R-17"])
+        imprint.write(path, md)
+        with zipfile.ZipFile(path) as archive:
+            self.assertEqual(archive.comment.decode("utf-8"), (
+                "---imprint 1.0---\n"
+                "@prefix dc = http://purl.org/dc/elements/1.1/\n"
+                "@prefix imprint = urn:imprint:1.0/\n"
+                "dc:title = Reef caf\u00e9\n"
+                "imprint:station = R-17\n"
+                "---end---\n"))
+
+    def test_a_comment_of_someone_else_is_kept(self):
+        path = self.copy("sample_comment.zip")
+        original = rb(path)
+        self.assertEqual(imprint.read(path).entries, [])
+        self.fill(path)
+        with zipfile.ZipFile(path) as archive:
+            comment = archive.comment
+        self.assertTrue(comment.startswith(self.THEIRS + b"\n---imprint 1.0---\n"))
+        md = imprint.read(path)
+        md.set("dc:title", ["Changed"])
+        imprint.write(path, md)
+        with zipfile.ZipFile(path) as archive:
+            self.assertEqual(archive.comment.count(b"---imprint 1.0---"), 1)
+            self.assertTrue(archive.comment.startswith(self.THEIRS + b"\n"))
+        imprint.write(path, Metadata())
+        self.assertEqual(rb(path), original)
+
+    def test_a_comment_ending_in_a_line_break_comes_back_as_it_was(self):
+        path = self.copy("sample.zip")
+        with zipfile.ZipFile(path, "a") as archive:
+            archive.comment = b"ends with a break\n"
+        original = rb(path)
+        self.fill(path)
+        imprint.write(path, Metadata())
+        self.assertEqual(rb(path), original)
+
+    def test_too_much_for_a_comment_is_refused(self):
+        path = self.copy("sample.zip")
+        original = rb(path)
+        md = imprint.read(path)
+        md.set("imprint:long", ["x" * 70000])
+        with self.assertRaises(ImprintError) as caught:
+            imprint.write(path, md)
+        self.assertIn("too large for a ZIP comment", str(caught.exception))
+        self.assertEqual(rb(path), original)
+
+    def test_damaged_archives_are_refused(self):
+        whole = rb(os.path.join(FIXTURES, "sample.zip"))
+        cases = {"cut short": whole[:-5],
+                 "bytes after the end": whole + b"junk",
+                 "no end record": whole[:whole.rfind(b"PK\x05\x06")],
+                 "directory damaged": whole.replace(b"PK\x01\x02", b"PK\x01\x03")}
+        for what, data in cases.items():
+            with self.subTest(what):
+                path = os.path.join(self.dir, "damaged.zip")
+                wb(path, data)
+                code, _, err = self.run_cli("set", path, "title=x")
+                self.assertEqual(code, 2)
+                self.assertTrue(err.startswith("imprint: ZIP "), err)
+                self.assertEqual(rb(path), data)
+
+    def test_office_and_opendocument_files_keep_their_own_handlers(self):
+        for name, handler in (("sample.docx", "ooxml"), ("sample.odt", "odf"),
+                              ("sample.zip", "zip")):
+            with self.subTest(file=name):
+                self.assertEqual(imprint.handler_for(self.copy(name)).name, handler)
+        self.assertEqual(imprint.handler_for(self.copy("sample.docx", "renamed.zip")).name, "zip")
 
 
 class TransferTests(Base):
@@ -8596,6 +8699,23 @@ class IndependentParserTests(Base):
         added = re.findall(rb"<\?imprint .*?\?>\n", after.stdout, flags=re.S)
         self.assertEqual(len(added), 1)
         self.assertEqual(after.stdout.replace(added[0], b""), before.stdout)
+
+    def test_zip_with_unzip_and_zip(self):
+        if not shutil.which("unzip") or not shutil.which("zip"):
+            self.skipTest("zip or unzip not installed")
+        for name in ZipTests.SAMPLES:
+            with self.subTest(name):
+                path = self.copy(name)
+                listed = subprocess.run(["unzip", "-Z1", path], capture_output=True).stdout
+                md = imprint.read(path)
+                md.set("dc:title", ["Reef survey"])
+                imprint.write(path, md)
+                shown = subprocess.run(["unzip", "-z", path], capture_output=True)
+                self.assertIn(b"dc:title = Reef survey\n", shown.stdout)
+                tested = subprocess.run(["zip", "-T", path], capture_output=True)
+                self.assertEqual(tested.returncode, 0, tested.stdout)
+                again = subprocess.run(["unzip", "-Z1", path], capture_output=True).stdout
+                self.assertEqual(again, listed)
 
     def test_svg_saved_again_by_inkscape(self):
         if not shutil.which("inkscape"):
