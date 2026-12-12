@@ -35,8 +35,10 @@ import zipfile
 import xml.etree.ElementTree as ET
 from typing import Dict, List, Optional, Set, Tuple
 
-from ..model import Metadata, Entry, ImprintError, format_key, parse_key
+from ..model import Metadata, Entry, ImprintError
 from ..registry import Handler, register
+from .zippackage import (exact_in_xml, insert_before_close, named_properties, rewritten,
+                         take_property)
 
 CP = "http://schemas.openxmlformats.org/package/2006/metadata/core-properties"
 DC = "http://purl.org/dc/elements/1.1/"
@@ -75,7 +77,6 @@ CORE_MAP: Dict[str, Tuple[str, str, bool]] = {
     "dcterms:modified": (DCTERMS, "modified", False),
 }
 _W3CDTF = re.compile(r"^\d{4}(-\d\d(-\d\d(T\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d))?)?)?$")
-_PREFIX_NAME = "@prefix "
 
 
 def _core_ok(key: str, values: List[str]) -> bool:
@@ -84,7 +85,7 @@ def _core_ok(key: str, values: List[str]) -> bool:
     if not values or (len(values) > 1 and not multi):
         return False
     for v in values:
-        if v == "" or v != v.strip() or "\r" in v:
+        if not exact_in_xml(v):
             return False
         if multi and (";" in v or "\n" in v):
             return False
@@ -166,21 +167,10 @@ def _read_custom(xml: Optional[bytes]) -> Tuple[List[Entry], Dict[str, str], Lis
     prefixes: Dict[str, str] = {}
     foreign: List[ET.Element] = []
     for prop in root.findall("{%s}property" % CUSTOM):
-        name = prop.get("name", "")
         value_el = prop.find("{%s}lpwstr" % VT)
-        value = (value_el.text or "") if value_el is not None else None
-        if value is not None and name.startswith(_PREFIX_NAME):
-            prefixes[name[len(_PREFIX_NAME):].strip()] = value
-            continue
-        base = re.sub(r"#\d+$", "", name)
-        if value is not None and ":" in base:
-            try:
-                scope, key = parse_key(base)
-                entries.append(Entry(scope, key, value))
-                continue
-            except ImprintError:
-                pass
-        foreign.append(prop)
+        if value_el is None or not take_property(prop.get("name", ""), value_el.text or "",
+                                                 entries, prefixes):
+            foreign.append(prop)
     return entries, prefixes, foreign
 
 
@@ -244,33 +234,10 @@ def _build_custom(md_entries: List[Entry], prefixes: Dict[str, str],
         prop.tail = None
         parts.append(ET.tostring(prop, encoding="unicode"))
     properties = _CustomProperties(parts, used)
-    for prefix, iri in prefixes.items():
-        properties.add(_PREFIX_NAME + prefix, iri)
-    counts: Dict[str, int] = {}
-    for e in md_entries:
-        name = format_key(e.scope, e.key)
-        counts[name] = counts.get(name, 0) + 1
-        properties.add(name if counts[name] == 1 else "%s#%d" % (name, counts[name]), e.value)
+    for name, value in named_properties(md_entries, prefixes):
+        properties.add(name, value)
     parts.append("</Properties>")
     return "".join(parts).encode("utf-8")
-
-
-def _insert_before_close(xml: bytes, root_local: str, fragment: str) -> bytes:
-    text = xml.decode("utf-8")
-    m = None
-    for m in re.finditer(r"</((?:[\w.\-]+:)?)%s\s*>" % re.escape(root_local), text):
-        pass
-    if m is None:
-        # Self-closed empty root, e.g. <Relationships xmlns="..."/>
-        m2 = re.search(r"<((?:[\w.\-]+:)?)%s\b([^>]*)/>" % re.escape(root_local), text)
-        if not m2:
-            raise ImprintError("Office file has an unexpected package index layout")
-        p = m2.group(1)
-        frag = fragment.replace("<@", "<" + p)
-        return (text[:m2.start()] + "<%s%s%s>%s</%s%s>" % (p, root_local, m2.group(2), frag, p, root_local)
-                + text[m2.end():]).encode("utf-8")
-    frag = fragment.replace("<@", "<" + m.group(1))
-    return (text[:m.start()] + frag + text[m.start():]).encode("utf-8")
 
 
 class _PackageLinks:
@@ -291,10 +258,10 @@ class _PackageLinks:
     def link(self, path: str, content_type: str, rel_type: str) -> None:
         """Declare a new part's content type and relate it to the package."""
         if ('PartName="/%s"' % path) not in self.content_types.decode("utf-8", "replace"):
-            self.content_types = _insert_before_close(
+            self.content_types = insert_before_close(
                 self.content_types, "Types",
                 '<@Override PartName="/%s" ContentType="%s"/>' % (path, content_type))
-        self.rels = _insert_before_close(
+        self.rels = insert_before_close(
             self.rels, "Relationships",
             '<@Relationship Id="%s" Type="%s" Target="%s"/>' % (self._new_id(), rel_type, path))
 
@@ -339,7 +306,6 @@ class OoxmlHandler(Handler):
 
         replace: Dict[str, bytes] = {}
         add: List[Tuple[str, bytes]] = []
-        remove = set()
         links = _PackageLinks(pkg.zip.read("[Content_Types].xml"), pkg.rels)
 
         if new_core is not None:
@@ -368,21 +334,4 @@ class OoxmlHandler(Handler):
         if unchanged:
             return data
 
-        out = io.BytesIO()
-        with zipfile.ZipFile(out, "w") as zout:
-            for info in pkg.zip.infolist():
-                if info.filename in remove:
-                    continue
-                payload = replace.get(info.filename)
-                if payload is None:
-                    payload = pkg.zip.read(info.filename)
-                new_info = zipfile.ZipInfo(info.filename, info.date_time)
-                new_info.compress_type = info.compress_type
-                new_info.external_attr = info.external_attr
-                new_info.create_system = info.create_system
-                zout.writestr(new_info, payload)
-            for name, payload in add:
-                new_info = zipfile.ZipInfo(name, (1980, 1, 1, 0, 0, 0))
-                new_info.compress_type = zipfile.ZIP_DEFLATED
-                zout.writestr(new_info, payload)
-        return out.getvalue()
+        return rewritten(pkg.zip, replace, add)

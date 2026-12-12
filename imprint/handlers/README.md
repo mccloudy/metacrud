@@ -9,6 +9,7 @@ how to change it without disturbing anything else.
 | `jpeg.py` | JPG | XMP packet in an APP1 segment; past 64 KB, Extended XMP in further APP1 segments |
 | `pdf.py` | PDF | XMP metadata stream, appended as an incremental update in place of the earlier metadata-only ones |
 | `ooxml.py` | Word, PowerPoint, Excel | `docProps/core.xml` and `docProps/custom.xml` |
+| `odf.py` | OpenDocument text, spreadsheet, presentation, drawing | `meta.xml` |
 | `text.py` | TXT, CSV, source code, Markdown, HTML, CSS | Comment block at the top of the file |
 
 ## The contract
@@ -95,5 +96,6 @@ Most formats fit one of three cases:
   something must stay above the block (as `#!` lines do), add a rule to
   `_preamble_lines`.
 - **The format has its own name and value store.** Map it to and from
-  `Metadata` directly, as `ooxml.py` does, using the same prefix declarations
-  and scoped-key names as the text form.
+  `Metadata` directly, as `ooxml.py` and `odf.py` do, using the same prefix
+  declarations and scoped-key names as the text form. What ZIP packages
+  share is in `zippackage.py`.

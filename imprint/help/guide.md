@@ -922,6 +922,7 @@ uses that place, so other programs see it too.
 | Photos and images (`.jpg`, `.png`) | An XMP packet, the standard used by cameras and photo software |
 | PDF | The document's XMP metadata, with title, author, subject and keywords also in the PDF's own fields |
 | Word, Excel, PowerPoint | The document properties, as shown under File > Info |
+| OpenDocument (`.odt`, `.ods`, `.odp`), as LibreOffice saves | The document properties, as shown under File > Properties |
 | Text, CSV, Markdown, source code | A short block of comment lines at the top of the file |
 
 The last of these needs saying plainly. Text files have no hidden place for
@@ -961,6 +962,12 @@ go to further pieces and the rest stay in the first, where every program
 looks. Programs that read only the first piece (many simple ones do) will
 not see the values that were moved; photo software and `exiftool` see all
 of them.
+
+In an OpenDocument file (`.odt`, `.ods`, `.odp`) the author is what
+LibreOffice shows as "Created by" and the keywords are its Keywords; other
+keys are its custom properties. A document that has been signed is not
+changed, because any change would make its signature invalid, and one
+saved with a password cannot be read.
 
 `imprint formats` lists every kind of file imprint can label.
 
