@@ -69,6 +69,7 @@ from imprint.handlers import riff as riff_mod    # noqa: E402
 from imprint.handlers import mp3 as mp3_mod      # noqa: E402
 from imprint.handlers import flac as flac_mod    # noqa: E402
 from imprint.handlers import ogg as ogg_mod      # noqa: E402
+from imprint.handlers import mp4 as mp4_mod      # noqa: E402
 from imprint.handlers import vorbiscomment      # noqa: E402
 from imprint.model import KNOWN_PREFIXES         # noqa: E402
 from imprint import completion, keys, manpage     # noqa: E402
@@ -88,7 +89,8 @@ ALL = ["sample.txt", "sample.csv", "sample.png", "sample.jpg", "sample_exif.jpg"
        "sample.zip", "sample_comment.zip",
        "sample.wav", "sample_8bit.wav", "sample_info.wav", "sample.avi",
        "sample.mp3", "sample_id3v23.mp3", "sample_id3v24.mp3", "sample_padded.mp3",
-       "sample.flac", "sample_bare.flac", "sample.ogg", "sample.opus"]
+       "sample.flac", "sample_bare.flac", "sample.ogg", "sample.opus",
+       "sample.mp4", "sample_faststart.mp4", "sample_fragmented.mp4", "sample.m4a"]
 
 # Signed with a certificate made for the purpose (tests/make_signed_fixtures.py):
 # as it was, and after two metadata updates that the signature therefore covers.
@@ -398,7 +400,8 @@ class CrudTests(Base):
                      "sample.wav", "sample_info.wav", "sample.avi",
                      "sample.mp3", "sample_id3v23.mp3", "sample_id3v24.mp3",
                      "sample_padded.mp3", "sample.flac", "sample_bare.flac",
-                     "sample.ogg", "sample.opus"] + TEXT_FAMILY:
+                     "sample.ogg", "sample.opus", "sample.mp4", "sample_faststart.mp4",
+                     "sample_fragmented.mp4", "sample.m4a"] + TEXT_FAMILY:
             with self.subTest(file=name):
                 path = self.copy(name)
                 original = sha(path)
@@ -912,7 +915,7 @@ class SafetyTests(Base):
     def test_truncated_files_refused(self):
         for name in ("sample.png", "sample.jpg", "sample.gif", "sample.webp", "sample.tif",
                      "sample.docx", "sample.odt", "sample.zip", "sample.wav", "sample.avi",
-                     "sample.flac", "sample.ogg"):
+                     "sample.flac", "sample.ogg", "sample.mp4"):
             path = self.copy(name)
             data = rb(path)
             # A JPEG or TIFF cut inside its image data still has an intact header or
@@ -3520,6 +3523,130 @@ class OggTests(Base):
                     self.assertEqual((code, out), (2, ""))
                     self.assertTrue(err.startswith("imprint: Ogg "), err)
                 self.assertEqual(rb(path), content)
+
+
+class Mp4Tests(Base):
+    """MP4: the XMP packet in a 'uuid' box after everything else."""
+
+    SAMPLES = ("sample.mp4", "sample_faststart.mp4", "sample_fragmented.mp4", "sample.m4a")
+    XMP_ID = bytes.fromhex("BE7ACFCB97A942E89C71999491E3AFAC")
+
+    def boxes(self, path):
+        return mp4_mod.parse_boxes(rb(path))
+
+    def test_one_box_is_added_and_nothing_moves(self):
+        for name in self.SAMPLES:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                original = rb(path)
+                before = self.boxes(path)
+                self.fill(path)
+                after = self.boxes(path)
+                ours = [box for box in after if box[0] == b"uuid"]
+                self.assertEqual(len(ours), 1)
+                self.assertEqual([box for box in after if box[0] != b"uuid"], before)
+                raw = ours[0][1]
+                self.assertEqual(struct.unpack(">I", raw[:4])[0], len(raw))
+                self.assertEqual(raw[8:24], self.XMP_ID)
+                self.assertTrue(raw[24:].startswith(b"<?xpacket begin="))
+                kept = len(original) - (24 if name == "sample_fragmented.mp4" else 0)
+                self.assertEqual(rb(path)[:kept], original[:kept])
+
+    def test_the_index_of_a_fragmented_file_stays_last(self):
+        path = self.copy("sample_fragmented.mp4")
+        self.assertEqual(self.boxes(path)[-1][0], b"mfra")
+        self.fill(path)
+        self.assertEqual([kind for kind, _ in self.boxes(path)][-2:], [b"uuid", b"mfra"])
+        md = imprint.read(path)
+        md.set("dc:title", ["Changed"])
+        imprint.write(path, md)
+        self.assertEqual([kind for kind, _ in self.boxes(path)].count(b"uuid"), 1)
+        self.assertEqual(self.boxes(path)[-1][0], b"mfra")
+
+    def test_box_at_the_end_is_replaced_there(self):
+        path = self.copy("sample.mp4")
+        before = self.boxes(path)
+        self.fill(path)
+        md = imprint.read(path)
+        md.set("dc:title", ["Changed"])
+        imprint.write(path, md)
+        after = self.boxes(path)
+        self.assertEqual(after[:-1], before)
+        self.assertEqual(after[-1][0], b"uuid")
+        self.assertEqual(imprint.read(path).get("dc:title"), ["Changed"])
+
+    def test_a_box_elsewhere_is_blanked_and_nothing_moves(self):
+        path = self.copy("sample_exiftool.mp4")
+        original = rb(path)
+        before = self.boxes(path)
+        kinds = [kind for kind, _ in before]
+        index = kinds.index(b"uuid")
+        self.assertLess(index, kinds.index(b"mdat"))
+        md = imprint.read(path)
+        self.assertEqual(md.get("dc:title"), ["By exiftool"])
+        md.set("dc:title", ["By imprint"])
+        imprint.write(path, md)
+        after = self.boxes(path)
+        self.assertEqual(after[:index] + after[index + 1:-1], before[:index] + before[index + 1:])
+        blank = after[index][1]
+        self.assertEqual(blank, before[index][1][:4] + b"free" + b"\x00" * (len(blank) - 8))
+        self.assertEqual(after[-1][0], b"uuid")
+        self.assertNotIn(b"By exiftool", rb(path))
+        self.assertEqual(len(rb(path)), len(original) + len(after[-1][1]))
+        self.assertEqual(imprint.read(path).get("dc:title"), ["By imprint"])
+        imprint.write(path, Metadata())
+        self.assertEqual(self.boxes(path), after[:-1])
+
+    def test_a_uuid_box_of_someone_else_is_left_alone(self):
+        path = self.copy("sample.mp4")
+        theirs = struct.pack(">I4s", 8 + 16 + 5, b"uuid") + bytes(range(16)) + b"other"
+        wb(path, rb(path) + theirs)
+        original = rb(path)
+        self.assertEqual(imprint.read(path).entries, [])
+        self.fill(path)
+        self.assertEqual(self.boxes(path)[-2][1], theirs)
+        imprint.write(path, Metadata())
+        self.assertEqual(rb(path), original)
+
+    def test_a_box_with_a_long_length_is_stepped_over(self):
+        path = self.copy("sample.mp4")
+        long_box = struct.pack(">I4sQ", 1, b"free", 16 + 6) + b"filler"
+        wb(path, rb(path) + long_box)
+        original = rb(path)
+        self.fill(path)
+        self.assertEqual(self.boxes(path)[-2][1], long_box)
+        imprint.write(path, Metadata())
+        self.assertEqual(rb(path), original)
+
+    def test_files_not_handled_are_refused(self):
+        whole = rb(os.path.join(FIXTURES, "sample.mp4"))
+        cases = {"cut in a box": (whole[:len(whole) - 100], "imprint: MP4 is truncated"),
+                 "bytes that are no box": (whole + b"\x00\x00\x00", "imprint: MP4 is truncated"),
+                 "length too small": (whole + struct.pack(">I4s", 4, b"free"),
+                                      "imprint: MP4 is truncated"),
+                 "last box to the end": (whole + struct.pack(">I4s", 0, b"mdat") + b"sound",
+                                         "imprint: MP4 whose last box has no length"),
+                 "QuickTime": (rb(os.path.join(FIXTURES, "sample.mov")),
+                               "imprint: QuickTime and HEIF files are not supported"),
+                 "HEIF": (whole[:8] + b"heic" + whole[12:],
+                          "imprint: QuickTime and HEIF files are not supported")}
+        for what, (content, message) in cases.items():
+            with self.subTest(what):
+                path = os.path.join(self.dir, "odd.mp4")
+                wb(path, content)
+                for command in (("list", path), ("set", path, "title=x")):
+                    code, out, err = self.run_cli(*command)
+                    self.assertEqual((code, out), (2, ""))
+                    self.assertTrue(err.startswith(message), err)
+                self.assertEqual(rb(path), content)
+
+    def test_quicktime_and_heif_names_are_not_supported(self):
+        for name in ("clip.mov", "photo.heic", "raw.cr3"):
+            with self.subTest(name):
+                path = self.copy("sample.mp4", name)
+                with self.assertRaises(ImprintError) as caught:
+                    imprint.read(path)
+                self.assertIn("unsupported format", str(caught.exception))
 
 
 class ZipTests(Base):
@@ -9461,6 +9588,61 @@ class IndependentParserTests(Base):
         shown = listed.stdout.decode("utf-8").splitlines()
         self.assertIn("TITLE=By imprint", shown)
         self.assertIn("GENRE=Test", shown)
+
+    def test_mp4_with_exiftool(self):
+        if not shutil.which("exiftool"):
+            self.skipTest("exiftool not installed")
+        for name in Mp4Tests.SAMPLES:
+            with self.subTest(name):
+                path = self.copy(name)
+                self.fill(path)
+                tags = json.loads(self.exiftool("-j", "-G1", "-XMP:all", "-validate",
+                                                "-warning", path))[0]
+                self.assertEqual(tags["XMP-dc:Title"], TRICKY[0][1][0])
+                self.assertEqual(tags["XMP-dc:Creator"], ["Jane Doe", "Bob Roe"])
+                self.assertEqual(tags["ExifTool:Validate"], "OK")
+
+    def test_mp4_exiftool_wrote_is_read_and_changed(self):
+        if not shutil.which("exiftool"):
+            self.skipTest("exiftool not installed")
+        # exiftool does not write to a file in fragments.
+        for name in ("sample.mp4", "sample_faststart.mp4", "sample.m4a"):
+            with self.subTest(name):
+                path = self.copy(name)
+                self.exiftool("-overwrite_original", "-XMP-dc:Title=By exiftool",
+                              "-XMP-dc:Subject=one", "-XMP-dc:Subject=two", path)
+                md = imprint.read(path)
+                self.assertEqual(md.get("dc:title"), ["By exiftool"])
+                md.set("dc:title", ["By imprint"])
+                imprint.write(path, md)
+                tags = json.loads(self.exiftool("-j", "-G1", "-XMP:all", path))[0]
+                self.assertEqual(tags["XMP-dc:Title"], "By imprint")
+                self.assertEqual(tags["XMP-dc:Subject"], ["one", "two"])
+
+    def test_mp4_decodes_the_same_with_ffmpeg(self):
+        ffmpeg = ffmpeg_program()
+        if not ffmpeg:
+            self.skipTest("ffmpeg not installed")
+        for name in Mp4Tests.SAMPLES + ("sample_exiftool.mp4",):
+            with self.subTest(name):
+                path = self.copy(name)
+                before = self.decoded(ffmpeg, path)
+                self.assertIn(b"\n0, ", before)
+                self.fill(path)
+                self.assertEqual(self.decoded(ffmpeg, path), before)
+
+    def test_mp4_with_mutagen(self):
+        if not have("mutagen"):
+            self.skipTest("mutagen not installed")
+        from mutagen.mp4 import MP4
+        for name in Mp4Tests.SAMPLES:
+            with self.subTest(name):
+                path = self.copy(name)
+                before = MP4(path)
+                self.fill(path)
+                after = MP4(path)
+                self.assertEqual(after.info.length, before.info.length)
+                self.assertEqual(dict(after.tags or {}), dict(before.tags or {}))
 
     def test_zip_with_unzip_and_zip(self):
         if not shutil.which("unzip") or not shutil.which("zip"):

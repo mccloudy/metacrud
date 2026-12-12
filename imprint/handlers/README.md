@@ -15,6 +15,7 @@ how to change it without disturbing anything else.
 | `flac.py` | FLAC | Vorbis comments: `TITLE`, `ARTIST` and `DESCRIPTION` for the title, creators and description, every other key in one `IMPRINT` comment |
 | `ogg.py` | Ogg Vorbis, Opus | The same comments, in the stream's comment packet; the header's pages are laid out again |
 | `vorbiscomment.py` | (no format) | Vorbis comments to and from entries, for FLAC and Ogg |
+| `mp4.py` | MP4 (`.mp4`, `.m4v`, `.m4a`) | XMP packet in a `uuid` box after everything else, so nothing the file's tables point at moves |
 | `tiff.py` | TIFF | XMP packet in tag 700 of the first image directory; packet and directory added at the end, nothing moved |
 | `svg.py` | SVG | XMP packet in the `<metadata>` element of the outer `<svg>`, edited in the text |
 | `pdf.py` | PDF | XMP metadata stream, appended as an incremental update in place of the earlier metadata-only ones |
@@ -55,7 +56,8 @@ Rules every handler follows:
 4. An empty `Metadata` removes the slot; where possible the result is identical
    to the file before it was ever tagged.
 
-Handlers work on bytes in memory. Reading the file, verifying the result and
+Handlers work on bytes in memory, so a file of several gigabytes (a long
+video) needs that much memory. Reading the file, verifying the result and
 replacing the original safely are done once, in `registry.write`.
 
 ## Adding a format
