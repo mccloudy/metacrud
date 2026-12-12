@@ -14,6 +14,7 @@ how to change it without disturbing anything else.
 | `pdf.py` | PDF | XMP metadata stream, appended as an incremental update in place of the earlier metadata-only ones |
 | `ooxml.py` | Word, PowerPoint, Excel | `docProps/core.xml` and `docProps/custom.xml` |
 | `odf.py` | OpenDocument text, spreadsheet, presentation, drawing | `meta.xml` |
+| `notebook.py` | Jupyter notebooks | The notebook's `metadata` object: its own `title` and `authors`, and one `imprint` member |
 | `text.py` | TXT, CSV, source code, Markdown, HTML, CSS | Comment block at the top of the file |
 
 ## The contract

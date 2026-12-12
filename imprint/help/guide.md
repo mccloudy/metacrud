@@ -923,6 +923,7 @@ uses that place, so other programs see it too.
 | PDF | The document's XMP metadata, with title, author, subject and keywords also in the PDF's own fields |
 | Word, Excel, PowerPoint | The document properties, as shown under File > Info |
 | OpenDocument (`.odt`, `.ods`, `.odp`), as LibreOffice saves | The document properties, as shown under File > Properties |
+| Jupyter notebooks (`.ipynb`) | The notebook's own metadata, the title and authors in its title and authors fields |
 | Text, CSV, Markdown, source code | A short block of comment lines at the top of the file |
 
 The last of these needs saying plainly. Text files have no hidden place for

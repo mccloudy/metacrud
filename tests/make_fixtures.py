@@ -13,7 +13,7 @@
 # limitations under the License.
 
 """Regenerate tests/fixtures.  Needs Pillow, reportlab, pikepdf, python-docx,
-python-pptx and openpyxl.  The generated files are committed, so the test
+python-pptx, openpyxl and nbformat.  The generated files are committed, so the test
 suite itself needs none of these."""
 import os, sys
 from PIL import Image, ImageDraw
@@ -66,6 +66,17 @@ prs = Presentation(); s = prs.slides.add_slide(prs.slide_layouts[0]); s.shapes.t
 prs.save(p("sample.pptx"))
 import openpyxl
 wb = openpyxl.Workbook(); ws = wb.active; ws.append(["a", "b"]); ws.append([1, 2]); wb.save(p("sample.xlsx"))
+
+import nbformat
+from nbformat import v4
+nb = v4.new_notebook()
+nb.metadata["kernelspec"] = {"display_name": "Python 3 (ipykernel)", "language": "python", "name": "python3"}
+nb.metadata["language_info"] = {"name": "python", "version": "3.12.0"}
+nb.cells = [v4.new_markdown_cell("# Sample notebook\n\nWith unicode: café ☃", id="intro"),
+            v4.new_code_cell("print('metadata = {}')", id="code", execution_count=1,
+                             outputs=[v4.new_output("stream", name="stdout", text="metadata = {}\n")])]
+nbformat.validate(nb)
+nbformat.write(nb, p("sample.ipynb"))
 
 open(p("sample.csv"), "w", newline="").write("timestamp,air_temp,wind_speed,pressure\r\n2026-12-01T00:00:00Z,-3.2,4.1,1013.6\r\n2026-12-01T01:00:00Z,-3.9,3.7,1013.9\r\n")
 open(p("sample.txt"), "w").write("First line of the note.\nSecond line, with unicode: café ☃\n")
