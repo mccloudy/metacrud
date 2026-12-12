@@ -70,6 +70,7 @@ from imprint.handlers import mp3 as mp3_mod      # noqa: E402
 from imprint.handlers import flac as flac_mod    # noqa: E402
 from imprint.handlers import ogg as ogg_mod      # noqa: E402
 from imprint.handlers import mp4 as mp4_mod      # noqa: E402
+from imprint.handlers import epub as epub_mod    # noqa: E402
 from imprint.handlers import vorbiscomment      # noqa: E402
 from imprint.model import KNOWN_PREFIXES         # noqa: E402
 from imprint import completion, keys, manpage     # noqa: E402
@@ -3649,6 +3650,333 @@ class Mp4Tests(Base):
                 self.assertIn("unsupported format", str(caught.exception))
 
 
+class EpubTests(Base):
+    """EPUB: the entries in the package file's <metadata>, everything else kept;
+    what a book must have is not taken away unless the write is forced."""
+
+    SAMPLES = ("sample.epub", "sample_epub2.epub", "sample_refined.epub")
+
+    def package(self, path):
+        """The text of the book's package file."""
+        book = epub_mod._Book(rb(path))
+        return book.text
+
+    def parts(self, path, but=""):
+        with zipfile.ZipFile(path) as book:
+            return [(info.filename, info.compress_type, info.date_time, book.read(info.filename))
+                    for info in book.infolist() if not info.filename.endswith(but or "\x00")]
+
+    def test_every_value_comes_back(self):
+        for name in self.SAMPLES:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                md = self.fill(path)
+                got = imprint.read(path)
+                self.assertEqual(got, md)
+                self.assertEqual(got.get("dc:subject"), ["sales", "finance", "north-west"])
+                self.assertEqual(got.get("imprint:padded"), ["  leading and trailing spaces  "])
+                self.assertEqual(got.get("qudt:hasUnit", ("column", "air_temp")), ["unit:DEG_C"])
+                self.assertEqual(got.prefixes.get("ex"), "http://example.org/ns#")
+                before = rb(path)
+                imprint.write(path, got)
+                self.assertEqual(rb(path), before)
+                ET.fromstring(self.package(path).encode("utf-8"))
+
+    def test_only_the_package_file_changes(self):
+        for name in self.SAMPLES:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                before = self.parts(path, but=".opf")
+                names = [part[0] for part in self.parts(path)]
+                self.fill(path)
+                self.assertEqual(self.parts(path, but=".opf"), before)
+                self.assertEqual([part[0] for part in self.parts(path)], names)
+                with zipfile.ZipFile(path) as book:
+                    first = book.infolist()[0]
+                    self.assertEqual((first.filename, first.compress_type),
+                                     ("mimetype", zipfile.ZIP_STORED))
+                    self.assertIsNone(book.testzip())
+
+    def test_outside_the_metadata_nothing_changes(self):
+        for name in self.SAMPLES:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                before = self.package(path)
+                self.fill(path)
+                after = self.package(path)
+                cut = re.compile(r"<metadata\b.*</metadata>", re.S)
+                declared = re.compile(r' prefix="[^"]*"')
+                self.assertEqual(declared.sub("", cut.sub("", after)),
+                                 declared.sub("", cut.sub("", before)))
+
+    def test_elements_of_other_software_stay_where_they_are(self):
+        kept = {"sample.epub": ['name="generator"/>'],
+                "sample_epub2.epub": ["<!-- written by hand, in the way of older e-book software -->",
+                                      '<meta name="cover" content="cover-image"/>',
+                                      '<meta name="calibre:series" content="Samples"/>',
+                                      'opf:role="aut" opf:file-as="Lee, Ann">',
+                                      '<dc:identifier id="BookId" opf:scheme="UUID">'],
+                "sample_refined.epub": ['<meta refines="#t1" property="title-type">main</meta>',
+                                        '<meta property="belongs-to-collection">Samples</meta>',
+                                        '<link rel="shelf:record" href="record.xml"/>',
+                                        '<dc:identifier id="pub-id">',
+                                        '<dc:title id="t1" xml:lang="en">']}
+        for name, pieces in kept.items():
+            with self.subTest(file=name):
+                path = self.copy(name)
+                self.fill(path)
+                text = self.package(path)
+                for piece in pieces:
+                    self.assertEqual(text.count(piece), 1, piece)
+
+    def test_the_keys_are_the_books_own_elements(self):
+        path = self.copy("sample_refined.epub")
+        md = imprint.read(path)
+        self.assertEqual([(entry.key, entry.value) for entry in md.entries], [
+            ("dc:identifier", "urn:uuid:0b0e3f0e-7c1c-4f58-8f0a-3d6c2a9b5e02"),
+            ("dc:title", "Sample book"), ("dc:creator", "Ann Lee"), ("dc:creator", "Bo Chen"),
+            ("dc:language", "en"), ("dcterms:modified", "2026-12-01T00:00:00Z"),
+            ("rendition:layout", "reflowable"), ("shelf:mark", "B4")])
+        self.assertEqual(md.prefixes["shelf"], "http://example.org/shelf/")
+        self.assertEqual(md.prefixes["rendition"], "http://www.idpf.org/vocab/rendition/#")
+        md.set("imprint:station", ["R-17"])
+        md.set("dc:subject", ["reefs", "sound"])
+        md.set("qudt:hasUnit", ["unit:M"], ("column", "depth"))
+        imprint.write(path, md)
+        text = self.package(path)
+        self.assertIn('    <meta property="imprint:station">R-17</meta>\n'
+                      "    <dc:subject>reefs</dc:subject>\n    <dc:subject>sound</dc:subject>\n"
+                      '    <meta property="imprint:scoped">column[depth].qudt:hasUnit = unit:M'
+                      "</meta>\n  </metadata>", text)
+        self.assertIn(' prefix="shelf: http://example.org/shelf/ imprint: urn:imprint:1.0/ '
+                      'qudt: http://qudt.org/schema/qudt/ unit: http://qudt.org/vocab/unit/">',
+                      text)
+        self.assertNotIn("rendition:", text.split("<metadata")[0])
+
+    def test_an_epub_2_book_gets_named_meta_elements(self):
+        path = self.copy("sample_epub2.epub")
+        md = imprint.read(path)
+        self.assertEqual([entry.key for entry in md.entries],
+                         ["dc:identifier", "dc:title", "dc:creator", "dc:language", "dc:date"])
+        md.set("imprint:station", ["R-17", "R-18"])
+        md.set("dc:description", ["Two lines\nand a \"quote\""], ("column", "depth"))
+        imprint.write(path, md)
+        text = self.package(path)
+        self.assertIn('    <meta name="@prefix imprint" content="urn:imprint:1.0/"/>\n'
+                      '    <meta name="imprint:station" content="R-17"/>\n'
+                      '    <meta name="imprint:station" content="R-18"/>\n'
+                      '    <meta name="column[depth].dc:description" '
+                      'content="Two lines&#10;and a &quot;quote&quot;"/>\n  </metadata>', text)
+        self.assertNotIn(" prefix=", text)
+        self.assertEqual(imprint.read(path), md)
+
+    def test_adding_and_removing_gives_the_package_file_back(self):
+        for name in self.SAMPLES:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                before = self.package(path)
+                original = imprint.read(path)
+                self.fill(path)
+                imprint.write(path, original)
+                self.assertEqual(self.package(path), before)
+
+    def test_a_changed_value_keeps_the_elements_attributes(self):
+        path = self.copy("sample_refined.epub")
+        md = imprint.read(path)
+        md.set("dc:title", ["Another title"])
+        md.set("dc:creator", ["Bo Chen", "Cy Dunn"])
+        imprint.write(path, md)
+        text = self.package(path)
+        self.assertIn('<dc:title id="t1" xml:lang="en">Another title</dc:title>', text)
+        # The creator still wanted keeps its element; the other takes the new name.
+        self.assertIn('<dc:creator id="c2">Bo Chen</dc:creator>', text)
+        self.assertIn('<dc:creator id="c1">Cy Dunn</dc:creator>', text)
+        self.assertEqual(text.count("<dc:creator"), 2)
+
+    def test_what_refines_a_removed_element_goes_with_it(self):
+        path = self.copy("sample_refined.epub")
+        md = imprint.read(path)
+        md.set("dc:creator", ["Bo Chen"])
+        imprint.write(path, md)
+        text = self.package(path)
+        self.assertNotIn("Ann Lee", text)
+        self.assertNotIn('refines="#c1"', text)
+        self.assertIn('    <meta refines="#t1" property="title-type">main</meta>\n'
+                      '    <dc:creator id="c2">Bo Chen</dc:creator>\n'
+                      '    <meta refines="#c2" property="role" scheme="marc:relators">ill</meta>\n',
+                      text)
+
+    def test_a_prefix_declared_stays_while_something_uses_it(self):
+        path = self.copy("sample_refined.epub")
+        md = imprint.read(path)
+        md.delete("shelf:mark")
+        del md.prefixes["shelf"]
+        imprint.write(path, md)
+        text = self.package(path)
+        self.assertNotIn("shelf:mark", text)
+        self.assertIn(' prefix="shelf: http://example.org/shelf/">', text)
+
+    def required(self, name):
+        keys = ["dc:identifier", "dc:title", "dc:language"]
+        return keys if name == "sample_epub2.epub" else keys + ["dcterms:modified"]
+
+    def test_what_a_book_must_have_is_not_taken_away(self):
+        for name in self.SAMPLES:
+            for key in self.required(name):
+                with self.subTest(file=name, key=key):
+                    path = self.copy(name)
+                    original = rb(path)
+                    code, out, err = self.run_cli("delete", path, key)
+                    self.assertEqual((code, out), (2, ""))
+                    self.assertEqual(err, "imprint: %s: an EPUB must keep %s\n" % (path, key))
+                    self.assertEqual(rb(path), original)
+                    md = imprint.read(path)
+                    md.delete(key)
+                    self.assertEqual(imprint.objections(path, md),
+                                     ["an EPUB must keep %s" % key])
+                    with self.assertRaises(ImprintError):
+                        imprint.write(path, md)
+                    self.assertEqual(rb(path), original)
+
+    def test_changing_what_a_book_must_have_is_no_objection(self):
+        path = self.copy("sample.epub")
+        self.assertEqual(self.run_cli("set", path, "title=Another", "language=fr",
+                                      "dc:identifier=urn:isbn:9780000000002"), (0, "", ""))
+        md = imprint.read(path)
+        self.assertEqual(md.get("dc:title"), ["Another"])
+        self.assertEqual(imprint.objections(path, md), [])
+        self.assertIn('<dc:identifier id="unique-identifier">urn:isbn:9780000000002<',
+                      self.package(path))
+
+    def test_force_takes_it_away_with_a_warning(self):
+        for name in self.SAMPLES:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                code, out, err = self.run_cli("delete", path, "title", "--force")
+                self.assertEqual((code, out), (0, ""))
+                self.assertEqual(err, "imprint: %s: an EPUB must keep dc:title\n" % path)
+                self.assertEqual(imprint.read(path).get("dc:title"), [])
+                # What is gone already is not objected to again.
+                self.assertEqual(self.run_cli("set", path, "imprint:station=R-17"), (0, "", ""))
+                code, out, err = self.run_cli("clear", path, "--force")
+                self.assertEqual((code, out), (0, ""))
+                self.assertEqual(err.splitlines(),
+                                 ["imprint: %s: an EPUB must keep %s" % (path, key)
+                                  for key in self.required(name) if key != "dc:title"])
+                self.assertEqual(imprint.read(path).entries, [])
+                ET.fromstring(self.package(path).encode("utf-8"))
+
+    def test_force_through_the_api(self):
+        path = self.copy("sample.epub")
+        md = imprint.read(path)
+        md.delete("dc:language")
+        self.assertEqual(imprint.write(path, md, force=True), ["an EPUB must keep dc:language"])
+        self.assertEqual(imprint.read(path), md)
+        self.assertEqual(imprint.write(path, md), [])
+
+    def test_force_changes_nothing_for_other_formats(self):
+        for name in ("sample.txt", "sample.png", "sample.odt"):
+            with self.subTest(file=name):
+                path = self.copy(name)
+                self.fill(path)
+                self.assertEqual(imprint.objections(path, Metadata()), [])
+                self.assertEqual(self.run_cli("clear", path, "--force"), (0, "", ""))
+                self.assertEqual(imprint.read(path).entries, [])
+
+    def test_copy_takes_force(self):
+        source = self.copy("sample.txt")
+        target = self.copy("sample.epub")
+        self.assertEqual(self.run_cli("copy", source, target, "--force"), (0, "", ""))
+
+    def test_the_window_logic_asks_before_saving_over_objections(self):
+        editor = gui.MetadataEditor()
+        path = self.copy("sample.epub")
+        editor.load(path)
+        self.assertEqual(editor.objections(), [])
+        titles = [index for index, entry in enumerate(editor.md.entries)
+                  if entry.key == "dc:title"]
+        editor.delete(titles[0])
+        objections = editor.objections()
+        self.assertEqual(objections, ["an EPUB must keep dc:title"])
+        self.assertEqual(editor.force_question(objections),
+                         "An EPUB must keep dc:title.\n\nSave anyway?")
+        original = rb(path)
+        with self.assertRaises(ImprintError):
+            editor.save()
+        self.assertEqual(rb(path), original)
+        notes = editor.save(force=True)
+        self.assertEqual(editor.saved_status(notes),
+                         "Saved.  Note: an EPUB must keep dc:title")
+        self.assertEqual(imprint.read(path).get("dc:title"), [])
+
+    def with_part(self, name, part, content):
+        """A copy of a sample with one more part in the package."""
+        path = self.copy(name)
+        with zipfile.ZipFile(path, "a") as book:
+            book.writestr(part, content)
+        return path
+
+    def test_a_signed_book_is_read_but_not_changed(self):
+        path = self.with_part("sample.epub", "META-INF/signatures.xml", "<signatures/>")
+        original = rb(path)
+        self.assertEqual(imprint.read(path).get("dc:language"), ["en"])
+        code, out, err = self.run_cli("set", path, "title=x")
+        self.assertEqual((code, out, err), (2, "", "imprint: EPUB is signed\n"))
+        self.assertEqual(rb(path), original)
+
+    def test_a_book_under_rights_management_is_refused(self):
+        encryption = ('<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container" '
+                      'xmlns:enc="http://www.w3.org/2001/04/xmlenc#"><enc:EncryptedData>'
+                      '<enc:CipherData><enc:CipherReference URI="%s"/></enc:CipherData>'
+                      '</enc:EncryptedData></encryption>')
+        locked = (("META-INF/rights.xml", "<rights/>"),
+                  ("META-INF/encryption.xml", encryption % "OEBPS/content.opf"))
+        for part, content in locked:
+            with self.subTest(part):
+                path = self.with_part("sample.epub", part, content)
+                original = rb(path)
+                for command in (("list", path), ("set", path, "title=x")):
+                    code, out, err = self.run_cli(*command)
+                    self.assertEqual((code, out, err),
+                                     (2, "", "imprint: EPUB is under rights management\n"))
+                self.assertEqual(rb(path), original)
+        # A font tied to the book is encrypted too, and is no concern of ours.
+        path = self.with_part("sample.epub", "META-INF/encryption.xml",
+                              encryption % "OEBPS/fonts/one.otf")
+        self.assertEqual(self.run_cli("set", path, "title=x"), (0, "", ""))
+
+    def test_files_that_are_no_book_are_refused(self):
+        whole = rb(os.path.join(FIXTURES, "sample.epub"))
+        cases = {"cut short": whole[:len(whole) // 2],
+                 "an Office file": rb(os.path.join(FIXTURES, "sample.docx")),
+                 "an OpenDocument file": rb(os.path.join(FIXTURES, "sample.odt"))}
+        for what, content in cases.items():
+            with self.subTest(what):
+                path = os.path.join(self.dir, "odd.epub")
+                wb(path, content)
+                code, out, err = self.run_cli("set", path, "title=x")
+                self.assertEqual((code, out), (2, ""))
+                self.assertTrue(err.startswith("imprint: "), err)
+                self.assertIn("EPUB", err)
+                self.assertEqual(rb(path), content)
+
+    def test_a_package_file_laid_out_otherwise_is_refused(self):
+        path = self.copy("sample_refined.epub")
+        book = epub_mod._Book(rb(path))
+        nested = book.text.replace("<dc:language>en</dc:language>",
+                                   "<dc:language><![CDATA[en]]></dc:language>")
+        with zipfile.ZipFile(path) as package:
+            wb(path, epub_mod.rewritten(package, {book.path: nested.encode("utf-8")}, []))
+        original = rb(path)
+        code, out, err = self.run_cli("set", path, "title=x")
+        self.assertEqual((code, out), (2, ""))
+        self.assertEqual(err, "imprint: EPUB package file is not laid out as expected\n")
+        self.assertEqual(rb(path), original)
+
+    def test_epub_handler_is_chosen_by_name_among_zip_packages(self):
+        self.assertEqual(imprint.handler_for(self.copy("sample.epub")).name, "epub")
+
+
 class ZipTests(Base):
     """ZIP archives: the block in the archive comment, nothing else changed."""
 
@@ -6774,16 +7102,16 @@ class ManualPageTests(Base):
                     if action.option_strings and action.help != "show this help message and exit":
                         self.assertTrue(action.help, "%s %s has no description"
                                         % (name, action.option_strings))
-        for usage in ("\\fBimprint set\\fR [\\-\\-backup] [\\-\\-compact] [\\-\\-no\\-compact] "
+        for usage in ("\\fBimprint set\\fR [\\-\\-backup] [\\-\\-force] [\\-\\-compact] [\\-\\-no\\-compact] "
                       "[\\-\\-prefix NAME=IRI] "
                       "[\\-\\-split TEXT] [\\-\\-no\\-split] "
                       "FILE KEY=VALUE ...",
                       "\\fBimprint list\\fR [\\-\\-flat] [\\-\\-json] [\\-\\-template [NAME]] "
                       "[\\-\\-no\\-default] FILE",
-                      "\\fBimprint column\\fR [\\-\\-backup] [\\-\\-compact] [\\-\\-no\\-compact] "
+                      "\\fBimprint column\\fR [\\-\\-backup] [\\-\\-force] [\\-\\-compact] [\\-\\-no\\-compact] "
                       "FILE NAME [FIELD=VALUE ...]",
                       "\\fBimprint columns\\fR [\\-\\-json] FILE",
-                      "\\fBimprint prefix\\fR [\\-\\-backup] [\\-\\-compact] [\\-\\-no\\-compact] "
+                      "\\fBimprint prefix\\fR [\\-\\-backup] [\\-\\-force] [\\-\\-compact] [\\-\\-no\\-compact] "
                       "[\\-\\-remove NAME] FILE [NAME=IRI ...]",
                       "\\fBimprint compact\\fR [\\-\\-backup] FILE ...",
                       "\\fBimprint export\\fR [\\-\\-format turtle|json|lines] FILE",
@@ -7187,7 +7515,7 @@ class KeyTests(Base):
             (["set", path, "dc:format="], []),
             (["set", path, "nosuch:key=x"], []),
             (["columns", path, "--"], ["--help", "--json"]),
-            (["set", path, "--"], ["--backup", "--compact", "--help", "--no-compact", "--no-split",
+            (["set", path, "--"], ["--backup", "--compact", "--force", "--help", "--no-compact", "--no-split",
                                    "--prefix", "--split"]),
             (["add", "--split", ",", path, "auth"], ["author="]),
             (["add", "--split", ""], []),
@@ -9643,6 +9971,17 @@ class IndependentParserTests(Base):
                 after = MP4(path)
                 self.assertEqual(after.info.length, before.info.length)
                 self.assertEqual(dict(after.tags or {}), dict(before.tags or {}))
+
+    def test_epub_with_epubcheck(self):
+        if not shutil.which("epubcheck"):
+            self.skipTest("epubcheck not installed")
+        for name in EpubTests.SAMPLES:
+            with self.subTest(name):
+                path = self.copy(name)
+                before = subprocess.run(["epubcheck", "--quiet", path], capture_output=True)
+                self.fill(path)
+                after = subprocess.run(["epubcheck", "--quiet", path], capture_output=True)
+                self.assertEqual(after.returncode, before.returncode, after.stderr)
 
     def test_zip_with_unzip_and_zip(self):
         if not shutil.which("unzip") or not shutil.which("zip"):

@@ -71,6 +71,12 @@ class Handler:
         metadata as it is."""
         return data
 
+    def objections(self, data: bytes, md: Metadata) -> List[str]:
+        """What is wrong with giving the file this metadata, though it can
+        be done: taking away what the format says a file must have.  A
+        write goes ahead over objections only when it is forced."""
+        return []
+
     def write_notes(self, old: bytes, new: bytes) -> List[str]:
         """What the user is to be told about a write that turned old into
         new, beyond the metadata asked for.  Never stored."""
@@ -162,19 +168,34 @@ def read(path: str) -> Metadata:
     return handler_for(path, data).read(data)
 
 
-def write(path: str, md: Metadata, backup: bool = False, compact: bool = True) -> List[str]:
+def write(path: str, md: Metadata, backup: bool = False, compact: bool = True,
+          force: bool = False) -> List[str]:
     """Rewrite path with md embedded.  Atomic: the original is replaced only on success.
 
     A format that keeps earlier metadata in the file (PDF) loses it here
-    unless compact is false.  Returns what the user is to be told about the
-    write, usually nothing.
+    unless compact is false.  A write that would take away what the format
+    says a file must have (the title of an EPUB) is refused unless force is
+    true.  Returns what the user is to be told about the write, usually
+    nothing.
     """
     with open(path, "rb") as fh:
         data = fh.read()
     handler = handler_for(path, data)
+    objections = handler.objections(data, md)
+    if objections and not force:
+        raise ImprintError("%s: %s" % (path, objections[0]))
     new = handler.write_compact(data, md) if compact else handler.write_bytes(data, md)
     _replace(path, data, new, handler, md, backup)
-    return handler.write_notes(data, new)
+    return objections + handler.write_notes(data, new)
+
+
+def objections(path: str, md: Metadata) -> List[str]:
+    """What is wrong with giving path this metadata, though it can be done
+    (an EPUB left without its title).  `write` refuses such a write unless
+    it is forced.  Usually nothing."""
+    with open(path, "rb") as fh:
+        data = fh.read()
+    return handler_for(path, data).objections(data, md)
 
 
 def compact(path: str, backup: bool = False) -> bool:
