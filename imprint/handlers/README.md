@@ -21,6 +21,7 @@ how to change it without disturbing anything else.
 | `pdf.py` | PDF | XMP metadata stream, appended as an incremental update in place of the earlier metadata-only ones |
 | `ooxml.py` | Word, PowerPoint, Excel | `docProps/core.xml` and `docProps/custom.xml` |
 | `odf.py` | OpenDocument text, spreadsheet, presentation, drawing | `meta.xml` |
+| `epub.py` | EPUB books | The package file's `<metadata>`: Dublin Core elements, and `<meta>` elements for other keys; the identifier, title and language are not removed unless the write is forced |
 | `ziparchive.py` | ZIP archives | The archive comment: the same block of lines as in a text file, after any comment already there |
 | `notebook.py` | Jupyter notebooks | The notebook's `metadata` object: its own `title` and `authors`, and one `imprint` member |
 | `text.py` | TXT, CSV, source code, Markdown, MDX, reStructuredText, AsciiDoc, Org, HTML, CSS | Comment block at the top of the file |
@@ -42,6 +43,11 @@ A handler subclasses `registry.Handler` and provides:
   writes left behind, and `compact_bytes(data) -> bytes`, which removes that
   and leaves the metadata as it is. The base class gives `write_bytes` and
   the content unchanged.
+
+- Only where a file of the format must have certain fields (an EPUB its
+  title): `objections(data, metadata) -> list`, sentences saying what a write
+  would take away. `registry.write` refuses such a write unless it is forced,
+  and then returns the sentences as notes. The base class has none.
 
 One handler object serves every file of its format, so a handler keeps
 nothing about a file between calls.

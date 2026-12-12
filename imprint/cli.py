@@ -173,7 +173,8 @@ def _print_file_notes(path: str, notes: List[str]) -> None:
 
 def _write(path: str, md: Metadata, args, config: Config) -> None:
     """Write a file's metadata, with what its writer had to say about it on stderr."""
-    notes = write(path, md, backup=args.backup, compact=_compacting(args, config))
+    notes = write(path, md, backup=args.backup, compact=_compacting(args, config),
+                  force=args.force)
     _print_file_notes(path, notes)
 
 
@@ -829,7 +830,14 @@ def _add_write_options(sp) -> None:
     """Add the options shared by the commands that change a file."""
     sp.add_argument("--backup", action="store_true",
                     help="keep the original as FILE.bak")
+    _add_force_option(sp)
     _add_compact_options(sp)
+
+
+def _add_force_option(sp) -> None:
+    """Add the option that lets a write take away what a format requires."""
+    sp.add_argument("--force", action="store_true",
+                    help="remove even what the format says a file must have")
 
 
 def _add_compact_options(sp) -> None:
@@ -941,6 +949,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("target", metavar="TARGET")
     sp.add_argument("--backup", action="store_true",
                     help="keep the original as TARGET.bak")
+    _add_force_option(sp)
     _add_compact_options(sp)
     sp.set_defaults(func=cmd_copy)
 

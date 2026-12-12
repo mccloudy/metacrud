@@ -1145,6 +1145,9 @@ The document properties, as shown under File > Properties
 Jupyter notebooks (\fB.ipynb\fR)
 The notebook's own metadata, the title and authors in its title and authors fields
 .TP
+EPUB books (\fB.epub\fR)
+The book's own Dublin Core metadata, in its package file
+.TP
 ZIP archives (\fB.zip\fR)
 A short block of lines in the archive's comment
 .TP
@@ -1154,6 +1157,11 @@ A short block in a processing instruction (\fB<?imprint ... ?>\fR) below the XML
 Text, CSV, Markdown and other markup, source code
 A short block of comment lines at the top of the file
 .PP
+.PP
+A book must have an identifier, a title and a language to be a valid EPUB.
+imprint shows them like any other key and lets them be changed, but will not
+remove one unless the command is given \fB\-\-force\fR, and then it says what the
+book now lacks.
 .PP
 The last of these needs saying plainly. Text files have no hidden place for
 information, so imprint writes a visible block at the top, each line marked as
@@ -1332,5 +1340,7 @@ imprint completion bash|zsh|powershell    a Tab\-completion script for a shell
 Commands that change a file accept \fB\-\-backup\fR, which keeps the original as
 \fBFILE.bak\fR, and \fB\-\-compact\fR or \fB\-\-no\-compact\fR, which say whether a PDF's
 earlier changes are dropped (they are, unless \fBimprint.conf\fR says not).
+They also accept \fB\-\-force\fR, which removes even what the format says a file
+must have, such as the title of an EPUB book.
 .SH "SEE ALSO"
 \fBimprint\fR(1), \fBimprint\-examples\fR(7)

@@ -741,10 +741,18 @@ class App(tk.Tk):
         if not self.editor.path or not self.editor.dirty:
             return
         self.timer.log("saving")
+        try:
+            objections = self.editor.objections()
+        except (ImprintError, OSError) as exc:
+            messagebox.showerror(WINDOW_TITLE, str(exc), parent=self)
+            return
+        if objections and not messagebox.askyesno(
+                WINDOW_TITLE, self.editor.force_question(objections), parent=self):
+            return
         self.status.set("Saving...")
         self.update_idletasks()
         try:
-            notes = self.editor.save()
+            notes = self.editor.save(force=bool(objections))
         except (ImprintError, OSError) as exc:
             self.status.set("")
             messagebox.showerror(WINDOW_TITLE, str(exc), parent=self)

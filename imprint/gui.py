@@ -33,7 +33,7 @@ from .columns import (COLUMN_FIELDS, COLUMN_SCOPE, ColumnDescription, ColumnFiel
 from .keys import KeyChoice, complete_key, describe_key, key_group, known_keys, \
     matching_keys, near_miss_note
 from .model import ImprintError, Metadata, parse_key, format_key, split_scope
-from .registry import write, handler_for
+from .registry import objections, write, handler_for
 from .config import Config, load_config
 from .template import (Template, TemplateField, combine_templates, load_template,
                        load_templates, template_names)
@@ -329,10 +329,22 @@ class MetadataEditor:
         return "  ".join(["Stored as: " + self.storage]
                          + ["Note: " + note for note in self.md.notes])
 
-    def save(self) -> List[str]:
+    def objections(self) -> List[str]:
+        """What is wrong with saving the metadata as it stands, though it
+        can be done: something the format says a file must have is gone.
+        Raises ImprintError or OSError."""
+        return objections(self.path, self.md)
+
+    def save(self, force: bool = False) -> List[str]:
         """Write the metadata to the open file and return what the writer
-        had to say about it. Raises ImprintError or OSError."""
-        return write(self.path, self.md, compact=self.config.compact)
+        had to say about it. A save there are objections to goes ahead only
+        when forced. Raises ImprintError or OSError."""
+        return write(self.path, self.md, compact=self.config.compact, force=force)
+
+    def force_question(self, objections: List[str]) -> str:
+        """What to ask before saving over objections."""
+        return "\n".join(sentence[0].upper() + sentence[1:] + "." for sentence in objections) \
+            + "\n\nSave anyway?"
 
     def saved_status(self, notes: List[str]) -> str:
         """The status line for a file just saved, with what save returned."""
