@@ -27,15 +27,27 @@ a 'free' box right after it takes up the difference, or when the new packet
 fits where the old one was: a packet is then filled out with spaces to the
 old one's length, which is what the padding other software leaves in an XMP
 packet is for.  Otherwise the file is left alone.
+
+The tags players show are text boxes in the same user data, each a length,
+a language and the text, or an item list as in an MP4 file:
+
+    dc:title        ©nam        dc:rights  ©cpy
+    dc:creator      ©ART        dc:date    ©day
+    dc:description  ©cmt
+
+They are read, and shown for the keys the packet has nothing for, and are
+never written, as in an MP4 file (see `mp4`).
 """
 from __future__ import annotations
 
+import struct
 from typing import List, Optional, Tuple
 
 from ..model import Metadata, ImprintError
 from ..registry import Handler, register
 from .. import xmp
-from .mp4 import FILE_TYPE, FREE, Box, boxes_of, brand_of, build_box, content_of
+from .mp4 import FILE_TYPE, FREE, Box, boxes_of, brand_of, build_box, content_of, item_tags
+from .nativetags import DIFFERS, Tags, clean, differing, filled, for_packet, require_kept
 
 MOVIE, USER_DATA, XMP_BOX, COMPRESSED, SKIP = b"moov", b"udta", b"XMP_", b"cmov", b"skip"
 # Boxes that hold nothing a table points at.
@@ -45,6 +57,12 @@ WHAT = "QuickTime file"
 # Some writers end the user data with four zero bytes.
 _TERMINATOR = b"\x00\x00\x00\x00"
 _SMALLEST_BOX = 8
+TEXT_NAMES = {
+    "dc:title": b"\xa9nam", "dc:creator": b"\xa9ART", "dc:description": b"\xa9cmt",
+    "dc:rights": b"\xa9cpy", "dc:date": b"\xa9day",
+}
+_TEXT_HEADER = 4            # the text's length and its language, two bytes each
+_ISO_LANGUAGES = 0x400      # a language from here on is an ISO code and the text UTF-8
 NOT_QUICKTIME = "not a QuickTime file"
 NO_MOVIE = "QuickTime file has no single movie header"
 WOULD_MOVE = "no room for metadata without moving the movie data"
@@ -76,6 +94,20 @@ def _padding(length: int, former: Optional[Box]) -> Box:
     return build_box(kind, content.ljust(length - _SMALLEST_BOX, b"\x00"), WHAT)
 
 
+def _text(box: Box) -> Optional[str]:
+    """The first text of a user data text box, or None when it cannot be read."""
+    content = content_of(box)
+    if len(content) < _TEXT_HEADER:
+        return None
+    length, language = struct.unpack(">HH", content[:_TEXT_HEADER])
+    raw = content[_TEXT_HEADER:_TEXT_HEADER + length]
+    try:
+        text = raw.decode("utf-8" if language >= _ISO_LANGUAGES else "mac_roman")
+    except UnicodeDecodeError:
+        return None
+    return text if len(raw) == length and clean([text]) else None
+
+
 class _Movie:
     """A QuickTime file taken apart as far as the XMP packet."""
 
@@ -96,6 +128,17 @@ class _Movie:
             self.items, self.tail = _user_data(content_of(self.parts[self.user]))
         if [kind for kind, _ in self.items].count(XMP_BOX) > 1:
             raise ImprintError("QuickTime file has more than one XMP box")
+
+    def tags(self) -> Tags:
+        """The values of the file's own tags, by key: the text boxes of the
+        user data, then for a key they lack the item list."""
+        tags: Tags = {}
+        for key, name in TEXT_NAMES.items():
+            index = _place_of(self.items, name)
+            text = _text(self.items[index]) if index is not None else None
+            if text is not None:
+                tags[key] = [text]
+        return {**item_tags(self.parts, WHAT), **tags}
 
     def packet(self) -> Optional[bytes]:
         """The XMP packet in the file, None when it has none."""
@@ -184,12 +227,24 @@ class QuickTimeHandler(Handler):
         return head[4:8] == FILE_TYPE
 
     def read_bytes(self, data: bytes) -> Metadata:
-        return xmp.read_packet(_Movie(data).packet())
+        movie = _Movie(data)
+        return filled(xmp.read_packet(movie.packet()), movie.tags())
 
     def write_bytes(self, data: bytes, md: Metadata) -> bytes:
         movie = _Movie(data)
         existing = movie.packet()
-        packet = xmp.update_packet(existing, md)
+        require_kept(md, movie.tags())
+        packet = xmp.update_packet(existing, for_packet(md, xmp.read_packet(existing),
+                                                        movie.tags()))
         if packet == existing:
             return data
         return movie.with_packet(packet)
+
+    def _differing(self, data: bytes) -> List[str]:
+        """The keys the packet gives other values than the file's own tags."""
+        movie = _Movie(data)
+        return differing(xmp.read_packet(movie.packet()), movie.tags())
+
+    def write_notes(self, old: bytes, new: bytes) -> List[str]:
+        before = self._differing(old)
+        return [DIFFERS % key for key in self._differing(new) if key not in before]

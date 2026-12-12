@@ -20,6 +20,7 @@ from the repository root:  python tests/make_mov_fixtures.py
     sample_faststart.mov   the movie header before the sound and pictures
     sample_padded.mov      the same with a 'free' box after the header
     sample_exiftool.mov    sample.mov given a title by exiftool
+    sample_tags.mov        sample.mov given tags of its own by ffmpeg
 """
 import os
 import shutil
@@ -79,6 +80,11 @@ def main():
         data = fh.read()
     with open(fixture("sample_padded.mov"), "wb") as fh:
         fh.write(padded(data))
+    subprocess.run([ffmpeg(), "-y", "-loglevel", "error", "-i", fixture("sample.mov"),
+                    "-c", "copy", "-fflags", "+bitexact", "-metadata", "title=Tone",
+                    "-metadata", "artist=ffmpeg", "-metadata", "comment=A tone",
+                    "-metadata", "copyright=(c) 2026", "-metadata", "date=2026",
+                    fixture("sample_tags.mov")], check=True)
     shutil.copyfile(fixture("sample.mov"), fixture("sample_exiftool.mov"))
     subprocess.run(["exiftool", "-q", "-overwrite_original", "-XMP-dc:Title=By exiftool",
                     fixture("sample_exiftool.mov")], check=True)
