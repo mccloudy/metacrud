@@ -707,6 +707,14 @@ class SourceAndMarkdownTests(Base):
         self.assertIn("<title>Sample document</title>", after.stdout)
         self.assertNotIn("imprint", after.stdout)
 
+    def test_mdx_renders_the_same(self):
+        """To be written (issue 12): compile sample.mdx with the MDX compiler
+        (the Node package @mdx-js/mdx) before and after filling it, render both
+        with React, and compare the pages.  It is to look for the packages
+        where "npm install -g @mdx-js/mdx react react-dom" puts them and be
+        skipped when they are absent."""
+        self.skipTest("the MDX compiler check is not written yet")
+
     def test_mdx_block_is_a_comment_in_braces_that_a_value_cannot_close(self):
         path = self.copy("sample.mdx")
         md = imprint.read(path)
