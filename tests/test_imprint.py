@@ -62,6 +62,7 @@ from imprint.handlers import odf as odf_mod      # noqa: E402
 from imprint.handlers import gif as gif_mod      # noqa: E402
 from imprint.handlers import webp as webp_mod    # noqa: E402
 from imprint.handlers import tiff as tiff_mod    # noqa: E402
+from imprint.handlers import notebook as notebook_mod    # noqa: E402
 from imprint.model import KNOWN_PREFIXES         # noqa: E402
 from imprint import completion, keys, manpage     # noqa: E402
 from imprint import rdfterms, values              # noqa: E402
@@ -76,7 +77,7 @@ ALL = ["sample.txt", "sample.csv", "sample.png", "sample.jpg", "sample_exif.jpg"
        "sample.svg", "sample_inkscape.svg",
        "sample.pdf", "sample_xrefstream.pdf", "sample_with_xmp.pdf",
        "sample.docx", "sample.pptx", "sample.xlsx",
-       "sample.odt", "sample.ods", "sample.odp"]
+       "sample.odt", "sample.ods", "sample.odp", "sample.ipynb"]
 
 # Signed with a certificate made for the purpose (tests/make_signed_fixtures.py):
 # as it was, and after two metadata updates that the signature therefore covers.
@@ -370,7 +371,7 @@ class CrudTests(Base):
         for name in ["sample.txt", "sample.csv", "sample.png", "sample.jpg",
                      "sample_exif.jpg", "sample.gif", "sample_animated.gif",
                      "sample_exif.webp", "sample_animated.webp",
-                     "sample.svg", "sample_inkscape.svg"] + TEXT_FAMILY:
+                     "sample.svg", "sample_inkscape.svg", "sample.ipynb"] + TEXT_FAMILY:
             with self.subTest(file=name):
                 path = self.copy(name)
                 original = sha(path)
@@ -2207,6 +2208,161 @@ class SvgTests(Base):
                 self.assertNotEqual(code, 0)
                 self.assertEqual(out, "")
                 self.assertTrue(err.startswith("imprint: " + message), err)
+                self.assertEqual(rb(path), content)
+
+
+class NotebookTests(Base):
+    """Jupyter notebooks: title and authors in the notebook's own fields, the rest in one member."""
+
+    def notebook(self, path):
+        return json.loads(rb(path).decode("utf-8-sig"))
+
+    def variant(self, change, name="variant.ipynb", **layout):
+        """The sample with its parsed form changed by a function and written out again."""
+        notebook = self.notebook(os.path.join(FIXTURES, "sample.ipynb"))
+        change(notebook)
+        path = os.path.join(self.dir, name)
+        wb(path, json.dumps(notebook, ensure_ascii=False, **layout).encode("utf-8"))
+        return path
+
+    def outside_metadata(self, path):
+        text = rb(path).decode("utf-8")
+        start, end = notebook_mod.metadata_span(text)
+        return text[:start], text[end:]
+
+    def test_title_and_authors_are_the_notebooks_own(self):
+        path = self.copy("sample.ipynb")
+        self.fill(path)
+        metadata = self.notebook(path)["metadata"]
+        self.assertEqual(metadata["title"], TRICKY[0][1][0])
+        self.assertEqual(metadata["authors"], [{"name": "Jane Doe"}, {"name": "Bob Roe"}])
+        entries = metadata["imprint"]["entries"]
+        self.assertNotIn("dc:title", entries)
+        self.assertNotIn("dc:creator", entries)
+        self.assertEqual(entries["dc:subject"], ["sales", "finance", "north-west"])
+        self.assertEqual(entries["column[air_temp].qudt:hasUnit"], ["unit:DEG_C"])
+        self.assertEqual(metadata["imprint"]["prefixes"]["ex"], "http://example.org/ns#")
+        self.assertEqual(sorted(metadata["imprint"]), ["entries", "prefixes"])
+
+    def test_only_the_metadata_object_changes(self):
+        path = self.copy("sample.ipynb")
+        before = self.outside_metadata(path)
+        kept = {key: value for key, value in self.notebook(path)["metadata"].items()}
+        self.fill(path)
+        self.assertEqual(self.outside_metadata(path), before)
+        metadata = self.notebook(path)["metadata"]
+        self.assertEqual({key: metadata[key] for key in kept}, kept)
+        self.assertEqual(list(metadata), sorted(metadata))
+
+    def test_a_title_alone_needs_no_member_of_ours(self):
+        path = self.copy("sample.ipynb")
+        self.assertEqual(self.run_cli("set", path, "dc:title=Only a title", "dc:creator=Jane"),
+                         (0, "", ""))
+        metadata = self.notebook(path)["metadata"]
+        self.assertNotIn("imprint", metadata)
+        self.assertEqual(metadata["title"], "Only a title")
+        self.assertEqual(self.run_cli("set", path, "dc:subject=x"), (0, "", ""))
+        self.assertEqual(self.notebook(path)["metadata"]["imprint"],
+                         {"entries": {"dc:subject": ["x"]},
+                          "prefixes": {"dc": "http://purl.org/dc/elements/1.1/"}})
+        self.assertEqual(self.run_cli("delete", path, "dc:subject"), (0, "", ""))
+        self.assertNotIn("imprint", self.notebook(path)["metadata"])
+
+    def given_authors(self, notebook):
+        notebook["metadata"]["title"] = "Already titled"
+        notebook["metadata"]["authors"] = [
+            {"name": "Jane Doe", "orcid": "0000-0001-2345-6789"}, {"name": "Bob Roe"}]
+
+    def test_title_and_authors_other_software_wrote_are_read(self):
+        path = self.variant(self.given_authors, indent=1, sort_keys=True)
+        md = imprint.read(path)
+        self.assertEqual(md.get("dc:title"), ["Already titled"])
+        self.assertEqual(md.get("dc:creator"), ["Jane Doe", "Bob Roe"])
+        before = rb(path)
+        imprint.write(path, md)
+        self.assertEqual(rb(path), before)
+
+    def test_an_author_with_more_than_a_name_is_kept_as_it_is(self):
+        path = self.variant(self.given_authors, indent=1, sort_keys=True)
+        md = imprint.read(path)
+        md.set("dc:creator", ["Ann New", "Jane Doe"])
+        imprint.write(path, md)
+        self.assertEqual(self.notebook(path)["metadata"]["authors"],
+                         [{"name": "Ann New"},
+                          {"name": "Jane Doe", "orcid": "0000-0001-2345-6789"}])
+        self.assertEqual(self.run_cli("delete", path, "dc:creator"), (0, "", ""))
+        self.assertNotIn("authors", self.notebook(path)["metadata"])
+
+    def test_the_files_own_layout_is_kept(self):
+        layouts = {
+            "one space": ({"indent": 1, "sort_keys": True}, b"\n", b""),
+            "two spaces": ({"indent": 2, "sort_keys": True}, b"\n", b""),
+            "tabs": ({"indent": "\t", "sort_keys": True}, b"\n", b""),
+            "one line": ({"sort_keys": True}, b"\n", b""),
+            "crlf": ({"indent": 1, "sort_keys": True}, b"\r\n", b""),
+            "byte-order mark": ({"indent": 1, "sort_keys": True}, b"\n", b"\xef\xbb\xbf"),
+            "members not in order": ({"indent": 1}, b"\n", b""),
+        }
+        for label, (layout, newline, mark) in layouts.items():
+            with self.subTest(label):
+                path = self.variant(self.given_authors, **layout)
+                original = mark + rb(path).replace(b"\n", newline)
+                wb(path, original)
+                md = imprint.read(path)
+                md.set("dc:subject", ["a", "b"])
+                md.set("dc:title", ["Changed"])
+                imprint.write(path, md)
+                data = rb(path)
+                self.assertTrue(data.startswith(mark))
+                self.assertEqual(data.count(b"\n"), data.count(newline))
+                self.assertEqual(self.notebook(path)["metadata"]["imprint"]["entries"],
+                                 {"dc:subject": ["a", "b"]})
+                md.delete("dc:subject")
+                md.set("dc:title", ["Already titled"])
+                imprint.write(path, md)
+                self.assertEqual(rb(path), original)
+
+    def reversed_members(self, notebook):
+        notebook["metadata"] = dict(reversed(list(notebook["metadata"].items())))
+
+    def test_members_not_in_order_stay_in_theirs(self):
+        path = self.variant(self.reversed_members, indent=1)
+        before = list(self.notebook(path)["metadata"])
+        self.assertNotEqual(before, sorted(before))
+        self.fill(path)
+        self.assertEqual(list(self.notebook(path)["metadata"]),
+                         before + ["title", "authors", "imprint"])
+
+    def test_notebooks_not_understood_are_refused(self):
+        whole = rb(os.path.join(FIXTURES, "sample.ipynb")).decode("utf-8")
+        cases = {
+            "not JSON": (whole[:-3], "notebook is not valid JSON"),
+            "not UTF-8": (whole.replace("café", "caf\udcff"), "notebook is not valid JSON"),
+            "a list": ("[1, 2]", "notebook has no metadata object"),
+            "no metadata": (whole.replace('"metadata": {\n  "kernelspec"', '"other": {\n  "kernelspec"'),
+                            "notebook has no metadata object"),
+            "format 3": (whole.replace('"nbformat": 4', '"nbformat": 3'),
+                         "notebooks before format 4 are not supported"),
+            "no format": (whole.replace('"nbformat": 4', '"format": 4'), "not a Jupyter notebook"),
+            "two metadata objects": (whole.replace('"nbformat": 4', '"metadata": {},\n "nbformat": 4'),
+                                     "notebook has more than one metadata object"),
+            "authors as text": (whole.replace('"kernelspec"', '"authors": ["Jane"],\n  "kernelspec"'),
+                                "notebook's authors are not understood"),
+            "title not text": (whole.replace('"kernelspec"', '"title": 5,\n  "kernelspec"'),
+                               "notebook's title is not understood"),
+            "member of ours damaged": (whole.replace('"kernelspec"',
+                                                     '"imprint": {"entries": {"dc:x": "y"}, '
+                                                     '"prefixes": {}},\n  "kernelspec"'),
+                                       "notebook's imprint metadata cannot be read"),
+        }
+        for label, (text, message) in cases.items():
+            with self.subTest(label):
+                content = text.encode("utf-8", "surrogateescape")
+                path = os.path.join(self.dir, "refused.ipynb")
+                wb(path, content)
+                code, out, err = self.run_cli("set", path, "dc:subject=x")
+                self.assertNotEqual(code, 0)
+                self.assertEqual((out, err), ("", "imprint: %s\n" % message))
                 self.assertEqual(rb(path), content)
 
 
@@ -8083,6 +8239,26 @@ class IndependentParserTests(Base):
                     self.assertEqual(after[1], added)
                     del after[1]
                 self.assertEqual(after, before)
+
+    def test_notebook_with_nbformat(self):
+        if not have("nbformat"):
+            self.skipTest("nbformat not installed")
+        import nbformat
+        path = self.copy("sample.ipynb")
+        before = nbformat.read(path, as_version=4)
+        self.fill(path)
+        after = nbformat.read(path, as_version=4)
+        nbformat.validate(after)
+        self.assertEqual(after.metadata["title"], TRICKY[0][1][0])
+        self.assertEqual([author["name"] for author in after.metadata["authors"]],
+                         ["Jane Doe", "Bob Roe"])
+        self.assertEqual(after.cells, before.cells)
+        # Saved again by nbformat, as Jupyter would, nothing is lost and nothing moves.
+        nbformat.write(after, path)
+        self.assertEqual(imprint.read(path).get("imprint:long"), ["x" * 5000])
+        again = rb(path)
+        self.fill(path)
+        self.assertEqual(rb(path), again)
 
     def test_large_jpeg_with_pillow(self):
         if not have("PIL"):
