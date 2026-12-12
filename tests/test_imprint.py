@@ -113,19 +113,19 @@ TRICKY = [
     ("dc:subject", ["sales", "finance", "north-west"]),
     ("dc:description", ["Line one\nLine two\n\twith a tab and <xml> & \"quotes\" = signs"]),
     ("xmpRights:Owner", ["Finance"]),
-    ("imprint:project", ["Apollo"]),
-    ("imprint:padded", ["  leading and trailing spaces  "]),
-    ("imprint:empty", [""]),
-    ("imprint:backslash", ["C:\\temp\\new file.txt \\n literal"]),
-    ("imprint:long", ["x" * 5000]),
+    ("local:project", ["Apollo"]),
+    ("local:padded", ["  leading and trailing spaces  "]),
+    ("local:empty", [""]),
+    ("local:backslash", ["C:\\temp\\new file.txt \\n literal"]),
+    ("local:long", ["x" * 5000]),
     ("qudt:hasUnit", ["unit:DEG_C"]),
-    ("imprint:terminators", ["a --> b */ c *) d \\x3e e --\\x3e f"]),
+    ("local:terminators", ["a --> b */ c *) d \\x3e e --\\x3e f"]),
 ]
 SCOPED = [
     (("column", "air_temp"), "qudt:hasUnit", ["unit:DEG_C"]),
     (("column", "air_temp"), "dc:description", ["Air temperature at 2 m"]),
-    (("column", "weird ] name = x"), "imprint:note", ["brackets and equals in the column name"]),
-    (("sheet", "Summary"), "imprint:reviewed", ["yes"]),
+    (("column", "weird ] name = x"), "local:note", ["brackets and equals in the column name"]),
+    (("sheet", "Summary"), "local:reviewed", ["yes"]),
 ]
 
 
@@ -191,7 +191,7 @@ class Base(unittest.TestCase):
 class ModelTests(unittest.TestCase):
     def test_key_parsing(self):
         self.assertEqual(parse_key("title"), (None, "dc:title"))
-        self.assertEqual(parse_key("project"), (None, "imprint:project"))
+        self.assertEqual(parse_key("project"), (None, "local:project"))
         self.assertEqual(parse_key("qudt:hasUnit"), (None, "qudt:hasUnit"))
         self.assertEqual(parse_key("column[air_temp].qudt:hasUnit"),
                          (("column", "air_temp"), "qudt:hasUnit"))
@@ -263,7 +263,7 @@ class SplitValuesTests(unittest.TestCase):
             ("dc:subject", " , ", ",", []),
             ("dc:creator", "Doe, Jane/Roe, Sam", "/", ["Doe, Jane", "Roe, Sam"]),
             ("dc:creator", "a; b;c", "; ", ["a", "b;c"]),
-            ("imprint:project", "x|y", "|", ["x", "y"]),
+            ("local:project", "x|y", "|", ["x", "y"]),
             ("dc:title", "Sales, by region", ",", ["Sales, by region"]),
             ("dc:description", "a,b", ",", ["a,b"]),
             ("dc:rights", "a,b", ",", ["a,b"]),
@@ -294,7 +294,7 @@ class ValueTests(Base):
             self.assertIn("dcmitype:Dataset", self.values(key))
 
     def test_keys_that_take_any_text_have_no_list(self):
-        for key in ("dc:title", "dc:creator", "imprint:project", "acme:code", "dc:format"):
+        for key in ("dc:title", "dc:creator", "local:project", "acme:code", "dc:format"):
             with self.subTest(key=key):
                 self.assertEqual(imprint.value_choices(key), [])
 
@@ -378,13 +378,13 @@ class CrudTests(Base):
                 self.assertEqual(got.get("dc:title"), ["Updated title"])
                 self.assertEqual(got.get("dc:creator"), ["Jane Doe", "Bob Roe", "Third Author"])
 
-                self.assertEqual(got.delete("imprint:project"), 1)     # delete
+                self.assertEqual(got.delete("local:project"), 1)     # delete
                 got.delete("qudt:hasUnit", ("column", "air_temp"))
                 imprint.write(path, got)
                 got = imprint.read(path)
-                self.assertEqual(got.get("imprint:project"), [])
+                self.assertEqual(got.get("local:project"), [])
                 self.assertEqual(got.get("qudt:hasUnit", ("column", "air_temp")), [])
-                self.assertEqual(got.get("imprint:long"), ["x" * 5000])
+                self.assertEqual(got.get("local:long"), ["x" * 5000])
 
                 got.clear()                                      # delete everything
                 imprint.write(path, got)
@@ -860,24 +860,24 @@ class LegacyNameTests(Base):
                               zipfile.ZipFile(path).read("docProps/custom.xml"))
                 md = imprint.read(path)
                 self.assertEqual(md.get("dc:title"), ["Legacy title"])
-                self.assertEqual(md.get("imprint:project"), ["Apollo"])
+                self.assertEqual(md.get("local:project"), ["Apollo"])
                 self.assertEqual(md.get("qudt:hasUnit", ("column", "air_temp")), ["unit:DEG_C"])
-                self.assertEqual(md.get("imprint:note", ("column", "air_temp")),
+                self.assertEqual(md.get("local:note", ("column", "air_temp")),
                                  ["scoped default-namespace key"])
                 self.assertFalse([e for e in md.entries if e.key.startswith("fm" + ":")])
                 self.assertNotIn("fm", md.prefixes)
-                self.assertEqual(md.prefixes["imprint"], "urn:imprint:1.0/")
+                self.assertEqual(md.prefixes["local"], "urn:imprint:local/")
 
     def test_old_files_are_upgraded_on_save(self):
         for name in self.FILES:
             with self.subTest(file=name):
                 path = self.copy(name)
                 md = imprint.read(path)
-                md.set("imprint:project", ["Artemis"])
+                md.set("local:project", ["Artemis"])
                 imprint.write(path, md)
                 again = imprint.read(path)
                 self.assertEqual(again, md)
-                self.assertEqual(again.get("imprint:project"), ["Artemis"])
+                self.assertEqual(again.get("local:project"), ["Artemis"])
                 if name.endswith(".docx"):
                     with zipfile.ZipFile(path) as z:
                         stored = z.read("docProps/custom.xml")
@@ -887,6 +887,101 @@ class LegacyNameTests(Base):
                 stored = stored.replace(b"written by " + self.OLD, b"")   # a value, not a marker
                 self.assertNotIn(self.OLD, stored)
                 self.assertIn(b"imprint", stored)
+
+
+def stored_text(path):
+    """Everything a file holds: its bytes, and for a package those of its members."""
+    data = rb(path)
+    if path.endswith(".zip") or not zipfile.is_zipfile(path):
+        return data
+    with zipfile.ZipFile(path) as package:
+        return b"".join(package.read(name) for name in package.namelist())
+
+
+class FormerBareKeyTests(Base):
+    """A key typed without a prefix used to be stored in imprint's own
+    namespace.  Such files, written by version 1.2.0 as it was then, must
+    keep working."""
+
+    OLD, NEW = b"imprint:project", b"local:project"
+    FILES = ["former_sample.csv", "former_sample.md", "former_sample.py", "former_sample.xml",
+             "former_sample.png", "former_sample.jpg", "former_sample.pdf", "former_sample.mp3",
+             "former_sample.flac", "former_sample.zip", "former_sample.docx",
+             "former_sample.odt", "former_sample.ipynb", "former_sample.epub"]
+    SCOPED = ["former_sample.csv", "former_sample.png", "former_sample.docx",
+              "former_sample.epub"]
+
+    def test_old_files_read_with_the_key_under_local(self):
+        for name in self.FILES:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                self.assertIn(self.OLD, stored_text(path))
+                md = imprint.read(path)
+                self.assertEqual(md.get("local:project"), ["Apollo"])
+                self.assertEqual(md.prefixes["local"], "urn:imprint:local/")
+                self.assertNotIn("imprint", md.prefixes)
+                self.assertFalse([e.key for e in md.entries if e.key.startswith("imprint:")])
+
+    def test_old_scoped_keys_read_under_local(self):
+        for name in self.SCOPED:
+            with self.subTest(file=name):
+                md = imprint.read(self.copy(name))
+                self.assertEqual(md.get("local:note", ("column", "air_temp")), ["checked"])
+
+    def test_old_files_are_brought_up_to_date_on_save(self):
+        for name in self.FILES:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                md = imprint.read(path)
+                md.set("dc:source", ["the archive"])
+                imprint.write(path, md)
+                again = imprint.read(path)
+                self.assertEqual(again, md)
+                self.assertEqual(again.get("local:project"), ["Apollo"])
+                stored = stored_text(path)
+                self.assertNotIn(self.OLD, stored)
+                self.assertIn(self.NEW, stored)
+
+    def test_the_old_spelling_of_a_key_means_the_same_key(self):
+        path = self.copy("former_sample.csv")
+        self.assertEqual(self.run_cli("get", path, "imprint:project"), (0, "Apollo\n", ""))
+        self.assertEqual(self.run_cli("set", path, "imprint:project=Artemis"), (0, "", ""))
+        md = imprint.read(path)
+        self.assertEqual(md.get("local:project"), ["Artemis"])
+        self.assertEqual(md.get("imprint:project"), ["Artemis"])
+        self.assertEqual(md.delete("imprint:project"), 1)
+        self.assertEqual(md.get("local:project"), [])
+
+    def test_an_object_holding_the_old_spelling_is_written_in_the_new(self):
+        path = self.copy("sample.csv")
+        md = Metadata()
+        md.entries.append(imprint.Entry(None, "imprint:project", "Apollo"))
+        imprint.write(path, md)
+        self.assertEqual(imprint.read(path).get("local:project"), ["Apollo"])
+        self.assertNotIn(self.OLD, rb(path))
+
+    def test_imprints_own_terms_stay_where_they_are(self):
+        for term in ("scoped", "part", "partType", "partName"):
+            with self.subTest(term=term):
+                md = Metadata()
+                md.set("imprint:" + term, ["x"])
+                self.assertEqual([e.key for e in md.migrate_legacy().entries],
+                                 ["imprint:" + term])
+        path = self.copy("sample.png")
+        md = imprint.read(path)
+        md.set("qudt:hasUnit", ["unit:M"], ("column", "depth"))
+        imprint.write(path, md)
+        self.assertIn(b'xmlns:imprint="urn:imprint:1.0/"', rb(path))
+        self.assertIn(b"<imprint:scoped>", rb(path))
+
+    def test_a_file_that_gives_either_prefix_a_namespace_of_its_own_is_left_alone(self):
+        for prefix in ("imprint", "local"):
+            with self.subTest(prefix=prefix):
+                md = Metadata()
+                md.declare_prefix(prefix, "http://example.org/theirs#")
+                md.set("imprint:mark", ["theirs"])
+                self.assertEqual([e.key for e in md.migrate_legacy().entries], ["imprint:mark"])
+                self.assertEqual(md.prefixes[prefix], "http://example.org/theirs#")
 
 
 class SafetyTests(Base):
@@ -928,7 +1023,7 @@ class SafetyTests(Base):
     def test_jpeg_has_no_size_limit(self):
         path = self.copy("sample.jpg")
         md = Metadata()
-        md.set("imprint:big", ["y" * 70000])
+        md.set("local:big", ["y" * 70000])
         imprint.write(path, md)
         self.assertEqual(imprint.read(path), md)
 
@@ -937,11 +1032,11 @@ class SafetyTests(Base):
             path = self.copy(name)
             for i in range(12):
                 md = imprint.read(path)
-                md.set("imprint:counter", [str(i)])
+                md.set("local:counter", [str(i)])
                 md.set("dc:title", ["Revision %d" % i])
                 imprint.write(path, md)
             md = imprint.read(path)
-            self.assertEqual(md.get("imprint:counter"), ["11"])
+            self.assertEqual(md.get("local:counter"), ["11"])
             self.assertEqual(md.get("dc:title"), ["Revision 11"])
 
     def test_backup_option(self):
@@ -961,9 +1056,9 @@ class PdfCompactTests(Base):
     PDFS = ("sample.pdf", "sample_xrefstream.pdf", "sample_with_xmp.pdf")
     # Each command that writes, as typed after the file to change.
     WRITING = (
-        ("set", ["imprint:n=1"]),
-        ("add", ["imprint:seed=again"]),
-        ("delete", ["imprint:seed"]),
+        ("set", ["local:n=1"]),
+        ("add", ["local:seed=again"]),
+        ("delete", ["local:seed"]),
         ("clear", []),
         ("prefix", ["ex=http://example.org/ns#"]),
         ("apply", ["--template", "TEMPLATE", "--no-default"]),
@@ -972,7 +1067,7 @@ class PdfCompactTests(Base):
     def edit(self, path, value, compact=True):
         """Give the file one more metadata change."""
         md = imprint.read(path)
-        md.set("imprint:seed", [value])
+        md.set("local:seed", [value])
         md.set("dc:title", ["Title " + value])
         imprint.write(path, md, compact=compact)
 
@@ -1037,7 +1132,7 @@ class PdfCompactTests(Base):
                 self.assertEqual(os.path.getsize(path), once)
                 self.assertEqual(self.updates(path), self.updates(os.path.join(FIXTURES, name)) + 1)
                 self.assertTrue(rb(path).startswith(rb(os.path.join(FIXTURES, name))))
-                self.assertEqual(imprint.read(path).get("imprint:seed"), ["11"])
+                self.assertEqual(imprint.read(path).get("local:seed"), ["11"])
 
     def test_without_compacting_every_edit_stays_in_the_file(self):
         for name in self.PDFS:
@@ -1045,19 +1140,19 @@ class PdfCompactTests(Base):
                 path = self.grown(name, edits=12)
                 self.assertEqual(self.updates(path), self.updates(os.path.join(FIXTURES, name)) + 12)
                 self.assertIn(b"Title 03", rb(path))
-                self.assertEqual(imprint.read(path).get("imprint:seed"), ["11"])
+                self.assertEqual(imprint.read(path).get("local:seed"), ["11"])
 
     def test_a_deleted_value_is_gone_from_the_file(self):
         for compact, found in ((True, False), (False, True)):
             with self.subTest(compact=compact):
                 path = self.copy("sample.pdf")
                 md = imprint.read(path)
-                md.set("imprint:secret", ["XYZZY-4711"])
+                md.set("local:secret", ["XYZZY-4711"])
                 imprint.write(path, md, compact=compact)
-                md.delete("imprint:secret")
+                md.delete("local:secret")
                 imprint.write(path, md, compact=compact)
                 self.assertEqual(b"XYZZY-4711" in rb(path), found)
-                self.assertEqual(imprint.read(path).get("imprint:secret"), [])
+                self.assertEqual(imprint.read(path).get("local:secret"), [])
 
     def test_compact_shrinks_a_grown_file_and_keeps_its_metadata(self):
         for name in self.PDFS:
@@ -1140,7 +1235,7 @@ class PdfCompactTests(Base):
                     self.edit(path, value)
                 self.assertTrue(rb(path).startswith(kept))
                 self.assertEqual(self.updates(path), self.updates(os.path.join(FIXTURES, "sample.pdf")) + 3)
-                self.assertEqual(imprint.read(path).get("imprint:seed"), ["03"])
+                self.assertEqual(imprint.read(path).get("local:seed"), ["03"])
                 self.assertFalse(imprint.compact(path))
 
     def test_an_update_that_frees_an_object_is_kept(self):
@@ -1214,7 +1309,7 @@ class PdfCompactTests(Base):
         self.edit(path, "01")
         self.edit(path, "02")
         self.assertTrue(rb(path).startswith(kept))
-        self.assertEqual(imprint.read(path).get("imprint:seed"), ["02"])
+        self.assertEqual(imprint.read(path).get("local:seed"), ["02"])
 
     def test_a_signed_pdf_keeps_every_signed_byte(self):
         for name in SIGNED_PDFS:
@@ -1229,7 +1324,7 @@ class PdfCompactTests(Base):
                     self.edit(path, value)
                 self.assertTrue(rb(path).startswith(signed))
                 self.assertEqual(self.updates(path), self.updates(os.path.join(FIXTURES, name)) + 1)
-                self.assertEqual(imprint.read(path).get("imprint:seed"), ["02"])
+                self.assertEqual(imprint.read(path).get("local:seed"), ["02"])
                 self.assertNotIn(b"Title 00", rb(path))
             with self.subTest(file=name, then="edited without compacting, then compacted"):
                 path = self.grown(name)
@@ -1278,7 +1373,7 @@ class PdfCompactTests(Base):
         self.assertEqual((code, out, err), (0, "", ""))
         for path, name in ((grown, "sample.pdf"), (other, "sample_xrefstream.pdf")):
             self.assertEqual(self.updates(path), self.updates(os.path.join(FIXTURES, name)) + 1)
-            self.assertEqual(imprint.read(path).get("imprint:seed"), ["02"])
+            self.assertEqual(imprint.read(path).get("local:seed"), ["02"])
         self.assertEqual(sha(text), before)
         self.assertFalse(os.path.exists(grown + ".bak"))
 
@@ -1383,10 +1478,10 @@ class PdfCompactTests(Base):
                 path = self.grown("sample.pdf", edits=2)
                 editor = gui.MetadataEditor()
                 editor.load(path)
-                editor.add("imprint:project", "Artemis")
+                editor.add("local:project", "Artemis")
                 editor.save()
                 self.assertEqual(self.updates(path), held)
-                self.assertEqual(imprint.read(path).get("imprint:project"), ["Artemis"])
+                self.assertEqual(imprint.read(path).get("local:project"), ["Artemis"])
 
     def test_compact_is_part_of_the_api(self):
         self.assertIn("compact", imprint.__all__)
@@ -1416,7 +1511,8 @@ class XmpPrefixTests(unittest.TestCase):
 
     def test_known_namespaces_read_under_their_usual_prefixes(self):
         md = xmp.read_packet(self.REWRITTEN)
-        self.assertEqual(md.get("imprint:project"), ["Artemis"])
+        self.assertEqual([entry.key for entry in md.entries if entry.value == "Artemis"],
+                         ["imprint:project"])
         self.assertEqual(md.get("dcterms:source"), ["the archive"])
         self.assertEqual(md.get("dc:title"), ["A title"])
         self.assertEqual(md.get("qudt:hasUnit", ("column", "depth")), ["unit:M"])
@@ -1425,16 +1521,18 @@ class XmpPrefixTests(unittest.TestCase):
         self.assertFalse([entry.key for entry in md.entries if entry.key.startswith("ns")])
 
     def test_such_a_packet_can_be_changed(self):
-        md = xmp.read_packet(self.REWRITTEN)
-        md.set("imprint:project", ["Apollo"])
+        md = xmp.read_packet(self.REWRITTEN).migrate_legacy()
+        md.set("local:project", ["Apollo"])
         md.add("dcterms:source", "the library")
-        md.set("imprint:reviewed", ["yes"])
+        md.set("local:reviewed", ["yes"])
         packet = xmp.update_packet(self.REWRITTEN, md)
         again = xmp.read_packet(packet)
         self.assertEqual(again, md)
-        self.assertEqual(again.get("imprint:project"), ["Apollo"])
+        self.assertEqual(again.get("local:project"), ["Apollo"])
         self.assertEqual(again.get("dcterms:source"), ["the archive", "the library"])
         self.assertIn(b'xmlns:imprint="urn:imprint:1.0/"', packet)
+        self.assertIn(b'xmlns:local="urn:imprint:local/"', packet)
+        self.assertNotIn(b"imprint:project", packet)
         self.assertNotIn(b"ns0", packet)
         self.assertNotIn(b"Artemis", packet)
 
@@ -1449,7 +1547,7 @@ class XmpPrefixTests(unittest.TestCase):
                                         b'xmlns:xmp="http://ns.adobe.com/xap/1.0/" '
                                         b'xmlns:imprint="http://example.org/theirs#" '
                                         b'imprint:mark="theirs"')
-        md = xmp.read_packet(packet)
+        md = xmp.read_packet(packet).migrate_legacy()
         self.assertEqual(md.get("imprint:mark"), ["theirs"])
         self.assertEqual(md.get("ns0:project"), ["Artemis"])
         self.assertEqual(md.prefixes["imprint"], "http://example.org/theirs#")
@@ -1471,7 +1569,7 @@ class JpegExtendedTests(Base):
         md = self.fill(path)
         md.set(self.BIG, ["café ☃ <&> " * 20000])
         for number in range(40):
-            md.set("imprint:k%d" % number, ["value %d " % number * 300])
+            md.set("local:k%d" % number, ["value %d " % number * 300])
         imprint.write(path, md)
         return path, md
 
@@ -1571,7 +1669,7 @@ class JpegExtendedTests(Base):
         whole = b"".join(piece for _, _, _, piece in self.pieces(data))
         self.assertIn(b"<dc:description>", whole)
         self.assertNotIn(b"<dc:description>", standard)
-        for small in (b"<dc:title>", b"<imprint:project>", b"<dc:creator>", b"<imprint:scoped>"):
+        for small in (b"<dc:title>", b"<local:project>", b"<dc:creator>", b"<imprint:scoped>"):
             self.assertIn(small, standard)
             self.assertNotIn(small, whole)
 
@@ -1591,7 +1689,7 @@ class JpegExtendedTests(Base):
         path, md = self.large()
         md.set(self.BIG, ["Line one\nLine two\n\twith a tab and <xml> & \"quotes\" = signs"])
         for number in range(40):
-            md.delete("imprint:k%d" % number)
+            md.delete("local:k%d" % number)
         imprint.write(path, md)
         self.assertEqual(self.pieces(rb(path)), [])
         self.assertNotIn(b"xmpNote", rb(path))
@@ -1649,11 +1747,11 @@ class JpegExtendedTests(Base):
                 md = imprint.read(path)
                 self.assertEqual(md.notes, [self.NOTE])
                 self.assertEqual(md.get("dc:title"), TRICKY[0][1])
-                self.assertEqual(md.get("imprint:project"), ["Apollo"])
+                self.assertEqual(md.get("local:project"), ["Apollo"])
                 self.assertNotIn("HasExtendedXMP", " ".join(e.key for e in md.entries))
                 code, out, err = self.run_cli("list", path)
                 self.assertEqual(code, 0)
-                self.assertIn("imprint:project", out)
+                self.assertIn("local:project", out)
                 self.assertEqual(err, "imprint: %s: %s\n" % (path, self.NOTE))
 
     def test_matching_segments_are_read_beside_strays(self):
@@ -1700,7 +1798,7 @@ class JpegExtendedTests(Base):
         before = imprint.read(path)
         self.assertEqual(self.run_cli("set", path, "project=Apollo")[0], 0)
         after = imprint.read(path)
-        self.assertEqual(after.get("imprint:project"), ["Apollo"])
+        self.assertEqual(after.get("local:project"), ["Apollo"])
         self.assertEqual(after.get("dc:description"), before.get("dc:description"))
         self.assertGreater(len(self.pieces(rb(path))), 0)
         self.assertEqual(self.run_cli("delete", path, "dc:description")[0], 0)
@@ -2866,13 +2964,13 @@ class OdfTests(Base):
         path = self.copy("sample.ods")
         self.fill(path)
         named = self.user_defined(path)
-        self.assertEqual(named["imprint:project"], "Apollo")
-        self.assertEqual(named["imprint:empty"], "")
+        self.assertEqual(named["local:project"], "Apollo")
+        self.assertEqual(named["local:empty"], "")
         self.assertEqual(named["column[air_temp].qudt:hasUnit"], "unit:DEG_C")
         self.assertEqual(named["@prefix ex"], "http://example.org/ns#")
         kinds = {element.get("{%s}name" % odf_mod.META): element.get("{%s}value-type" % odf_mod.META)
                  for element in self.fields(path).findall("{%s}user-defined" % odf_mod.META)}
-        self.assertEqual((kinds["imprint:project"], kinds["@prefix ex"]), ("string", "string"))
+        self.assertEqual((kinds["local:project"], kinds["@prefix ex"]), ("string", "string"))
 
     FOREIGN = ('<meta:initial-creator>Ann Author</meta:initial-creator>'
                '<dc:creator>Ed Editor</dc:creator>'
@@ -3102,7 +3200,7 @@ class RiffMediaTests(Base):
         further = b"RIFF" + struct.pack("<I", 12) + b"AVIX" + b"JUNK" + struct.pack("<I", 0)
         wb(path, rb(path) + further)
         data = rb(path)
-        self.assertEqual(imprint.read(path).get("imprint:project"), ["Apollo"])
+        self.assertEqual(imprint.read(path).get("local:project"), ["Apollo"])
         code, out, err = self.run_cli("set", path, "title=x")
         self.assertEqual((code, out), (2, ""))
         self.assertEqual(err, "imprint: AVI in more than one RIFF part cannot be changed\n")
@@ -3319,10 +3417,10 @@ class VorbisCommentTests(unittest.TestCase):
         first = vorbiscomment.updated([b"ALBUM=Samples"], self.metadata())
         moved = [first[-1]] + first[:-1]
         md = vorbiscomment.read_comments(moved)
-        md.set("imprint:station", ["R-17"])
+        md.set("local:station", ["R-17"])
         after = vorbiscomment.updated(moved, md)
         self.assertEqual(after[1:], moved[1:])
-        self.assertTrue(after[0].endswith(b"\nimprint:station = R-17"))
+        self.assertTrue(after[0].endswith(b"\nlocal:station = R-17"))
 
     def test_a_header_is_built_and_parsed(self):
         comments = [b"TITLE=caf\xc3\xa9", b"", b"no equals sign"]
@@ -3391,12 +3489,12 @@ class FlacTests(Base):
                          [("dc:title", "Tone"), ("dc:creator", "flac")])
         imprint.write(path, md)
         self.assertEqual(rb(path), original)
-        md.set("imprint:station", ["R-17"])
+        md.set("local:station", ["R-17"])
         md.set("dc:title", ["Reef survey"])
         imprint.write(path, md)
         self.assertEqual(self.comments(path)[1],
                          [b"TITLE=Reef survey", b"artist=flac", b"ALBUM=Samples", b"DATE=2026",
-                          b"IMPRINT=@prefix imprint = urn:imprint:1.0/\nimprint:station = R-17"])
+                          b"IMPRINT=@prefix local = urn:imprint:local/\nlocal:station = R-17"])
         imprint.write(path, Metadata())
         self.assertEqual(self.comments(path)[1], [b"ALBUM=Samples", b"DATE=2026"])
 
@@ -3423,7 +3521,7 @@ class FlacTests(Base):
         path = self.copy("sample.flac")
         original = rb(path)
         md = imprint.read(path)
-        md.set("imprint:long", ["x" * (1 << 24)])
+        md.set("local:long", ["x" * (1 << 24)])
         with self.assertRaises(ImprintError) as caught:
             imprint.write(path, md)
         self.assertIn("too large for a FLAC file", str(caught.exception))
@@ -3471,7 +3569,7 @@ class OggTests(Base):
                 original = rb(path)
                 before = ogg_mod.Stream(original)
                 md = imprint.read(path)
-                md.set("imprint:long", ["y" * 200000])
+                md.set("local:long", ["y" * 200000])
                 imprint.write(path, md)
                 after = ogg_mod.Stream(rb(path))
                 self.assertGreater(len(after.header_pages), len(before.header_pages) + 2)
@@ -3481,7 +3579,7 @@ class OggTests(Base):
                 pages = self.assert_sound_pages(path)
                 self.assertEqual(pages[1].flags & 0x01, 0)
                 self.assertEqual(pages[2].flags & 0x01, 0x01)
-                self.assertEqual(imprint.read(path).get("imprint:long"), ["y" * 200000])
+                self.assertEqual(imprint.read(path).get("local:long"), ["y" * 200000])
                 imprint.write(path, Metadata())
                 self.assertEqual(rb(path), original)
 
@@ -3493,13 +3591,13 @@ class OggTests(Base):
                          [("dc:title", "Tone"), ("dc:creator", "oggenc")])
         imprint.write(path, md)
         self.assertEqual(rb(path), original)
-        md.set("imprint:station", ["R-17"])
+        md.set("local:station", ["R-17"])
         imprint.write(path, md)
         comments = ogg_mod.Stream(rb(path)).comments()[1]
         self.assertEqual(comments[-1],
-                         b"IMPRINT=@prefix imprint = urn:imprint:1.0/\nimprint:station = R-17")
+                         b"IMPRINT=@prefix local = urn:imprint:local/\nlocal:station = R-17")
         self.assertEqual(comments[:-1], ogg_mod.Stream(original).comments()[1])
-        md.delete("imprint:station")
+        md.delete("local:station")
         imprint.write(path, md)
         self.assertEqual(rb(path), original)
 
@@ -3674,7 +3772,7 @@ class EpubTests(Base):
                 got = imprint.read(path)
                 self.assertEqual(got, md)
                 self.assertEqual(got.get("dc:subject"), ["sales", "finance", "north-west"])
-                self.assertEqual(got.get("imprint:padded"), ["  leading and trailing spaces  "])
+                self.assertEqual(got.get("local:padded"), ["  leading and trailing spaces  "])
                 self.assertEqual(got.get("qudt:hasUnit", ("column", "air_temp")), ["unit:DEG_C"])
                 self.assertEqual(got.prefixes.get("ex"), "http://example.org/ns#")
                 before = rb(path)
@@ -3739,17 +3837,18 @@ class EpubTests(Base):
             ("rendition:layout", "reflowable"), ("shelf:mark", "B4")])
         self.assertEqual(md.prefixes["shelf"], "http://example.org/shelf/")
         self.assertEqual(md.prefixes["rendition"], "http://www.idpf.org/vocab/rendition/#")
-        md.set("imprint:station", ["R-17"])
+        md.set("local:station", ["R-17"])
         md.set("dc:subject", ["reefs", "sound"])
         md.set("qudt:hasUnit", ["unit:M"], ("column", "depth"))
         imprint.write(path, md)
         text = self.package(path)
-        self.assertIn('    <meta property="imprint:station">R-17</meta>\n'
+        self.assertIn('    <meta property="local:station">R-17</meta>\n'
                       "    <dc:subject>reefs</dc:subject>\n    <dc:subject>sound</dc:subject>\n"
                       '    <meta property="imprint:scoped">column[depth].qudt:hasUnit = unit:M'
                       "</meta>\n  </metadata>", text)
-        self.assertIn(' prefix="shelf: http://example.org/shelf/ imprint: urn:imprint:1.0/ '
-                      'qudt: http://qudt.org/schema/qudt/ unit: http://qudt.org/vocab/unit/">',
+        self.assertIn(' prefix="shelf: http://example.org/shelf/ local: urn:imprint:local/ '
+                      'qudt: http://qudt.org/schema/qudt/ unit: http://qudt.org/vocab/unit/ '
+                      'imprint: urn:imprint:1.0/">',
                       text)
         self.assertNotIn("rendition:", text.split("<metadata")[0])
 
@@ -3758,13 +3857,13 @@ class EpubTests(Base):
         md = imprint.read(path)
         self.assertEqual([entry.key for entry in md.entries],
                          ["dc:identifier", "dc:title", "dc:creator", "dc:language", "dc:date"])
-        md.set("imprint:station", ["R-17", "R-18"])
+        md.set("local:station", ["R-17", "R-18"])
         md.set("dc:description", ["Two lines\nand a \"quote\""], ("column", "depth"))
         imprint.write(path, md)
         text = self.package(path)
-        self.assertIn('    <meta name="@prefix imprint" content="urn:imprint:1.0/"/>\n'
-                      '    <meta name="imprint:station" content="R-17"/>\n'
-                      '    <meta name="imprint:station" content="R-18"/>\n'
+        self.assertIn('    <meta name="@prefix local" content="urn:imprint:local/"/>\n'
+                      '    <meta name="local:station" content="R-17"/>\n'
+                      '    <meta name="local:station" content="R-18"/>\n'
                       '    <meta name="column[depth].dc:description" '
                       'content="Two lines&#10;and a &quot;quote&quot;"/>\n  </metadata>', text)
         self.assertNotIn(" prefix=", text)
@@ -3857,7 +3956,7 @@ class EpubTests(Base):
                 self.assertEqual(err, "imprint: %s: an EPUB must keep dc:title\n" % path)
                 self.assertEqual(imprint.read(path).get("dc:title"), [])
                 # What is gone already is not objected to again.
-                self.assertEqual(self.run_cli("set", path, "imprint:station=R-17"), (0, "", ""))
+                self.assertEqual(self.run_cli("set", path, "local:station=R-17"), (0, "", ""))
                 code, out, err = self.run_cli("clear", path, "--force")
                 self.assertEqual((code, out), (0, ""))
                 self.assertEqual(err.splitlines(),
@@ -4007,15 +4106,15 @@ class ZipTests(Base):
         path = self.copy("sample.zip")
         md = imprint.read(path)
         md.set("dc:title", ["Reef caf\u00e9"])
-        md.set("imprint:station", ["R-17"])
+        md.set("local:station", ["R-17"])
         imprint.write(path, md)
         with zipfile.ZipFile(path) as archive:
             self.assertEqual(archive.comment.decode("utf-8"), (
                 "---imprint 1.0---\n"
                 "@prefix dc = http://purl.org/dc/elements/1.1/\n"
-                "@prefix imprint = urn:imprint:1.0/\n"
+                "@prefix local = urn:imprint:local/\n"
                 "dc:title = Reef caf\u00e9\n"
-                "imprint:station = R-17\n"
+                "local:station = R-17\n"
                 "---end---\n"))
 
     def test_a_comment_of_someone_else_is_kept(self):
@@ -4048,7 +4147,7 @@ class ZipTests(Base):
         path = self.copy("sample.zip")
         original = rb(path)
         md = imprint.read(path)
-        md.set("imprint:long", ["x" * 70000])
+        md.set("local:long", ["x" * 70000])
         with self.assertRaises(ImprintError) as caught:
             imprint.write(path, md)
         self.assertIn("too large for a ZIP comment", str(caught.exception))
@@ -4129,7 +4228,7 @@ class CliTests(Base):
                 code, _, err = self.run_cli(
                     "set", path, "title=CLI title", "author=Jane Doe", "owner=Finance",
                     "project=Apollo", "column[air_temp].qudt:hasUnit=unit:DEG_C",
-                    "imprint:formula=a=b+c")
+                    "local:formula=a=b+c")
                 self.assertEqual(code, 0, err)
                 code, _, _ = self.run_cli("add", path, "author=Bob Roe", "keywords=one",
                                           "keywords=two")
@@ -6710,7 +6809,7 @@ class LocalVocabularyTests(Base):
         editor = gui.MetadataEditor(config=self.config())
         editor.load(self.copy("sample.txt"))
         editor.add("wx:station", "KSEA")
-        editor.add("imprint:mine", "x")
+        editor.add("local:mine", "x")
         self.assertEqual(editor.md.prefixes["wx"], "http://example.org/weather/")
         headings = [heading for heading, _ in editor.sections()]
         self.assertEqual(headings[-2:], ["Weather team", "Your own keys"])
@@ -7398,7 +7497,7 @@ class KeyTests(Base):
             ("dc:zzzz", None),
             ("schema:name", None),
             ("acme:creater", None),
-            ("imprint:title", None),
+            ("local:title", None),
             ("", None),
         ]:
             with self.subTest(typed=typed):
@@ -7409,9 +7508,9 @@ class KeyTests(Base):
             ("dc:creater", "dc:creater is not a dc term; did you mean dc:creator?"),
             ("dc:zzzz", "dc:zzzz is not a dc term (to list them: imprint terms dc)"),
             ("contributer",
-             "contributer is stored as imprint:contributer; did you mean contributor?"),
+             "contributer is stored as local:contributer; did you mean contributor?"),
             ("column[a].coverage",
-             "column[a].coverage is stored as column[a].imprint:coverage; "
+             "column[a].coverage is stored as column[a].local:coverage; "
              "did you mean column[a].dc:coverage?"),
             ("qudt:hasUnits", "qudt:hasUnits: did you mean qudt:hasUnit?"),
             ("dc:creator", None),
@@ -7446,12 +7545,12 @@ class KeyTests(Base):
         self.assertEqual((code, out), (0, ""))
         self.assertEqual(err.splitlines(), [
             "imprint: note: dc:creater is not a dc term; did you mean dc:creator?",
-            "imprint: note: contributer is stored as imprint:contributer; "
+            "imprint: note: contributer is stored as local:contributer; "
             "did you mean contributor?",
         ])
         md = imprint.read(path)
         self.assertEqual(md.get("dc:creater"), ["Jane"])
-        self.assertEqual(md.get("imprint:contributer"), ["Bob"])
+        self.assertEqual(md.get("local:contributer"), ["Bob"])
         code, _, err = self.run_cli("add", path, "dc:creater=Bob", "dc:creater=Al")
         self.assertEqual(code, 0)
         self.assertEqual(len(err.splitlines()), 1)
@@ -7675,7 +7774,7 @@ class CheckTests(Base):
         md.set(self.UNIT, ["unit:DEG_C"], self.COLUMN)
         md.set(self.KIND, ["quantitykind:Temperature"], self.COLUMN)
         md.set("csvw:datatype", ["decimal"], self.COLUMN)
-        md.set("imprint:project", ["Apollo"])
+        md.set("local:project", ["Apollo"])
         imprint.write(path, md)
         return path
 
@@ -7719,7 +7818,7 @@ class CheckTests(Base):
             ("kind no unit names", [(self.UNIT, ["unit:PA"], None),
                                     (self.KIND, ["quantitykind:Pressure"], None)], []),
             ("keys and values nothing is known about",
-             [("imprint:project", ["Apollo"], None), ("ex:custom", ["x"], None),
+             [("local:project", ["Apollo"], None), ("ex:custom", ["x"], None),
               ("schema:name", ["x"], None), ("dc:title", ["Any text"], None),
               ("dc:type", ["dcmitype:Dataset"], None), ("csvw:datatype", ["decimal"], None),
               (self.UNIT, ["unit:DEG_C"], self.COLUMN),
@@ -7926,11 +8025,11 @@ class WindowLogicTests(Base):
         editor.add("project", "Apollo")
         self.assertTrue(editor.dirty)
         self.assertEqual(editor.title(), "*sample.csv - File metadata")
-        self.assertEqual(imprint.read(path).get("imprint:project"), [])
+        self.assertEqual(imprint.read(path).get("local:project"), [])
         editor.save()
         editor.load(path)
         self.assertFalse(editor.dirty)
-        self.assertEqual(imprint.read(path).get("imprint:project"), ["Apollo"])
+        self.assertEqual(imprint.read(path).get("local:project"), ["Apollo"])
 
     def test_add_accepts_aliases_and_scoped_keys(self):
         _, editor = self.open()
@@ -8027,10 +8126,10 @@ class WindowLogicTests(Base):
         path = self.copy("sample.csv")
         md = self.sample_metadata()
         md.set("dcterms:created", ["2026-01-01"])
-        md.set("imprint:project", ["Apollo"])
+        md.set("local:project", ["Apollo"])
         imprint.write(path, md)
         editor = gui.MetadataEditor(Template.from_lines("team", [
-            "dc:title", "dc:rights", "column[air_temp].csvw:datatype", "imprint:reviewed"]))
+            "dc:title", "dc:rights", "column[air_temp].csvw:datatype", "local:reviewed"]))
         self.assertEqual(editor.row_description("0"), "")
         editor.load(path)
         creator = ("Creator  An entity primarily responsible for making the resource.  "
@@ -8065,7 +8164,7 @@ class WindowLogicTests(Base):
             self.skipTest("Tkinter is not installed")
         path = self.copy("sample.csv")
         md = self.sample_metadata()
-        md.set("imprint:project", ["Apollo"])
+        md.set("local:project", ["Apollo"])
         imprint.write(path, md)
         try:
             app = gui_window.App(path, gui.StepTimer(False), load_template())
@@ -9200,7 +9299,7 @@ class WindowLogicTests(Base):
         self.assertIn("dc:publisher", keys[0])
         # What is stored comes before what is not set.
         self.assertEqual(keys[1], ["column[air_temp].qudt:hasUnit", "dcterms:license"])
-        self.assertEqual(keys[2:], [["dcterms:created"], ["imprint:project"]])
+        self.assertEqual(keys[2:], [["dcterms:created"], ["local:project"]])
         # Every row is under exactly one heading.
         rows = [row for _, found in sections for row in found]
         self.assertEqual(sorted(rows), sorted(
@@ -9445,7 +9544,7 @@ class IndependentParserTests(Base):
         path = self.copy(name)
         md = self.fill(path)
         md.set("dc:description", ["caf\u00e9 \u2603 <&> " * 20000])
-        md.set("imprint:notes", ["n" * 90000])
+        md.set("local:notes", ["n" * 90000])
         imprint.write(path, md)
         return path, md
 
@@ -9463,11 +9562,11 @@ class IndependentParserTests(Base):
                 tags = json.loads(self.exiftool("-j", "-G1", "-XMP:all", path))[0]
                 self.assertEqual(tags["XMP-dc:Description"], md.get("dc:description")[0])
                 # exiftool prints a long value of a tag it does not know only with -b.
-                self.assertEqual(self.exiftool("-b", "-XMP-imprint:Notes", path),
-                                 md.get("imprint:notes")[0])
+                self.assertEqual(self.exiftool("-b", "-XMP-local:Notes", path),
+                                 md.get("local:notes")[0])
                 self.assertEqual(tags["XMP-dc:Title"], md.get("dc:title")[0])
                 self.assertEqual(tags["XMP-dc:Creator"], md.get("dc:creator"))
-                self.assertEqual(tags["XMP-imprint:Project"], "Apollo")
+                self.assertEqual(tags["XMP-local:Project"], "Apollo")
                 # Whatever exiftool finds wrong with the image was there before.
                 verdict = ["-validate", "-warning", "-a", "-s3"]
                 self.assertEqual(self.exiftool(*verdict + [path]),
@@ -9485,7 +9584,7 @@ class IndependentParserTests(Base):
         self.assertIn(b"http://ns.adobe.com/xmp/extension/", rb(path))
         md = imprint.read(path)
         self.assertEqual(md.get("dc:source"), ["caf\u00e9 " * 40000])
-        self.assertEqual(md.get("imprint:project"), ["Apollo"])
+        self.assertEqual(md.get("local:project"), ["Apollo"])
         self.assertEqual(md.notes, [])
 
     def test_gif_with_exiftool(self):
@@ -9775,7 +9874,7 @@ class IndependentParserTests(Base):
                                   if key not in ours}, kept)
                 # A tagger that saves the file again keeps the packet.
                 after.save()
-                self.assertEqual(imprint.read(path).get("imprint:project"), ["Apollo"])
+                self.assertEqual(imprint.read(path).get("local:project"), ["Apollo"])
 
     def test_flac_with_flac_and_metaflac(self):
         if not shutil.which("flac") or not shutil.which("metaflac"):
@@ -9801,7 +9900,7 @@ class IndependentParserTests(Base):
                         "--set-tag=GENRE=Test", path], check=True)
         md = imprint.read(path)
         self.assertEqual(md.get("dc:title"), ["By metaflac"])
-        self.assertEqual(md.get("imprint:project"), ["Apollo"])
+        self.assertEqual(md.get("local:project"), ["Apollo"])
         md.set("dc:title", ["By imprint"])
         imprint.write(path, md)
         shown = subprocess.run(["metaflac", "--show-tag=TITLE", "--show-tag=GENRE", path],
@@ -9838,7 +9937,7 @@ class IndependentParserTests(Base):
                 after["genre"] = "Test"
                 after.save()
                 md = imprint.read(path)
-                self.assertEqual(md.get("imprint:project"), ["Apollo"])
+                self.assertEqual(md.get("local:project"), ["Apollo"])
                 self.assertEqual(md.get("qudt:hasUnit", ("column", "air_temp")), ["unit:DEG_C"])
 
     def ogginfo(self, path):
@@ -9857,7 +9956,7 @@ class IndependentParserTests(Base):
                     path = self.copy(name)
                     before = self.ogginfo(path)
                     md = self.fill(path)
-                    md.set("imprint:extra", [extra])
+                    md.set("local:extra", [extra])
                     imprint.write(path, md)
                     code, wrong, lines = self.ogginfo(path)
                     self.assertEqual((code, wrong), before[:2])
@@ -9877,7 +9976,7 @@ class IndependentParserTests(Base):
                     before = self.decoded(ffmpeg, path)
                     self.assertIn(b"\n0, ", before)
                     md = self.fill(path)
-                    md.set("imprint:extra", [extra])
+                    md.set("local:extra", [extra])
                     imprint.write(path, md)
                     self.assertEqual(self.decoded(ffmpeg, path), before)
 
@@ -9899,7 +9998,7 @@ class IndependentParserTests(Base):
                 after["genre"] = "Test"
                 after.save()
                 md = imprint.read(path)
-                self.assertEqual(md.get("imprint:project"), ["Apollo"])
+                self.assertEqual(md.get("local:project"), ["Apollo"])
                 self.assertEqual(md.get("qudt:hasUnit", ("column", "air_temp")), ["unit:DEG_C"])
 
     def test_ogg_tagged_by_vorbiscomment_is_read_and_changed(self):
@@ -9909,7 +10008,7 @@ class IndependentParserTests(Base):
         self.fill(path)
         subprocess.run(["vorbiscomment", "-a", "-t", "GENRE=Test", path], check=True)
         md = imprint.read(path)
-        self.assertEqual(md.get("imprint:project"), ["Apollo"])
+        self.assertEqual(md.get("local:project"), ["Apollo"])
         md.set("dc:title", ["By imprint"])
         imprint.write(path, md)
         listed = subprocess.run(["vorbiscomment", "-l", path], capture_output=True)
@@ -10056,7 +10155,7 @@ class IndependentParserTests(Base):
         self.assertEqual(after.cells, before.cells)
         # Saved again by nbformat, as Jupyter would, nothing is lost and nothing moves.
         nbformat.write(after, path)
-        self.assertEqual(imprint.read(path).get("imprint:long"), ["x" * 5000])
+        self.assertEqual(imprint.read(path).get("local:long"), ["x" * 5000])
         again = rb(path)
         self.fill(path)
         self.assertEqual(rb(path), again)
@@ -10112,7 +10211,7 @@ class IndependentParserTests(Base):
                                   (cleared, True)):
                 md = imprint.read(path)
                 md.set("dc:title", ["Title " + value])
-                md.set("imprint:project", [value])
+                md.set("local:project", [value])
                 imprint.write(path, md, compact=compact)
         imprint.compact(later)
         md = imprint.read(cleared)
@@ -10224,7 +10323,7 @@ class IndependentParserTests(Base):
         wb = openpyxl.load_workbook(path)
         self.assertEqual(wb.properties.title, TRICKY[0][1][0])
         props = {p.name: p.value for p in wb.custom_doc_props.props}
-        self.assertEqual(props["imprint:project"], "Apollo")
+        self.assertEqual(props["local:project"], "Apollo")
         self.assertEqual(props["column[air_temp].qudt:hasUnit"], "unit:DEG_C")
         self.assertEqual([[c.value for c in r] for r in wb.active.rows], [["a", "b"], [1, 2]])
 
@@ -10246,7 +10345,7 @@ class IndependentParserTests(Base):
                                  ["sales", "finance", "north-west"])
                 named = {element.getAttribute("name"): str(element)
                          for element in document.getElementsByType(meta.UserDefined)}
-                self.assertEqual(named["imprint:project"], "Apollo")
+                self.assertEqual(named["local:project"], "Apollo")
                 self.assertEqual(named["column[air_temp].qudt:hasUnit"], "unit:DEG_C")
                 self.assertEqual(dict(OdfTests.parts(self, path))["content.xml"], body)
 

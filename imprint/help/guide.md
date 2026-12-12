@@ -182,14 +182,20 @@ imprint: unknown prefix 'dcterm': did you mean dcterms:license? Otherwise declar
 | Units and what is being measured | QUDT, `qudt:`, `unit:`, `quantitykind:` | `qudt:hasUnit`, `unit:DEG_C` |
 | Anything of your own | No prefix, or your own prefix | `project`, `acme:assetId` |
 
-A name with no prefix that is not an alias is kept under imprint's own prefix,
+A name with no prefix that is not an alias is kept under the prefix `local`,
 so nothing is lost and nothing pretends to be a standard term:
 
 ```console
 $ imprint set report.docx project=Apollo
-$ imprint get report.docx imprint:project
+$ imprint get report.docx local:project
 Apollo
 ```
+
+`local` stands for `urn:imprint:local/`, a namespace for your own words and
+nobody else's. Earlier versions kept such a key as `imprint:project`, beside
+imprint's own terms. A file written by them is still read, the key is shown
+as `local:project`, and the file is brought up to date the next time it is
+written. Typing `imprint:project` means the same key.
 
 That is fine for notes to yourself. When a whole team uses the same terms,
 give them a prefix of your own. imprint knows the common prefixes already; one
@@ -554,7 +560,7 @@ dc:subject        finance
 cp:revision       1
 dcterms:created   2013-12-23T23:15:00Z
 dcterms:modified  2013-12-23T23:15:00Z
-imprint:project   Apollo
+local:project     Apollo
 
 Not set (template dublin-core):
   dc:publisher
@@ -988,7 +994,7 @@ saved with a password cannot be read.
 
 ```text
 prefix:name                      dc:title
-name                             an alias, or else imprint:name
+name                             an alias, or else local:name
 kind[part name].prefix:name      column[air_temp].qudt:hasUnit
 ```
 
@@ -1015,7 +1021,8 @@ kind[part name].prefix:name      column[air_temp].qudt:hasUnit
 | `source` | `dc:source` |
 | `date` | `dc:date` |
 
-Any other name without a prefix is stored as `imprint:name`.
+Any other name without a prefix is stored as `local:name`
+(`urn:imprint:local/`).
 
 ### Values
 

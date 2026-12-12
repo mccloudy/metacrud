@@ -175,7 +175,7 @@ Nothing is written until Save.
 
 Keys are `prefix:name`. Bare names work too: `title`, `author`, `summary`,
 `keywords`, `owner`, `rights` map to Dublin Core and XMP terms, and anything
-else goes in the default `imprint:` namespace.
+else goes under `local:`, a namespace for your own words.
 
 ## Standard fields and templates
 

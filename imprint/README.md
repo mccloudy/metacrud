@@ -252,7 +252,7 @@ step, with examples.
 |---|---|
 | `dc:title` | A key: prefix, colon, name |
 | `title`, `author`, `summary`, `keywords`, `owner`, `rights` | Aliases for common Dublin Core and XMP keys |
-| `project` | Any other bare name goes in the default namespace: `imprint:project` |
+| `project` | Any other bare name goes in the namespace for your own words: `local:project` (`urn:imprint:local/`) |
 | `column[air_temp].qudt:hasUnit` | A key about one named part of the file (here, a CSV column) |
 | the same key several times | Several values (`dc:creator`, `dc:subject`) |
 | `--split ,` with `keywords=sales,finance` | Several values typed as one (`set` and `add`); nothing is split without the option |
