@@ -17,34 +17,28 @@
 A notebook is a JSON document with a top-level 'metadata' object.  The
 notebook format gives it a 'title' and a list of 'authors', so dc:title and
 dc:creator are stored there, where other software looks for them.  Every
-other entry, with the prefix declarations, is in one 'imprint' member:
-
-    "imprint": {
-     "entries": {"dc:subject": ["sales", "finance"],
-                 "column[air_temp].qudt:hasUnit": ["unit:DEG_C"]},
-     "prefixes": {"dc": "http://purl.org/dc/elements/1.1/", ...}
-    }
+other entry, with the prefix declarations, is in one 'imprint' member, in
+either of the forms `jsonmember` describes: JSON-LD unless the notebook
+already has the plain one or the plain one is asked for.
 
 Only the text of the 'metadata' object is replaced, written in the file's
 own indentation; the cells and everything else stay byte for byte.
 """
 from __future__ import annotations
 
-import codecs
 import json
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
-from ..model import (Entry, Metadata, ImprintError, format_key, parse_key,
-                     prefixes_beside_native)
+from ..model import Entry, Metadata, ImprintError, prefixes_beside_native
 from ..registry import Handler, register
+from .jsonfile import decoded, members
+from .jsonmember import FORMS, JSON_LD, OURS, build_member, chosen_form, read_member
 
-TITLE, AUTHORS, OURS = "title", "authors", "imprint"
-NAME, ENTRIES, PREFIXES = "name", "entries", "prefixes"
+TITLE, AUTHORS, NAME = "title", "authors", "name"
 TITLE_KEY, CREATOR_KEY = "dc:title", "dc:creator"
 _NATIVE_PREFIX = "dc"
 _OLDEST_FORMAT = 4
-_SPACE = re.compile(r"[ \t\r\n]*")
 # A notebook as Jupyter writes it: a line break after the opening brace,
 # then the first member, indented.
 _LAYOUT = re.compile(r"\s*\{(\r?\n)([ \t]+)\"")
@@ -52,15 +46,6 @@ NOT_JSON = "notebook is not valid JSON"
 UNREADABLE = "notebook's imprint metadata cannot be read"
 
 Span = Tuple[int, int]
-
-
-def _text(data: bytes) -> Tuple[bytes, str]:
-    """A notebook file as (byte-order mark, text)."""
-    bom = codecs.BOM_UTF8 if data.startswith(codecs.BOM_UTF8) else b""
-    try:
-        return bom, data[len(bom):].decode("utf-8")
-    except UnicodeDecodeError:
-        raise ImprintError(NOT_JSON)
 
 
 def _metadata_of(text: str) -> Dict[str, Any]:
@@ -80,25 +65,10 @@ def _metadata_of(text: str) -> Dict[str, Any]:
     return notebook["metadata"]
 
 
-def _skip(text: str, pos: int) -> int:
-    """The position of the next character that is not white space."""
-    return _SPACE.match(text, pos).end()
-
-
 def metadata_span(text: str) -> Span:
     """Where the value of the top-level 'metadata' member is in a notebook's text."""
-    decoder = json.JSONDecoder()
-    spans: List[Span] = []
-    pos = _skip(text, text.index("{") + 1)
-    while text[pos] != "}":
-        key, pos = decoder.raw_decode(text, pos)
-        start = _skip(text, _skip(text, pos) + 1)
-        _, pos = decoder.raw_decode(text, start)
-        if key == "metadata":
-            spans.append((start, pos))
-        pos = _skip(text, pos)
-        if text[pos] == ",":
-            pos = _skip(text, pos + 1)
+    spans = [(member.value_start, member.value_end)
+             for member in members(text, text.index("{")) if member.name == "metadata"]
     if len(spans) != 1:
         raise ImprintError("notebook has more than one metadata object")
     return spans[0]
@@ -125,32 +95,14 @@ def _title(metadata: Dict[str, Any]) -> List[str]:
     return [metadata[TITLE]]
 
 
-def _is_text_map(value: Any) -> bool:
-    return isinstance(value, dict) and all(isinstance(item, str) for item in value.values())
-
-
-def _is_entries(value: Any) -> bool:
-    return isinstance(value, dict) and all(
-        isinstance(values, list) and all(isinstance(item, str) for item in values)
-        for values in value.values())
-
-
 def _our_entries(metadata: Dict[str, Any]) -> Tuple[List[Entry], Dict[str, str]]:
-    """The entries and prefixes in the 'imprint' member."""
+    """The entries and prefixes in the 'imprint' member, in either form."""
     if OURS not in metadata:
         return [], {}
-    ours = metadata[OURS]
-    if (not isinstance(ours, dict) or not _is_entries(ours.get(ENTRIES))
-            or not _is_text_map(ours.get(PREFIXES))):
+    try:
+        return read_member(metadata[OURS])
+    except ImprintError:
         raise ImprintError(UNREADABLE)
-    entries: List[Entry] = []
-    for full_key, values in ours[ENTRIES].items():
-        try:
-            scope, key = parse_key(full_key)
-        except ImprintError:
-            raise ImprintError(UNREADABLE)
-        entries.extend(Entry(scope, key, value) for value in values)
-    return entries, ours[PREFIXES]
 
 
 def _is_native(entry: Entry) -> bool:
@@ -171,19 +123,13 @@ def _authors(existing: List[Dict[str, Any]], names: List[str]) -> List[Dict[str,
     return authors
 
 
-def _our_member(md: Metadata) -> Optional[Dict[str, Any]]:
+def _our_member(md: Metadata, form: str) -> Optional[Dict[str, Any]]:
     """The 'imprint' member for md, or None when there is nothing to put in it."""
     others = [entry for entry in md.entries if not _is_native(entry)]
-    prefixes = prefixes_beside_native(md, others, _NATIVE_PREFIX)
-    if not others and not prefixes:
-        return None
-    entries: Dict[str, List[str]] = {}
-    for entry in others:
-        entries.setdefault(format_key(entry.scope, entry.key), []).append(entry.value)
-    return {PREFIXES: prefixes, ENTRIES: entries}
+    return build_member(others, prefixes_beside_native(md, others, _NATIVE_PREFIX), form)
 
 
-def _updated(metadata: Dict[str, Any], md: Metadata) -> Dict[str, Any]:
+def _updated(metadata: Dict[str, Any], md: Metadata, form: str) -> Dict[str, Any]:
     """The 'metadata' object holding md, its other members as they are."""
     existing = metadata.get(AUTHORS, [])
     _author_names(metadata)
@@ -192,7 +138,7 @@ def _updated(metadata: Dict[str, Any], md: Metadata) -> Dict[str, Any]:
         new[TITLE] = md.get(TITLE_KEY)[0]
     if md.get(CREATOR_KEY):
         new[AUTHORS] = _authors(existing, md.get(CREATOR_KEY))
-    ours = _our_member(md)
+    ours = _our_member(md, form)
     if ours is not None:
         new[OURS] = ours
     return new
@@ -215,9 +161,10 @@ class NotebookHandler(Handler):
     extensions = (".ipynb",)
     storage = "the notebook's metadata object"
     binary = False
+    forms = FORMS
 
     def read_bytes(self, data: bytes) -> Metadata:
-        metadata = _metadata_of(_text(data)[1])
+        metadata = _metadata_of(decoded(data, NOT_JSON)[1])
         md = Metadata()
         md.entries.extend(Entry(None, TITLE_KEY, title) for title in _title(metadata))
         md.entries.extend(Entry(None, CREATOR_KEY, name) for name in _author_names(metadata))
@@ -227,9 +174,13 @@ class NotebookHandler(Handler):
         return md
 
     def write_bytes(self, data: bytes, md: Metadata) -> bytes:
-        bom, text = _text(data)
+        return self.write_formed(data, md, JSON_LD, True)
+
+    def write_formed(self, data: bytes, md: Metadata, form: str, keep: bool) -> bytes:
+        bom, text = decoded(data, NOT_JSON)
         metadata = _metadata_of(text)
-        new = _updated(metadata, md)
+        _our_entries(metadata)
+        new = _updated(metadata, md, chosen_form(metadata.get(OURS), form, keep))
         if new == metadata:
             return data
         start, end = metadata_span(text)

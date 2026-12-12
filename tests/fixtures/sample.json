@@ -1,0 +1,6 @@
+{
+  "station": "A7",
+  "place": "café ☃",
+  "readings": [1.2, 1.4],
+  "nested": {"imprint": "not ours"}
+}

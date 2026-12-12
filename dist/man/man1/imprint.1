@@ -6,27 +6,27 @@ imprint \- embed metadata inside files that survives transfer
 .br
 \fBimprint get\fR FILE KEY
 .br
-\fBimprint set\fR [\-\-backup] [\-\-force] [\-\-compact] [\-\-no\-compact] [\-\-prefix NAME=IRI] [\-\-split TEXT] [\-\-no\-split] FILE KEY=VALUE ...
+\fBimprint set\fR [\-\-backup] [\-\-force] [\-\-compact] [\-\-no\-compact] [\-\-json\-form FORM] [\-\-prefix NAME=IRI] [\-\-split TEXT] [\-\-no\-split] FILE KEY=VALUE ...
 .br
-\fBimprint add\fR [\-\-backup] [\-\-force] [\-\-compact] [\-\-no\-compact] [\-\-prefix NAME=IRI] [\-\-split TEXT] [\-\-no\-split] FILE KEY=VALUE ...
+\fBimprint add\fR [\-\-backup] [\-\-force] [\-\-compact] [\-\-no\-compact] [\-\-json\-form FORM] [\-\-prefix NAME=IRI] [\-\-split TEXT] [\-\-no\-split] FILE KEY=VALUE ...
 .br
-\fBimprint delete\fR [\-\-backup] [\-\-force] [\-\-compact] [\-\-no\-compact] FILE KEY ...
+\fBimprint delete\fR [\-\-backup] [\-\-force] [\-\-compact] [\-\-no\-compact] [\-\-json\-form FORM] FILE KEY ...
 .br
-\fBimprint clear\fR [\-\-backup] [\-\-force] [\-\-compact] [\-\-no\-compact] FILE
+\fBimprint clear\fR [\-\-backup] [\-\-force] [\-\-compact] [\-\-no\-compact] [\-\-json\-form FORM] FILE
 .br
-\fBimprint column\fR [\-\-backup] [\-\-force] [\-\-compact] [\-\-no\-compact] FILE NAME [FIELD=VALUE ...]
+\fBimprint column\fR [\-\-backup] [\-\-force] [\-\-compact] [\-\-no\-compact] [\-\-json\-form FORM] FILE NAME [FIELD=VALUE ...]
 .br
 \fBimprint columns\fR [\-\-json] FILE
 .br
-\fBimprint prefix\fR [\-\-backup] [\-\-force] [\-\-compact] [\-\-no\-compact] [\-\-remove NAME] FILE [NAME=IRI ...]
+\fBimprint prefix\fR [\-\-backup] [\-\-force] [\-\-compact] [\-\-no\-compact] [\-\-json\-form FORM] [\-\-remove NAME] FILE [NAME=IRI ...]
 .br
-\fBimprint apply\fR [\-\-backup] [\-\-force] [\-\-compact] [\-\-no\-compact] [\-\-template NAME] [\-\-no\-default] FILE
+\fBimprint apply\fR [\-\-backup] [\-\-force] [\-\-compact] [\-\-no\-compact] [\-\-json\-form FORM] [\-\-template NAME] [\-\-no\-default] FILE
 .br
 \fBimprint check\fR [\-\-template NAME] [\-\-no\-default] [\-\-strict] FILE ...
 .br
 \fBimprint compact\fR [\-\-backup] FILE ...
 .br
-\fBimprint copy\fR [\-\-backup] [\-\-force] [\-\-compact] [\-\-no\-compact] SOURCE TARGET
+\fBimprint copy\fR [\-\-backup] [\-\-force] [\-\-compact] [\-\-no\-compact] [\-\-json\-form FORM] SOURCE TARGET
 .br
 \fBimprint export\fR [\-\-format turtle|json|lines] FILE
 .br
@@ -85,7 +85,7 @@ Also show the fields the file lacks of the default templates (the configured one
 Leave the default templates out and use only those named.
 .SS "imprint get FILE KEY"
 Print the value(s) of one key.
-.SS "imprint set [\-\-backup] [\-\-force] [\-\-compact] [\-\-no\-compact] [\-\-prefix NAME=IRI] [\-\-split TEXT] [\-\-no\-split] FILE KEY=VALUE ..."
+.SS "imprint set [\-\-backup] [\-\-force] [\-\-compact] [\-\-no\-compact] [\-\-json\-form FORM] [\-\-prefix NAME=IRI] [\-\-split TEXT] [\-\-no\-split] FILE KEY=VALUE ..."
 Create or replace keys.
 .PP
 .TP
@@ -101,6 +101,9 @@ Drop the earlier metadata updates of a PDF, whatever the configuration says.
 \fB\-\-no\-compact\fR
 Keep the earlier metadata updates of a PDF in the file.
 .TP
+\fB\-\-json\-form FORM\fR
+Write the metadata of a JSON file or notebook as json\-ld or plain, converting what is there.
+.TP
 \fB\-\-prefix NAME=IRI\fR
 Declare a namespace prefix first.
 .TP
@@ -109,7 +112,7 @@ Split each VALUE into several values at TEXT, so that \-\-split , stores keyword
 .TP
 \fB\-\-no\-split\fR
 Store each VALUE whole, whatever separator the configuration sets.
-.SS "imprint add [\-\-backup] [\-\-force] [\-\-compact] [\-\-no\-compact] [\-\-prefix NAME=IRI] [\-\-split TEXT] [\-\-no\-split] FILE KEY=VALUE ..."
+.SS "imprint add [\-\-backup] [\-\-force] [\-\-compact] [\-\-no\-compact] [\-\-json\-form FORM] [\-\-prefix NAME=IRI] [\-\-split TEXT] [\-\-no\-split] FILE KEY=VALUE ..."
 Append a further value to keys.
 .PP
 .TP
@@ -125,6 +128,9 @@ Drop the earlier metadata updates of a PDF, whatever the configuration says.
 \fB\-\-no\-compact\fR
 Keep the earlier metadata updates of a PDF in the file.
 .TP
+\fB\-\-json\-form FORM\fR
+Write the metadata of a JSON file or notebook as json\-ld or plain, converting what is there.
+.TP
 \fB\-\-prefix NAME=IRI\fR
 Declare a namespace prefix first.
 .TP
@@ -133,7 +139,7 @@ Split each VALUE into several values at TEXT, so that \-\-split , stores keyword
 .TP
 \fB\-\-no\-split\fR
 Store each VALUE whole, whatever separator the configuration sets.
-.SS "imprint delete [\-\-backup] [\-\-force] [\-\-compact] [\-\-no\-compact] FILE KEY ..."
+.SS "imprint delete [\-\-backup] [\-\-force] [\-\-compact] [\-\-no\-compact] [\-\-json\-form FORM] FILE KEY ..."
 Remove keys.
 Also typed as \fBimprint rm\fR.
 .PP
@@ -149,7 +155,10 @@ Drop the earlier metadata updates of a PDF, whatever the configuration says.
 .TP
 \fB\-\-no\-compact\fR
 Keep the earlier metadata updates of a PDF in the file.
-.SS "imprint clear [\-\-backup] [\-\-force] [\-\-compact] [\-\-no\-compact] FILE"
+.TP
+\fB\-\-json\-form FORM\fR
+Write the metadata of a JSON file or notebook as json\-ld or plain, converting what is there.
+.SS "imprint clear [\-\-backup] [\-\-force] [\-\-compact] [\-\-no\-compact] [\-\-json\-form FORM] FILE"
 Remove all metadata.
 .PP
 .TP
@@ -164,7 +173,10 @@ Drop the earlier metadata updates of a PDF, whatever the configuration says.
 .TP
 \fB\-\-no\-compact\fR
 Keep the earlier metadata updates of a PDF in the file.
-.SS "imprint column [\-\-backup] [\-\-force] [\-\-compact] [\-\-no\-compact] FILE NAME [FIELD=VALUE ...]"
+.TP
+\fB\-\-json\-form FORM\fR
+Write the metadata of a JSON file or notebook as json\-ld or plain, converting what is there.
+.SS "imprint column [\-\-backup] [\-\-force] [\-\-compact] [\-\-no\-compact] [\-\-json\-form FORM] FILE NAME [FIELD=VALUE ...]"
 Describe one column of a CSV or TSV table.
 .PP
 .TP
@@ -179,13 +191,16 @@ Drop the earlier metadata updates of a PDF, whatever the configuration says.
 .TP
 \fB\-\-no\-compact\fR
 Keep the earlier metadata updates of a PDF in the file.
+.TP
+\fB\-\-json\-form FORM\fR
+Write the metadata of a JSON file or notebook as json\-ld or plain, converting what is there.
 .SS "imprint columns [\-\-json] FILE"
 List the columns of a CSV or TSV table and their descriptions.
 .PP
 .TP
 \fB\-\-json\fR
 Output JSON.
-.SS "imprint prefix [\-\-backup] [\-\-force] [\-\-compact] [\-\-no\-compact] [\-\-remove NAME] FILE [NAME=IRI ...]"
+.SS "imprint prefix [\-\-backup] [\-\-force] [\-\-compact] [\-\-no\-compact] [\-\-json\-form FORM] [\-\-remove NAME] FILE [NAME=IRI ...]"
 List or declare namespace prefixes.
 .PP
 .TP
@@ -201,9 +216,12 @@ Drop the earlier metadata updates of a PDF, whatever the configuration says.
 \fB\-\-no\-compact\fR
 Keep the earlier metadata updates of a PDF in the file.
 .TP
+\fB\-\-json\-form FORM\fR
+Write the metadata of a JSON file or notebook as json\-ld or plain, converting what is there.
+.TP
 \fB\-\-remove NAME\fR
 Stop declaring a prefix that no key uses any more.
-.SS "imprint apply [\-\-backup] [\-\-force] [\-\-compact] [\-\-no\-compact] [\-\-template NAME] [\-\-no\-default] FILE"
+.SS "imprint apply [\-\-backup] [\-\-force] [\-\-compact] [\-\-no\-compact] [\-\-json\-form FORM] [\-\-template NAME] [\-\-no\-default] FILE"
 Write a template's suggested values for the fields a file lacks.
 .PP
 .TP
@@ -218,6 +236,9 @@ Drop the earlier metadata updates of a PDF, whatever the configuration says.
 .TP
 \fB\-\-no\-compact\fR
 Keep the earlier metadata updates of a PDF in the file.
+.TP
+\fB\-\-json\-form FORM\fR
+Write the metadata of a JSON file or notebook as json\-ld or plain, converting what is there.
 .TP
 \fB\-\-template NAME\fR
 A template to use besides the default ones (the configured ones, else dublin\-core): a template file or a name listed by 'imprint templates'; may be given several times.
@@ -242,7 +263,7 @@ Drop the earlier metadata updates kept in PDF files.
 .TP
 \fB\-\-backup\fR
 Keep each original as FILE.bak.
-.SS "imprint copy [\-\-backup] [\-\-force] [\-\-compact] [\-\-no\-compact] SOURCE TARGET"
+.SS "imprint copy [\-\-backup] [\-\-force] [\-\-compact] [\-\-no\-compact] [\-\-json\-form FORM] SOURCE TARGET"
 Copy metadata from one file to another.
 .PP
 .TP
@@ -257,6 +278,9 @@ Drop the earlier metadata updates of a PDF, whatever the configuration says.
 .TP
 \fB\-\-no\-compact\fR
 Keep the earlier metadata updates of a PDF in the file.
+.TP
+\fB\-\-json\-form FORM\fR
+Write the metadata of a JSON file or notebook as json\-ld or plain, converting what is there.
 .SS "imprint export [\-\-format turtle|json|lines] FILE"
 Convert metadata to Turtle, JSON or plain lines.
 .PP

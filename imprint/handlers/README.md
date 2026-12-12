@@ -23,7 +23,9 @@ how to change it without disturbing anything else.
 | `odf.py` | OpenDocument text, spreadsheet, presentation, drawing | `meta.xml` |
 | `epub.py` | EPUB books | The package file's `<metadata>`: Dublin Core elements, and `<meta>` elements for other keys; the identifier, title and language are not removed unless the write is forced |
 | `ziparchive.py` | ZIP archives | The archive comment: the same block of lines as in a text file, after any comment already there |
-| `notebook.py` | Jupyter notebooks | The notebook's `metadata` object: its own `title` and `authors`, and one `imprint` member |
+| `notebook.py` | Jupyter notebooks | The notebook's `metadata` object: its own `title` and `authors`, and one `imprint` member in either form |
+| `jsonfile.py` | JSON, JSON-LD | An `imprint` member of the top-level object, added last and laid out as the file is; nothing else in the file is serialized again |
+| `jsonmember.py` | (no format) | The two forms of that member: JSON-LD (the default) and plain |
 | `text.py` | TXT, CSV, source code, Markdown, MDX, reStructuredText, AsciiDoc, Org, HTML, CSS | Comment block at the top of the file |
 | `text.py` | XML, XHTML | The same block in a `<?imprint ... ?>` processing instruction |
 | `encoding.py` | (no format) | How a text file is encoded: byte-order mark, XML declaration |

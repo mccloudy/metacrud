@@ -78,6 +78,24 @@ nb.cells = [v4.new_markdown_cell("# Sample notebook\n\nWith unicode: café ☃",
 nbformat.validate(nb)
 nbformat.write(nb, p("sample.ipynb"))
 
+# JSON as different programs lay it out; written as bytes so nothing is translated.
+JSON_SAMPLES = {
+    "sample.json": '{\n  "station": "A7",\n  "place": "caf\u00e9 \u2603",\n'
+                   '  "readings": [1.2, 1.4],\n  "nested": {"imprint": "not ours"}\n}\n',
+    "sample_compact.json": '{"station":"A7","readings":[1.2,1.4],"nested":{"a":null}}',
+    "sample_crlf.json": '\ufeff{\r\n\t"station": "A7",\r\n\t"readings": [\r\n\t\t1.2,\r\n'
+                        '\t\t1.4\r\n\t]\r\n}\r\n',
+    "sample_empty.json": "{}\n",
+    "sample.jsonld": '{\n  "@context": {"schema": "https://schema.org/"},\n'
+                     '  "@id": "https://example.org/dataset/7",\n  "@type": "schema:Dataset",\n'
+                     '  "schema:name": "Station A7"\n}\n',
+    "sample_vocab.jsonld": '{\n  "@context": {"@vocab": "https://schema.org/"},\n'
+                           '  "@type": "Dataset",\n  "name": "Station A7"\n}\n',
+}
+for name, text in JSON_SAMPLES.items():
+    with open(p(name), "wb") as fh:
+        fh.write(text.encode("utf-8"))
+
 open(p("sample.csv"), "w", newline="").write("timestamp,air_temp,wind_speed,pressure\r\n2026-12-01T00:00:00Z,-3.2,4.1,1013.6\r\n2026-12-01T01:00:00Z,-3.9,3.7,1013.9\r\n")
 open(p("sample.txt"), "w").write("First line of the note.\nSecond line, with unicode: café ☃\n")
 print(sorted(os.listdir(HERE)))

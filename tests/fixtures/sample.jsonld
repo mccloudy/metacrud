@@ -1,0 +1,6 @@
+{
+  "@context": {"schema": "https://schema.org/"},
+  "@id": "https://example.org/dataset/7",
+  "@type": "schema:Dataset",
+  "schema:name": "Station A7"
+}

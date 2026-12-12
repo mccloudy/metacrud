@@ -24,7 +24,8 @@ the part is a description of its own, reached from the file's:
                   imprint:partType and imprint:partName
 
 This module is that mapping, both ways, for every form that can nest:
-Turtle, XMP.  It also says which values are links to terms and not text.
+Turtle, XMP, JSON-LD.  It also says which values are links to terms and not
+text.
 """
 from __future__ import annotations
 
