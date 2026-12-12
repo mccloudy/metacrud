@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""imprint - embed metadata inside files and survive transfer.
+"""imprint - embed metadata inside files that survives transfer.
 
 Public API:
     from imprint import read, write, handler_for, Metadata

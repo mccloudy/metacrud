@@ -36,7 +36,7 @@ from . import __version__
 from .guide import help_text
 
 MANUAL = "imprint manual"
-SUMMARY = "embed metadata inside files and survive transfer"
+SUMMARY = "embed metadata inside files that survives transfer"
 # File name, the help topic it is made from, and its one-line description.
 GUIDE_PAGES: Tuple[Tuple[str, str, str], ...] = (
     ("imprint-guide.7", "syntax", "the imprint guide: keys, prefixes, vocabularies, "

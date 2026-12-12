@@ -880,7 +880,7 @@ def _add_column_commands(sub) -> None:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="imprint",
-        description="Embed metadata inside files and survive transfer.",
+        description="Embed metadata inside files that survives transfer.",
     )
     p.add_argument("--version", action="version", version="imprint " + __version__)
     sub = p.add_subparsers(dest="command", metavar="COMMAND")

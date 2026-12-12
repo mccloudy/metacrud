@@ -1,6 +1,6 @@
 # imprint
 
-Embed metadata inside files and survive transfer. Each format uses its
+Embed metadata inside files that survives transfer. Each format uses its
 own standard slot (XMP in images and PDFs, document properties in Office
 files, a comment block in text, CSV, source code and Markdown), and one tool
 gives the same view of all of them.
