@@ -181,6 +181,7 @@ def write(path: str, md: Metadata, backup: bool = False, compact: bool = True,
     with open(path, "rb") as fh:
         data = fh.read()
     handler = handler_for(path, data)
+    md = md.copy().migrate_legacy()
     objections = handler.objections(data, md)
     if objections and not force:
         raise ImprintError("%s: %s" % (path, objections[0]))

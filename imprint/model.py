@@ -41,9 +41,18 @@ class ImprintError(Exception):
     """Any user-facing error raised by imprint."""
 
 
-# Default namespace for bare keys ("project" -> "imprint:project").
+# The namespace of the terms imprint itself defines.
 FM_PREFIX = "imprint"
 FM_NS = "urn:imprint:1.0/"
+
+# The names imprint defines there.  A key typed without a prefix used to be
+# stored in that namespace too, so any other name found in it is such a key.
+OWN_TERMS = frozenset(["scoped", "part", "partType", "partName"])
+
+# The namespace of keys typed without a prefix ("project" -> "local:project"):
+# a user's own words, kept apart from imprint's terms.
+LOCAL_PREFIX = "local"
+LOCAL_NS = "urn:imprint:local/"
 
 # Files written before the tool was renamed (it was called "filemeta") used this
 # namespace, the prefix "fm" and the block marker "---filemeta 1.0---".  They are
@@ -73,6 +82,7 @@ KNOWN_PREFIXES: Dict[str, str] = {
     "rdfs": "http://www.w3.org/2000/01/rdf-schema#",
     "xsd": "http://www.w3.org/2001/XMLSchema#",
     FM_PREFIX: FM_NS,
+    LOCAL_PREFIX: LOCAL_NS,
 }
 
 # Friendly names accepted on input.  Output always shows the prefixed key.
@@ -149,13 +159,23 @@ def _unesc_scope(name: str) -> str:
     return "".join(out)
 
 
+def current_key(key: str) -> str:
+    """The key as it is stored now: 'imprint:project', which is how a key
+    typed without a prefix used to be stored, is 'local:project'.  Any other
+    key, and a term of imprint's own, is returned as it is."""
+    prefix, colon, name = key.partition(":")
+    if colon and prefix == FM_PREFIX and name not in OWN_TERMS:
+        return "%s:%s" % (LOCAL_PREFIX, name)
+    return key
+
+
 def normalize_key(key: str) -> str:
-    """Resolve aliases and bare names: 'title' -> 'dc:title', 'project' -> 'imprint:project'."""
+    """Resolve aliases and bare names: 'title' -> 'dc:title', 'project' -> 'local:project'."""
     key = key.strip()
     if ":" not in key:
         if key.lower() in ALIASES:
             return ALIASES[key.lower()]
-        key = "%s:%s" % (FM_PREFIX, key)
+        key = "%s:%s" % (LOCAL_PREFIX, key)
     if not _KEY_RE.match(key):
         raise ImprintError(
             "invalid key %r: use prefix:name with letters, digits, '_', '-' or '.' "
@@ -300,13 +320,26 @@ class Metadata:
         if m and m.group(1) not in self.prefixes and self._offered_address(m.group(1)):
             self.prefixes[m.group(1)] = self._offered_address(m.group(1))
 
+    def _holds_former_bare_keys(self) -> bool:
+        """Whether a key under imprint's prefix that is not a term of
+        imprint's is one typed without a prefix: so it is unless the file
+        gives either prefix to a namespace of its own."""
+        return (self.prefixes.get(FM_PREFIX, FM_NS) == FM_NS
+                and self.prefixes.get(LOCAL_PREFIX, LOCAL_NS) == LOCAL_NS)
+
+    def _current(self, key: str) -> str:
+        """The key as it is stored now, for one given in the former way."""
+        return current_key(key) if self._holds_former_bare_keys() else key
+
     # -- CRUD ---------------------------------------------------------------
     def get(self, key: str, scope: Scope = None) -> List[str]:
+        key = self._current(key)
         return [e.value for e in self.entries if e.key == key and e.scope == scope]
 
     def set(self, key: str, values: Iterable[str], scope: Scope = None) -> None:
         """Replace every value of key (within scope) with the given values."""
         values = [str(v) for v in values]
+        key = self._current(key)
         if key in SINGLE_VALUED and len(values) > 1:
             raise ImprintError("%s holds a single value" % key)
         self.ensure_prefix(key)
@@ -335,6 +368,7 @@ class Metadata:
         self.set(key, existing + [value], scope)
 
     def delete(self, key: str, scope: Scope = None, value: Optional[str] = None) -> int:
+        key = self._current(key)
         before = len(self.entries)
         self.entries = [
             e for e in self.entries
@@ -402,7 +436,9 @@ class Metadata:
         return md
 
     def migrate_legacy(self) -> "Metadata":
-        """Rename keys from the pre-rename default namespace to the current one."""
+        """Rename keys stored in a former way to the current one: those of
+        the tool's former name, and those typed without a prefix, which were
+        kept in imprint's own namespace."""
         for prefix, iri in list(self.prefixes.items()):
             if iri != LEGACY_NS:
                 continue
@@ -414,6 +450,18 @@ class Metadata:
             ]
             del self.prefixes[prefix]
             self.prefixes[FM_PREFIX] = FM_NS
+        return self._migrate_bare_keys()
+
+    def _migrate_bare_keys(self) -> "Metadata":
+        """Move keys typed without a prefix out of imprint's namespace."""
+        if not self._holds_former_bare_keys():
+            return self
+        moved = [Entry(e.scope, current_key(e.key), e.value) for e in self.entries]
+        if moved != self.entries:
+            self.entries = moved
+            self.prefixes[LOCAL_PREFIX] = LOCAL_NS
+        if not any(e.key.startswith(FM_PREFIX + ":") for e in self.entries):
+            self.prefixes.pop(FM_PREFIX, None)
         return self
 
     def copy(self) -> "Metadata":

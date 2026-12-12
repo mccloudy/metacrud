@@ -43,8 +43,8 @@ import zipfile
 import xml.etree.ElementTree as ET
 from typing import Dict, List, Match, Optional, Tuple
 
-from ..model import (Metadata, Entry, ImprintError, KNOWN_PREFIXES, format_key, format_line,
-                     parse_key, parse_line)
+from ..model import (Metadata, Entry, ImprintError, FM_NS, FM_PREFIX, KNOWN_PREFIXES,
+                     format_key, format_line, parse_key, parse_line)
 from ..registry import Handler, register
 from .zippackage import rewritten
 
@@ -71,7 +71,9 @@ RESERVED = {
 _NATIVE_PREFIX = "dc"
 REQUIRED = ("dc:identifier", "dc:title", "dc:language")
 REQUIRED_FROM_3 = ("dcterms:modified",)
-SCOPED = "imprint:scoped"
+SCOPED = "%s:scoped" % FM_PREFIX
+# The prefix that property is under, which the package file has to declare.
+SCOPED_PREFIX = (FM_PREFIX, FM_NS)
 PREFIX_NAME = "@prefix "
 
 # The kinds of element that hold an entry.
@@ -322,6 +324,8 @@ class _Package:
         bare = _PREFIX_ATTRIBUTE.sub("", tag.group(0))
         rest = text[:tag.start()] + text[tag.end():]
         needed = _stored_prefixes(md, [entry for entry in md.entries if not _is_element(entry)])
+        if any(entry.scope for entry in md.entries):
+            needed.setdefault(*SCOPED_PREFIX)
         declare = {prefix: iri for prefix, iri in self.declared.items()
                    if prefix not in needed and _used(prefix, rest)}
         declare.update((prefix, iri) for prefix, iri in needed.items()

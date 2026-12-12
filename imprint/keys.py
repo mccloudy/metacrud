@@ -26,8 +26,8 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
 from .config import Config, load_config
-from .model import ALIASES, ImprintError, Metadata, SINGLE_VALUED, format_key, parse_key, \
-    split_scope
+from .model import ALIASES, ImprintError, LOCAL_PREFIX, Metadata, SINGLE_VALUED, \
+    format_key, parse_key, split_scope
 from .template import Template
 from .vocabulary import Term, Vocabulary, key_vocabularies, load_vocabulary, vocabulary_names
 
@@ -226,7 +226,7 @@ def near_miss_note(raw: str, config: Optional[Config] = None) -> Optional[str]:
         if suggestion is None:
             return None
         return ("%s is stored as %s; did you mean %s?"
-                % (raw.strip(), head + "imprint:" + rest, suggestion))
+                % (raw.strip(), head + LOCAL_PREFIX + ":" + rest, suggestion))
     if prefix in vocabularies and not vocabularies[prefix].is_key(name):
         return _not_a_term_note(raw.strip(), prefix, suggestion)
     if suggestion is None:
