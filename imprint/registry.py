@@ -67,6 +67,11 @@ class Handler:
         metadata as it is."""
         return data
 
+    def write_notes(self, old: bytes, new: bytes) -> List[str]:
+        """What the user is to be told about a write that turned old into
+        new, beyond the metadata asked for.  Never stored."""
+        return []
+
 
 # A script named by no known extension is handled as this one is: with '#' comments.
 _SCRIPT_EXTENSION = ".sh"
@@ -146,17 +151,19 @@ def read(path: str) -> Metadata:
     return handler_for(path, data).read(data)
 
 
-def write(path: str, md: Metadata, backup: bool = False, compact: bool = True) -> None:
+def write(path: str, md: Metadata, backup: bool = False, compact: bool = True) -> List[str]:
     """Rewrite path with md embedded.  Atomic: the original is replaced only on success.
 
     A format that keeps earlier metadata in the file (PDF) loses it here
-    unless compact is false.
+    unless compact is false.  Returns what the user is to be told about the
+    write, usually nothing.
     """
     with open(path, "rb") as fh:
         data = fh.read()
     handler = handler_for(path, data)
     new = handler.write_compact(data, md) if compact else handler.write_bytes(data, md)
     _replace(path, data, new, handler, md, backup)
+    return handler.write_notes(data, new)
 
 
 def compact(path: str, backup: bool = False) -> bool:

@@ -59,6 +59,7 @@ from imprint.cli import build_parser              # noqa: E402
 from imprint.handlers import png as png_mod, jpeg as jpeg_mod  # noqa: E402
 from imprint.handlers import pdf as pdf_mod      # noqa: E402
 from imprint.handlers import odf as odf_mod      # noqa: E402
+from imprint.handlers import gif as gif_mod      # noqa: E402
 from imprint.model import KNOWN_PREFIXES         # noqa: E402
 from imprint import completion, keys, manpage     # noqa: E402
 from imprint import rdfterms, values              # noqa: E402
@@ -67,6 +68,7 @@ from imprint.turtle import read_turtle            # noqa: E402
 import build                                      # noqa: E402
 
 ALL = ["sample.txt", "sample.csv", "sample.png", "sample.jpg", "sample_exif.jpg",
+       "sample.gif", "sample_animated.gif",
        "sample.pdf", "sample_xrefstream.pdf", "sample_with_xmp.pdf",
        "sample.docx", "sample.pptx", "sample.xlsx",
        "sample.odt", "sample.ods", "sample.odp"]
@@ -361,7 +363,7 @@ class CrudTests(Base):
     def test_clear_restores_original_bytes(self):
         """For formats where our slot is the only change, clearing gives back the exact original."""
         for name in ["sample.txt", "sample.csv", "sample.png", "sample.jpg",
-                     "sample_exif.jpg"] + TEXT_FAMILY:
+                     "sample_exif.jpg", "sample.gif", "sample_animated.gif"] + TEXT_FAMILY:
             with self.subTest(file=name):
                 path = self.copy(name)
                 original = sha(path)
@@ -733,7 +735,7 @@ class SafetyTests(Base):
             imprint.read(path)
 
     def test_truncated_files_refused(self):
-        for name in ("sample.png", "sample.jpg", "sample.docx", "sample.odt"):
+        for name in ("sample.png", "sample.jpg", "sample.gif", "sample.docx", "sample.odt"):
             path = self.copy(name)
             data = rb(path)
             # A JPEG cut inside its image data still has an intact header, which is
@@ -1578,6 +1580,149 @@ class JpegExtendedTests(Base):
                          "Stored as: %s  Note: %s" % (editor.storage, self.NOTE))
         editor.load(self.copy("sample.png"))
         self.assertEqual(editor.load_status(), "Stored as: " + editor.storage)
+
+
+class GifTests(Base):
+    """GIF: the XMP packet in its own application extension, as the XMP specification lays down."""
+
+    SAMPLES = ("sample.gif", "sample_animated.gif")
+
+    def blocks(self, path):
+        return gif_mod.parse_blocks(rb(path))
+
+    def test_only_the_xmp_block_is_added(self):
+        for name in self.SAMPLES:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                head, before, rest = self.blocks(path)
+                self.fill(path)
+                new_head, after, new_rest = self.blocks(path)
+                self.assertEqual((new_head, new_rest), (head, rest))
+                added = [block for block in after if block not in before]
+                self.assertEqual(len(added), 1)
+                self.assertEqual([block for block in after if block in before], before)
+
+    def test_block_is_laid_out_as_the_specification_says(self):
+        path = self.copy("sample.gif")
+        self.fill(path)
+        block = [block for block in self.blocks(path)[1] if block.startswith(b"\x21\xff\x0bXMP DataXMP")]
+        self.assertEqual(len(block), 1)
+        trailer = block[0][-258:]
+        self.assertEqual(trailer, bytes([1] + list(range(255, 0, -1)) + [0, 0]))
+        packet = block[0][14:-258]
+        self.assertNotIn(b"\x00", packet)
+        self.assertTrue(packet.startswith(b"<?xpacket begin="))
+        self.assertEqual(packet.decode("utf-8").count("<x:xmpmeta"), 1)
+
+    def test_a_reader_that_does_not_know_xmp_steps_over_the_block(self):
+        """Taking the packet's bytes as sub-block lengths ends at the block's terminator."""
+        for name in self.SAMPLES:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                self.fill(path)
+                data = rb(path)
+                start = data.index(b"\x21\xff\x0bXMP DataXMP")
+                pos = start + 2
+                while data[pos]:
+                    pos += 1 + data[pos]
+                block = [block for block in self.blocks(path)[1] if block.startswith(data[start:start + 14])]
+                self.assertEqual(pos + 1, start + len(block[0]))
+
+    def test_block_goes_after_the_loop_count_of_an_animation(self):
+        path = self.copy("sample_animated.gif")
+        first = self.blocks(path)[1][0]
+        self.assertTrue(first.startswith(b"\x21\xff\x0bNETSCAPE2.0"))
+        self.fill(path)
+        after = self.blocks(path)[1]
+        self.assertEqual(after[0], first)
+        self.assertTrue(after[1].startswith(b"\x21\xff\x0bXMP DataXMP"))
+
+    def test_block_is_replaced_where_it_is(self):
+        path = self.copy("sample_animated.gif")
+        head, blocks, rest = self.blocks(path)
+        self.fill(path)
+        ours = self.blocks(path)[1][1]
+        wb(path, head + b"".join(blocks[:-1] + [ours, blocks[-1]]) + rest)
+        md = imprint.read(path)
+        md.set("dc:title", ["Moved"])
+        imprint.write(path, md)
+        after = self.blocks(path)[1]
+        self.assertEqual(len(after), len(blocks) + 1)
+        self.assertTrue(after[-2].startswith(b"\x21\xff\x0bXMP DataXMP"))
+        self.assertEqual(imprint.read(path).get("dc:title"), ["Moved"])
+
+    def test_bytes_after_the_trailer_are_kept(self):
+        path = self.copy("sample.gif")
+        wb(path, rb(path) + b"appended by something else")
+        original = rb(path)
+        self.fill(path)
+        self.assertTrue(rb(path).endswith(b"\x3bappended by something else"))
+        md = imprint.read(path)
+        md.clear()
+        imprint.write(path, md)
+        self.assertEqual(rb(path), original)
+
+    def test_gif_87a_is_marked_as_89a_and_the_user_is_told(self):
+        path = self.copy("sample_87a.gif")
+        before = rb(path)
+        self.assertEqual(before[:6], b"GIF87a")
+        self.assertEqual(imprint.read(path).entries, [])
+        self.assertEqual(imprint.write(path, Metadata()), [])
+        self.assertEqual(rb(path), before)
+        code, out, err = self.run_cli("set", path, "dc:title=x")
+        self.assertEqual((code, out), (0, ""))
+        self.assertEqual(err, "imprint: %s: GIF 87a file marked as GIF 89a\n" % path)
+        self.assertEqual(imprint.read(path).get("dc:title"), ["x"])
+        head, blocks, rest = self.blocks(path)
+        old_head, old_blocks, old_rest = gif_mod.parse_blocks(before)
+        self.assertEqual(head, b"GIF89a" + old_head[6:])
+        self.assertEqual([b for b in blocks if b"XMP DataXMP" not in b], old_blocks)
+        self.assertEqual(rest, old_rest)
+
+    def test_a_marked_gif_stays_89a_and_nothing_more_is_said(self):
+        path = self.copy("sample_87a.gif")
+        md = Metadata()
+        md.set("dc:title", ["x"])
+        self.assertEqual(imprint.write(path, md), ["GIF 87a file marked as GIF 89a"])
+        md.set("dc:title", ["y"])
+        self.assertEqual(imprint.write(path, md), [])
+        self.assertEqual(self.run_cli("clear", path), (0, "", ""))
+        original = rb(os.path.join(FIXTURES, "sample_87a.gif"))
+        self.assertEqual(rb(path), b"GIF89a" + original[6:])
+
+    def test_a_write_to_a_gif_89a_says_nothing(self):
+        path = self.copy("sample.gif")
+        self.assertEqual(self.run_cli("set", path, "dc:title=x"), (0, "", ""))
+
+    def test_the_window_logic_passes_the_note_on(self):
+        editor = gui.MetadataEditor()
+        editor.load(self.copy("sample_87a.gif"))
+        editor.add("dc:title", "x")
+        notes = editor.save()
+        self.assertEqual(editor.saved_status(notes),
+                         "Saved.  Note: GIF 87a file marked as GIF 89a")
+        self.assertEqual(editor.saved_status(editor.save()), "Saved.")
+
+    def test_damaged_files_are_refused(self):
+        whole = rb(os.path.join(FIXTURES, "sample_animated.gif"))
+        filled = self.copy("sample.gif")
+        self.fill(filled)
+        data = rb(filled)
+        at = data.index(b"XMP DataXMP") + 11
+        end = at + data[at:].index(bytes([1, 255, 254]))
+        cases = {"no trailer": whole[:-1], "cut in an image": whole[:len(whole) // 2],
+                 "cut in the header": whole[:9],
+                 "unknown block": whole[:-1] + b"\x99\x3b",
+                 "xmp block without its trailer": data[:end] + b"\x00" + data[end + 258:]}
+        for label, content in cases.items():
+            with self.subTest(label):
+                path = os.path.join(self.dir, "damaged.gif")
+                wb(path, content)
+                with self.assertRaises(ImprintError):
+                    imprint.read(path)
+                with self.assertRaises(ImprintError):
+                    self.fill(path)
+                self.assertEqual(rb(path), content)
 
 
 class OdfTests(Base):
@@ -7274,6 +7419,53 @@ class IndependentParserTests(Base):
         self.assertEqual(md.get("dc:source"), ["caf\u00e9 " * 40000])
         self.assertEqual(md.get("imprint:project"), ["Apollo"])
         self.assertEqual(md.notes, [])
+
+    def test_gif_with_exiftool(self):
+        if not shutil.which("exiftool"):
+            self.skipTest("exiftool not installed")
+        for name in GifTests.SAMPLES:
+            with self.subTest(name):
+                path = self.copy(name)
+                self.fill(path)
+                tags = json.loads(self.exiftool("-j", "-G1", "-XMP:all", "-validate", path))[0]
+                self.assertEqual(tags["XMP-dc:Title"], TRICKY[0][1][0])
+                self.assertEqual(tags["XMP-dc:Creator"], ["Jane Doe", "Bob Roe"])
+                self.assertEqual(tags["ExifTool:Validate"], "OK")
+
+    def test_gif_exiftool_wrote_is_read_and_changed(self):
+        if not shutil.which("exiftool"):
+            self.skipTest("exiftool not installed")
+        for name in GifTests.SAMPLES + ("sample_87a.gif",):
+            with self.subTest(name):
+                path = self.copy(name)
+                self.exiftool("-overwrite_original", "-XMP-dc:Title=By exiftool",
+                              "-XMP-dc:Subject=one", "-XMP-dc:Subject=two", path)
+                md = imprint.read(path)
+                self.assertEqual(md.get("dc:title"), ["By exiftool"])
+                self.assertEqual(md.get("dc:subject"), ["one", "two"])
+                md.set("dc:title", ["By imprint"])
+                imprint.write(path, md)
+                tags = json.loads(self.exiftool("-j", "-G1", "-XMP:all", path))[0]
+                self.assertEqual(tags["XMP-dc:Title"], "By imprint")
+                self.assertEqual(tags["XMP-dc:Subject"], ["one", "two"])
+
+    def test_gif_frames_with_pillow(self):
+        if not have("PIL"):
+            self.skipTest("Pillow not installed")
+        from PIL import Image
+        for name in GifTests.SAMPLES:
+            with self.subTest(name):
+                path = self.copy(name)
+                self.fill(path)
+                with Image.open(os.path.join(FIXTURES, name)) as a, Image.open(path) as b:
+                    self.assertEqual(b.n_frames, a.n_frames)
+                    self.assertEqual(b.info.get("loop"), a.info.get("loop"))
+                    self.assertEqual(b.info.get("comment"), a.info.get("comment"))
+                    for frame in range(a.n_frames):
+                        a.seek(frame)
+                        b.seek(frame)
+                        self.assertEqual(b.convert("RGB").tobytes(), a.convert("RGB").tobytes())
+                        self.assertEqual(b.info.get("duration"), a.info.get("duration"))
 
     def test_large_jpeg_with_pillow(self):
         if not have("PIL"):
