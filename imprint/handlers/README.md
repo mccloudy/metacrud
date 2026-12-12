@@ -34,7 +34,7 @@ how to change it without disturbing anything else.
 | `jsonmember.py` | (no format) | The two forms of that member: JSON-LD (the default) and plain |
 | `text.py` | TXT, CSV, source code, Markdown, MDX, reStructuredText, AsciiDoc, Org, HTML, CSS | Comment block at the top of the file |
 | `text.py` | XML, XHTML | The same block in a `<?imprint ... ?>` processing instruction |
-| `textfields.py` | (no format) | The fields a text format has of its own for some keys, used in place of the block: `<title>` and `<meta>` in the head of an HTML or XHTML page |
+| `textfields.py` | (no format) | The fields a text format has of its own for some keys, used in place of the block: `<title>` and `<meta>` in the head of an HTML or XHTML page, the usual keys of a Markdown file's front matter |
 | `encoding.py` | (no format) | How a text file is encoded: byte-order mark, XML declaration |
 
 Two limits that come with the slots chosen. CSV has no comment syntax of

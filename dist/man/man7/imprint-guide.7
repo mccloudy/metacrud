@@ -1256,6 +1256,34 @@ imprint will not remove it unless the command is given \fB\-\-force\fR. A page
 with no \fB<head>\fR of its own, such as a fragment or a component file, has
 everything in the block.
 .PP
+A Markdown or MDX file that begins with front matter (YAML between \fB\-\-\-\fR
+lines, or TOML between \fB+++\fR lines) keeps five keys there in the same way:
+.PP
+.TP
+\fBdc:title\fR
+\fBtitle\fR
+.TP
+\fBdc:creator\fR
+\fBauthor\fR, or \fBauthors\fR when the file has that
+.TP
+\fBdc:description\fR
+\fBdescription\fR
+.TP
+\fBdc:subject\fR
+\fBkeywords\fR, or \fBtags\fR when the file has that
+.TP
+\fBdc:date\fR
+\fBdate\fR
+.PP
+.PP
+A value is written the way the one before it was: quoted if that was
+quoted, a list under the key if that was one. imprint never adds front
+matter to a file that has none; there, everything is in the block. It
+reads only the plain shapes: a value on the key's own line, a list in
+brackets, a list of \fB\- \fR lines. A key whose value is in another shape (a
+block of text, a nested structure) is left exactly as it is, and what you
+set for it goes in the block.
+.PP
 A picture keeps this information as XMP and nowhere else. What a camera or
 another program wrote elsewhere in the file (EXIF, IPTC, a PNG's text
 chunks) is left as it is; imprint does not show it and does not change it

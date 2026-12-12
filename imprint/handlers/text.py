@@ -48,8 +48,8 @@ The block goes at the top of the file, below anything that must stay first
 Everything else in the file is kept byte for byte.
 
 A format that has fields of its own for some keys (the title and 'meta'
-elements of an HTML page) keeps those keys there and not in the block; see
-`textfields`.
+elements of an HTML page, the front matter of a Markdown file) keeps those
+keys there and not in the block; see `textfields`.
 
 Adding a language is one row in LINE_FAMILIES, BLOCK_FAMILIES or
 CONTINUED_FAMILIES below.
@@ -64,7 +64,7 @@ from xml.parsers import expat
 from ..model import Metadata, ImprintError, LEGACY_NAME, prefixes_beside_native
 from ..registry import Handler, register, register_handler
 from .encoding import bom_encoding, xml_encoding
-from .textfields import MUST_KEEP, Fields, HtmlFields, merged
+from .textfields import MUST_KEEP, Fields, FrontMatterFields, HtmlFields, merged
 
 BLOCK_VERSION = "1.0"
 _START_RE = re.compile(r"^---(?:imprint|%s) [0-9][0-9.]*---\s*$" % LEGACY_NAME)
@@ -530,7 +530,9 @@ CONTINUED_FAMILIES = [
 
 
 # The fields a family's format has of its own, by the family's name.
-FAMILY_FIELDS: Dict[str, Fields] = {"html": HtmlFields()}
+FAMILY_FIELDS: Dict[str, Fields] = {
+    "html": HtmlFields(), "markdown": FrontMatterFields(), "mdx": FrontMatterFields(),
+}
 
 
 class CommentStyleHandler(CommentBlockHandler):
