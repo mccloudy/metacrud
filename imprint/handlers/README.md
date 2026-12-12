@@ -112,7 +112,9 @@ Most formats fit one of three cases:
 
 - **The format has an XMP slot.** Find the packet, call `xmp.read_packet` and
   `xmp.update_packet`, and put the result back. `png.py` is the shortest
-  example.
+  example. Scoped keys need nothing from the handler: `xmp.py` stores them
+  as nested structures (`csvw:tableSchema` for columns, `imprint:part` for
+  other parts), as `nested.py` lays down.
 - **Text with comments.** Add the extension to a row of `LINE_FAMILIES`,
   `BLOCK_FAMILIES` or `CONTINUED_FAMILIES` (a marker and indented lines
   under it) in `text.py`, or add a row for a new comment syntax. If

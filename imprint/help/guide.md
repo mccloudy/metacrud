@@ -980,6 +980,32 @@ looks. Programs that read only the first piece (many simple ones do) will
 not see the values that were moved; photo software and `exiftool` see all
 of them.
 
+What you say about a part of a file (`column[depth].qudt:hasUnit = unit:M`)
+is kept in an XMP packet as a description of that part, which other
+software can read as it reads any XMP structure and an RDF tool as
+statements. Columns are in `csvw:tableSchema`, the term CSV on the Web has
+for them, and other parts in `imprint:part`:
+
+```text
+csvw:tableSchema
+  csvw:column            a sequence, one item for each column
+    csvw:name            depth
+    qudt:hasUnit         a link to http://qudt.org/vocab/unit/M
+imprint:part             one item for each other part
+  imprint:partType       sheet
+  imprint:partName       Summary
+```
+
+XMP is narrower than RDF, so a packet is not word for word what
+`imprint export` prints. The columns are an XMP sequence where the export
+has an RDF list, because XMP has no lists. Several values of one key are
+one property holding a bag, because XMP lets a structure hold a property
+once. A value that names a term (`unit:M`, or a web address) is stored as a
+link by its full address, because XMP knows no prefixed names; any other
+value is text. Earlier versions kept these keys as lines of text in
+`imprint:scoped`; such a file is still read and is brought up to date the
+next time it is written. In every other kind of file they are lines.
+
 In an OpenDocument file (`.odt`, `.ods`, `.odp`) the author is what
 LibreOffice shows as "Created by" and the keywords are its Keywords; other
 keys are its custom properties. A document that has been signed is not

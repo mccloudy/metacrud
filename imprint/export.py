@@ -21,13 +21,11 @@ whose object is the value.  Conversion is therefore mechanical.
 from __future__ import annotations
 
 import json
-import re
 from typing import Dict, Iterable, List
 
-from .model import Entry, Metadata, FM_NS, FM_PREFIX, KNOWN_PREFIXES
-
-_CURIE = re.compile(r"^([A-Za-z_][A-Za-z0-9_.\-]*):([A-Za-z0-9_][A-Za-z0-9_.\-]*)$")
-_IRI = re.compile(r"^[A-Za-z][A-Za-z0-9+.\-]*://[^\s<>\"{}|\\^`]+$")
+from .model import Entry, Metadata, FM_PREFIX
+from .nested import (CSVW_NS, CSVW_PREFIX, COLUMNS, PART_NS, PARTS, TABLE_SCHEMA, Part,
+                     is_address, names_term, parts_of)
 
 
 def to_document(md: Metadata) -> dict:
@@ -63,10 +61,9 @@ def _literal(value: str) -> str:
 
 def _object(value: str, prefixes: Dict[str, str]) -> str:
     """A value is an IRI if it is an absolute IRI or a name using a declared prefix."""
-    if _IRI.match(value):
+    if is_address(value):
         return "<%s>" % value
-    m = _CURIE.match(value)
-    if m and m.group(1) in prefixes:
+    if names_term(value, prefixes):
         return value
     return _literal(value)
 
@@ -79,40 +76,31 @@ def _predicate_objects(entries: Iterable[Entry], prefixes: Dict[str, str]) -> Li
     return ["%s %s" % (k, ", ".join(v)) for k, v in grouped.items()]
 
 
+def _description(part: Part, prefixes: Dict[str, str]) -> str:
+    """A part's description: what names it, then what is said about it."""
+    labels = ["%s %s" % (key, _literal(value)) for key, value in part.labels()]
+    return "[ %s ]" % " ;\n        ".join(labels + _predicate_objects(part.entries(), prefixes))
+
+
 def to_turtle(md: Metadata) -> str:
     prefixes = dict(md.used_prefixes())
-    scoped = [e for e in md.entries if e.scope is not None]
-    has_columns = any(e.scope[0] == "column" for e in scoped)
-    has_parts = any(e.scope[0] != "column" for e in scoped)
-    if has_columns:
-        prefixes.setdefault("csvw", KNOWN_PREFIXES["csvw"])
-    if has_parts:
-        prefixes.setdefault(FM_PREFIX, FM_NS)
+    parts = parts_of(md.entries)
+    columns = [_description(part, prefixes) for part in parts if part.is_column]
+    others = [_description(part, prefixes) for part in parts if not part.is_column]
+    if columns:
+        prefixes.setdefault(CSVW_PREFIX, CSVW_NS)
+    if others:
+        prefixes.setdefault(FM_PREFIX, PART_NS)
 
     out: List[str] = ["@prefix %s: <%s> ." % (p, iri) for p, iri in prefixes.items()]
     out.append("")
 
     statements = _predicate_objects([e for e in md.entries if e.scope is None], prefixes)
-
-    scopes: Dict[tuple, list] = {}
-    for e in scoped:
-        scopes.setdefault(e.scope, []).append(e)
-    columns, parts = [], []
-    for (stype, sname), entries in scopes.items():
-        inner = _predicate_objects(entries, prefixes)
-        if stype == "column":
-            body = " ;\n        ".join(["csvw:name %s" % _literal(sname)] + inner)
-            columns.append("[ %s ]" % body)
-        else:
-            body = " ;\n        ".join(
-                ["%s:partType %s" % (FM_PREFIX, _literal(stype)),
-                 "%s:partName %s" % (FM_PREFIX, _literal(sname))] + inner)
-            parts.append("[ %s ]" % body)
     if columns:
-        statements.append("csvw:tableSchema [ csvw:column (\n      %s\n    ) ]"
-                          % "\n      ".join(columns))
-    if parts:
-        statements.append("%s:part %s" % (FM_PREFIX, " ,\n      ".join(parts)))
+        statements.append("%s [ %s (\n      %s\n    ) ]"
+                          % (TABLE_SCHEMA, COLUMNS, "\n      ".join(columns)))
+    if others:
+        statements.append("%s %s" % (PARTS, " ,\n      ".join(others)))
 
     if statements:
         out.append("<> " + " ;\n   ".join(statements) + " .")
