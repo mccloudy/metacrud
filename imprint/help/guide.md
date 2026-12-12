@@ -941,7 +941,7 @@ uses that place, so other programs see it too.
 | Photos and images (`.jpg`, `.png`, `.gif`, `.webp`, `.tif`, `.svg`) | An XMP packet, the standard used by cameras and photo software |
 | HEIC and AVIF pictures (`.heic`, `.heif`, `.avif`) | An XMP packet, listed in the file as one of its items |
 | Sound and video (`.mp3`, `.mp4`, `.m4a`, `.mov`, `.wav`, `.avi`) | An XMP packet; players show their own tags, not this |
-| FLAC and Ogg sound (`.flac`, `.ogg`, `.opus`) | Its tags: the title, creators and description as `TITLE`, `ARTIST` and `DESCRIPTION`, which players show, everything else in one tag named `IMPRINT` |
+| FLAC and Ogg sound (`.flac`, `.ogg`, `.opus`) | Its tags, under the names players show: `TITLE`, `ARTIST`, `DESCRIPTION`, `DATE`, `COPYRIGHT`, `ORGANIZATION` (the publisher) and `LICENSE` (`dcterms:license`); everything else in one tag named `IMPRINT` |
 | PDF | The document's XMP metadata, with title, author, subject and keywords also in the PDF's own fields |
 | Word, Excel, PowerPoint | The document properties, as shown under File > Info |
 | Older Word, Excel, PowerPoint (`.doc`, `.xls`, `.ppt`) | The document properties, as shown under File > Info |
