@@ -1,7 +1,7 @@
 # imprint
 
-Embed key-value metadata inside files so it travels with them. Each format uses
-its own standard slot (XMP in images and PDFs, document properties in Office
+Embed metadata inside files and survive transfer. Each format uses its
+own standard slot (XMP in images and PDFs, document properties in Office
 files, a comment block in text, CSV, source code and Markdown), and one tool
 gives the same view of all of them.
 

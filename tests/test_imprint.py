@@ -7068,7 +7068,7 @@ class ManualPageTests(Base):
         pages = self.pages()
         self.assertEqual(sorted(pages), sorted(self.PAGES))
         for filename, summary in [
-                ("imprint.1", "embed key\\-value metadata inside files"),
+                ("imprint.1", "embed metadata inside files and survive transfer"),
                 ("imprint-guide.7", "the imprint guide: keys, prefixes, vocabularies, scopes "
                                     "and templates"),
                 ("imprint-examples.7", "worked examples for imprint, as commands with their "
@@ -9398,7 +9398,7 @@ class SourceNoticeTests(unittest.TestCase):
     LICENSE_SHA256 = "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
     # The credit everyone who passes imprint on, changed or not, has to carry.
     NOTICE = (
-        "imprint - Embed key-value metadata inside files so it travels with them\n"
+        "imprint - Embed metadata inside files and survive transfer\n"
         "Copyright 2026 John A. McCloud\n"
         "\n"
         "This product includes or is based on the imprint software by John A. McCloud\n"
