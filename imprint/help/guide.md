@@ -932,6 +932,7 @@ uses that place, so other programs see it too.
 | Kind of file | Where it is kept |
 |---|---|
 | Photos and images (`.jpg`, `.png`, `.gif`, `.webp`, `.tif`, `.svg`) | An XMP packet, the standard used by cameras and photo software |
+| HEIC and AVIF pictures (`.heic`, `.heif`, `.avif`) | An XMP packet, listed in the file as one of its items |
 | Sound and video (`.mp3`, `.mp4`, `.m4a`, `.mov`, `.wav`, `.avi`) | An XMP packet; players show their own tags, not this |
 | FLAC and Ogg sound (`.flac`, `.ogg`, `.opus`) | Its tags: the title, creators and description as `TITLE`, `ARTIST` and `DESCRIPTION`, which players show, everything else in one tag named `IMPRINT` |
 | PDF | The document's XMP metadata, with title, author, subject and keywords also in the PDF's own fields |
@@ -1012,6 +1013,22 @@ link by its full address, because XMP knows no prefixed names; any other
 value is text. Earlier versions kept these keys as lines of text in
 `imprint:scoped`; such a file is still read and is brought up to date the
 next time it is written. In every other kind of file they are lines.
+
+A HEIC or AVIF picture (`.heic`, `.heif`, `.avif`) lists what it holds in
+a table at its start, with the place of each thing in the file. Adding
+information makes that table longer, so the picture's bytes move further
+on and their places in the table are rewritten. The bytes themselves are
+never changed, and imprint tells you when it has moved them:
+
+```text
+imprint: photo.heic: the picture's bytes were moved and their offsets
+rewritten; the file may not come back byte for byte
+```
+
+Later changes to the information move nothing. Removing all of it again
+gives back the file as it was whenever imprint could check that; the note
+is there because that cannot be promised for every file other software
+writes.
 
 A QuickTime movie (`.mov`) keeps its information in the movie's header,
 where the XMP standard puts it. The header says where each piece of sound

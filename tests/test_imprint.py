@@ -72,6 +72,7 @@ from imprint.handlers import flac as flac_mod    # noqa: E402
 from imprint.handlers import ogg as ogg_mod      # noqa: E402
 from imprint.handlers import mp4 as mp4_mod      # noqa: E402
 from imprint.handlers import quicktime as quicktime_mod      # noqa: E402
+from imprint.handlers import heif as heif_mod    # noqa: E402
 from imprint.handlers import epub as epub_mod    # noqa: E402
 from imprint.handlers import vorbiscomment      # noqa: E402
 from imprint.model import KNOWN_PREFIXES         # noqa: E402
@@ -96,7 +97,8 @@ ALL = ["sample.txt", "sample.csv", "sample.png", "sample.jpg", "sample_exif.jpg"
        "sample.mp3", "sample_id3v23.mp3", "sample_id3v24.mp3", "sample_padded.mp3",
        "sample.flac", "sample_bare.flac", "sample.ogg", "sample.opus",
        "sample.mp4", "sample_faststart.mp4", "sample_fragmented.mp4", "sample.m4a",
-       "sample.mov", "sample_padded.mov"]
+       "sample.mov", "sample_padded.mov",
+       "sample.heic", "sample.avif", "sample_exif.avif"]
 
 # Signed with a certificate made for the purpose (tests/make_signed_fixtures.py):
 # as it was, and after two metadata updates that the signature therefore covers.
@@ -4070,8 +4072,8 @@ class Mp4Tests(Base):
                     self.assertTrue(err.startswith(message), err)
                 self.assertEqual(rb(path), content)
 
-    def test_heif_and_raw_names_are_not_supported(self):
-        for name in ("photo.heic", "raw.cr3"):
+    def test_raw_names_are_not_supported(self):
+        for name in ("raw.cr3",):
             with self.subTest(name):
                 path = self.copy("sample.mp4", name)
                 with self.assertRaises(ImprintError) as caught:
@@ -4305,6 +4307,299 @@ class QuickTimeTests(Base):
                 read = json.loads(result.stdout.decode("utf-8"))[0]
                 self.assertEqual((read["Validate"], read["Title"], read["Creator"]),
                                  ("OK", "A title", ["Ada", "Ben"]))
+
+
+def avif_supported():
+    """Whether Pillow here reads and writes AVIF."""
+    if not have("PIL"):
+        return False
+    return bool(importlib.import_module("PIL.features").check("avif"))
+
+
+class HeifTests(Base):
+    """HEIC and AVIF: the XMP packet is an item of 'meta', its bytes in a
+    box at the end; the picture's bytes move but never change."""
+
+    SAMPLES = ("sample.heic", "sample.avif", "sample_exif.avif", "sample_xmp.avif")
+
+    def picture(self, path):
+        return heif_mod._Picture(rb(path))
+
+    def item_bytes(self, path, number):
+        """The bytes of one item, wherever they are in the file."""
+        data = rb(path)
+        item = self.picture(path).locations.item(number)
+        return b"".join(data[start:start + length] for start, length in item.places())
+
+    def kinds(self, path):
+        return [kind for kind, _ in mp4_mod.boxes_of(rb(path), "HEIF file")]
+
+    def small(self):
+        md = Metadata()
+        md.set("dc:title", ["Reef"])
+        md.set("dc:creator", ["Ada", "Ben"])
+        return md
+
+    def test_the_packet_is_an_item_that_describes_the_picture(self):
+        for name in ("sample.heic", "sample.avif", "sample_exif.avif"):
+            with self.subTest(file=name):
+                path = self.copy(name)
+                original = rb(path)
+                before = self.picture(path)
+                image = self.item_bytes(path, before.primary)
+                md = self.fill(path)
+                self.assertEqual(imprint.read(path), md)
+                after = self.picture(path)
+                number = max(before.infos.numbers()) + 1
+                self.assertEqual(after.number, number)
+                self.assertEqual(after.infos.numbers(), before.infos.numbers() + [number])
+                entry = after.infos.entries[-1][1]
+                self.assertTrue(entry.endswith(b"mimeXMP\x00application/rdf+xml\x00"))
+                self.assertEqual(after.references.entries[-1][1],
+                                 struct.pack(">I4sHHH", 14, b"cdsc", number, 1, before.primary))
+                self.assertEqual(after.references.entries[:-1], before.references.entries)
+                self.assertEqual(self.kinds(path), self.kinds(os.path.join(FIXTURES, name))
+                                 + [b"mdat"])
+                self.assertTrue(self.item_bytes(path, number).startswith(b"<?xpacket begin="))
+                self.assertTrue(rb(path).endswith(b'<?xpacket end="w"?>'))
+                self.assertEqual(self.item_bytes(path, before.primary), image)
+                for item in before.locations.items:
+                    self.assertEqual(self.item_bytes(path, item.number),
+                                     b"".join(original[start:start + length]
+                                              for start, length in item.places()))
+                imprint.write(path, Metadata())
+                self.assertEqual(rb(path), original)
+
+    def test_the_user_is_told_when_the_pictures_bytes_move(self):
+        note = [heif_mod.OFFSETS_REWRITTEN]
+        for name in ("sample.heic", "sample.avif"):
+            with self.subTest(file=name):
+                path = self.copy(name)
+                md = self.small()
+                self.assertEqual(imprint.write(path, md), note)
+                picture_at = self.picture(path).locations.items[0].places()
+                md.set("dc:title", ["Reef, the second time and rather longer"])
+                self.assertEqual(imprint.write(path, md), [])
+                self.assertEqual(self.picture(path).locations.items[0].places(), picture_at)
+                self.assertEqual(imprint.read(path), md)
+                self.assertEqual(self.kinds(path).count(b"mdat"), 2)
+                self.assertEqual(imprint.write(path, Metadata()), note)
+        path = self.copy("sample.avif")
+        code, out, err = self.run_cli("set", path, "title=Reef")
+        self.assertEqual((code, out), (0, ""))
+        self.assertEqual(err, "imprint: %s: the picture's bytes were moved and their offsets "
+                              "rewritten; the file may not come back byte for byte\n" % path)
+
+    def test_a_packet_other_software_put_among_the_pictures_bytes(self):
+        path = self.copy("sample_xmp.avif")
+        original = rb(path)
+        before = self.picture(path)
+        image = self.item_bytes(path, before.primary)
+        md = imprint.read(path)
+        self.assertEqual(md.get("dc:source"), ["By Pillow"])
+        md.set("dc:title", ["Reef"])
+        self.assertEqual(imprint.write(path, md), [])
+        self.assertEqual(imprint.read(path), md)
+        self.assertEqual(rb(path).count(b"By Pillow"), 1)
+        self.assertEqual(self.kinds(path), [b"ftyp", b"meta", b"mdat", b"mdat"])
+        self.assertEqual(len(rb(path)), len(original) + len(rb(path)) - rb(path).rindex(b"mdat") + 4)
+        self.assertEqual(self.item_bytes(path, before.primary), image)
+        imprint.write(path, Metadata())
+        after = self.picture(path)
+        self.assertIsNone(after.number)
+        self.assertEqual(after.infos.numbers(), [before.primary])
+        self.assertEqual(after.references.entries, [])
+        self.assertNotIn(b"iref", rb(path))
+        self.assertNotIn(b"xpacket", rb(path))
+        self.assertEqual(self.item_bytes(path, before.primary), image)
+
+    def relaid(self, version, offset_size, base_size, name="sample.avif"):
+        """A sample with its table of places written in another layout."""
+        picture = self.picture(os.path.join(FIXTURES, name))
+        table = picture.locations
+        former = len(table.box()[1])
+        places = {item.number: item.places() for item in table.items}
+        table.version, table.offset_size, table.base_size = version, offset_size, base_size
+        table.id_size = 4 if version == 2 else 2
+        table.items = [self.laid(table, number, pieces) for number, pieces in places.items()]
+        by = len(table.box()[1]) - former
+        table.items = [self.laid(table, number, [(start + by, length)])
+                       for number, [(start, length)] in places.items()]
+        path = os.path.join(self.dir, "relaid" + os.path.splitext(name)[1])
+        boxes = list(picture.boxes)
+        boxes[picture.place] = picture._meta()
+        wb(path, b"".join(raw for _, raw in boxes))
+        return path
+
+    def laid(self, table, number, places):
+        (start, length), = places
+        if table.offset_size:
+            return heif_mod._Item(number, 0, 0, 0, [(0, start, length)])
+        return heif_mod._Item(number, 0, 0, start, [(0, 0, length)])
+
+    def test_every_layout_of_the_table_of_places(self):
+        layouts = {"version 1": (1, 4, 0), "version 2": (2, 4, 0), "eight bytes": (1, 8, 0),
+                   "from a base": (1, 0, 4), "base and offset": (0, 4, 4)}
+        for label, layout in layouts.items():
+            for name in ("sample.avif", "sample_exif.avif"):
+                with self.subTest(label, file=name):
+                    path = self.relaid(*layout, name=name)
+                    original = rb(path)
+                    primary = self.picture(path).primary
+                    image = self.item_bytes(path, primary)
+                    self.assertEqual(image, self.item_bytes(os.path.join(FIXTURES, name), primary))
+                    md = self.fill(path)
+                    self.assertEqual(imprint.read(path), md)
+                    self.assertEqual(self.item_bytes(path, primary), image)
+                    self.assertEqual(self.picture(path).locations.version, layout[0])
+                    imprint.write(path, Metadata())
+                    self.assertEqual(rb(path), original)
+
+    @unittest.skipUnless(avif_supported(), "Pillow without AVIF")
+    def test_the_other_layouts_are_pictures_pillow_opens(self):
+        from PIL import Image, ImageChops
+        with Image.open(os.path.join(FIXTURES, "sample.avif")) as image:
+            wanted = image.convert("RGB")
+        for layout in ((1, 4, 0), (2, 4, 0), (1, 8, 0), (1, 0, 4), (0, 4, 4)):
+            with self.subTest(layout=layout):
+                path = self.relaid(*layout)
+                self.fill(path)
+                with Image.open(path) as image:
+                    self.assertIsNone(
+                        ImageChops.difference(image.convert("RGB"), wanted).getbbox())
+
+    def with_packet_inside_meta(self):
+        """sample.avif with an XMP item whose bytes are in 'idat' inside
+        'meta', which a table of version 1 can say."""
+        packet = xmp.update_packet(None, self.small())
+        picture = self.picture(self.relaid(1, 4, 0))
+        held = mp4_mod.build_box(b"idat", b"padding " + packet, "test")
+        added = len(held[1]) + len(heif_mod._packet_entry(2)[1]) + 16
+        table = picture.locations
+        table.items = [table.moved(item, added) for item in table.items]
+        table.items.append(heif_mod._Item(2, 1, 0, 0, [(0, len(b"padding "), len(packet))]))
+        picture.infos.entries.append(heif_mod._packet_entry(2))
+        picture.parts.append(held)
+        path = os.path.join(self.dir, "inside.avif")
+        boxes = list(picture.boxes)
+        boxes[picture.place] = picture._meta()
+        wb(path, b"".join(raw for _, raw in boxes))
+        return path
+
+    def test_a_packet_kept_inside_meta_is_read_and_replaced(self):
+        path = self.with_packet_inside_meta()
+        primary = self.picture(path).primary
+        image = self.item_bytes(path, primary)
+        self.assertEqual(image, self.item_bytes(os.path.join(FIXTURES, "sample.avif"), primary))
+        md = imprint.read(path)
+        self.assertEqual(md, self.small())
+        md.set("dc:title", ["Changed"])
+        imprint.write(path, md)
+        self.assertEqual(imprint.read(path), md)
+        self.assertEqual(self.item_bytes(path, primary), image)
+        self.assertEqual(self.picture(path).locations.item(2).method, 0)
+
+    def test_files_not_understood_are_refused_and_left_alone(self):
+        whole = rb(os.path.join(FIXTURES, "sample.avif"))
+        filled = self.copy("sample.avif", "filled.avif")
+        imprint.write(filled, self.small())
+        twice = self.picture(filled)
+        twice.infos.entries.append(heif_mod._packet_entry(9))
+        boxes = list(twice.boxes)
+        boxes[twice.place] = twice._meta()
+        elsewhere = self.picture(os.path.join(FIXTURES, "sample.avif"))
+        elsewhere.locations.items[0].reference = 1
+        outside = list(elsewhere.boxes)
+        outside[elsewhere.place] = elsewhere._meta()
+        cases = {
+            "an MP4 under this name": (rb(os.path.join(FIXTURES, "sample.mp4")),
+                                       heif_mod.NOT_HEIF, heif_mod.NOT_HEIF),
+            "a sequence": (whole + struct.pack(">I4s", 8, b"moov"),
+                           heif_mod.SEQUENCE, heif_mod.SEQUENCE),
+            "cut short": (whole[:-20], "HEIF file is truncated or damaged",
+                          "HEIF file is truncated or damaged"),
+            "no meta": (whole[:32] + whole[267:], heif_mod.NOT_UNDERSTOOD,
+                        heif_mod.NOT_UNDERSTOOD),
+            "a later version of the table": (whole.replace(b"iloc\x00", b"iloc\x03"),
+                                             heif_mod.NOT_UNDERSTOOD, heif_mod.NOT_UNDERSTOOD),
+            "two packets": (b"".join(raw for _, raw in boxes),
+                            "HEIF file has more than one XMP item",
+                            "HEIF file has more than one XMP item"),
+            "the picture in another file": (
+                b"".join(raw for _, raw in outside), None,
+                "HEIF items kept in other files are not supported"),
+        }
+        for label, (content, on_read, on_write) in cases.items():
+            with self.subTest(label):
+                path = os.path.join(self.dir, "odd.avif")
+                wb(path, content)
+                if on_read is None:
+                    self.assertEqual(imprint.read(path).entries, [])
+                else:
+                    with self.assertRaises(ImprintError) as caught:
+                        imprint.read(path)
+                    self.assertEqual(str(caught.exception), on_read)
+                with self.assertRaises(ImprintError) as caught:
+                    imprint.write(path, self.small())
+                self.assertEqual(str(caught.exception), on_write)
+                self.assertEqual(rb(path), content)
+
+    def test_the_other_extension(self):
+        path = self.copy("sample.heic", "photo.heif")
+        md = self.fill(path)
+        self.assertEqual(imprint.read(path), md)
+
+    @unittest.skipUnless(avif_supported(), "Pillow without AVIF")
+    def test_pillow_sees_the_same_picture_and_the_packet(self):
+        from PIL import Image, ImageChops
+        for name in ("sample.avif", "sample_exif.avif", "sample_xmp.avif"):
+            with self.subTest(file=name):
+                path = self.copy(name)
+                self.fill(path)
+                with Image.open(os.path.join(FIXTURES, name)) as a, Image.open(path) as b:
+                    self.assertIsNone(
+                        ImageChops.difference(a.convert("RGB"), b.convert("RGB")).getbbox())
+                    self.assertEqual(dict(a.getexif()), dict(b.getexif()))
+                    self.assertIn(b"Jane Doe", b.info["xmp"])
+
+    def test_ffmpeg_decodes_the_same_picture(self):
+        if not ffmpeg_program():
+            self.skipTest("ffmpeg not installed")
+        for name in ("sample.heic", "sample.avif"):
+            with self.subTest(file=name):
+                path = self.copy(name)
+                before = self.decoded(path)
+                self.fill(path)
+                self.assertEqual(self.decoded(path), before)
+                md = imprint.read(path)
+                md.set("dc:title", ["Changed"])
+                imprint.write(path, md)
+                self.assertEqual(self.decoded(path), before)
+
+    def decoded(self, path):
+        result = subprocess.run([ffmpeg_program(), "-loglevel", "error", "-i", path,
+                                 "-f", "framemd5", "-"], capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b"4608", result.stdout)
+        return result.stdout
+
+    def test_exiftool_reads_what_is_written(self):
+        if not shutil.which("exiftool"):
+            self.skipTest("exiftool not installed")
+        for name in self.SAMPLES:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                md = imprint.read(path)
+                md.set("dc:title", ["Reef"])
+                md.set("dc:creator", ["Ada", "Ben"])
+                imprint.write(path, md)
+                result = subprocess.run(
+                    ["exiftool", "-validate", "-warning", "-a", "-j", "-XMP-dc:all", path],
+                    capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                read = json.loads(result.stdout.decode("utf-8"))[0]
+                self.assertEqual((read["Validate"], read["Title"], read["Creator"]),
+                                 ("OK", "Reef", ["Ada", "Ben"]))
 
 
 class EpubTests(Base):

@@ -1139,6 +1139,9 @@ uses that place, so other programs see it too.
 Photos and images (\fB.jpg\fR, \fB.png\fR, \fB.gif\fR, \fB.webp\fR, \fB.tif\fR, \fB.svg\fR)
 An XMP packet, the standard used by cameras and photo software
 .TP
+HEIC and AVIF pictures (\fB.heic\fR, \fB.heif\fR, \fB.avif\fR)
+An XMP packet, listed in the file as one of its items
+.TP
 Sound and video (\fB.mp3\fR, \fB.mp4\fR, \fB.m4a\fR, \fB.mov\fR, \fB.wav\fR, \fB.avi\fR)
 An XMP packet; players show their own tags, not this
 .TP
@@ -1247,6 +1250,25 @@ link by its full address, because XMP knows no prefixed names; any other
 value is text. Earlier versions kept these keys as lines of text in
 \fBimprint:scoped\fR; such a file is still read and is brought up to date the
 next time it is written. In every other kind of file they are lines.
+.PP
+A HEIC or AVIF picture (\fB.heic\fR, \fB.heif\fR, \fB.avif\fR) lists what it holds in
+a table at its start, with the place of each thing in the file. Adding
+information makes that table longer, so the picture's bytes move further
+on and their places in the table are rewritten. The bytes themselves are
+never changed, and imprint tells you when it has moved them:
+.PP
+.PP
+.RS 4
+.nf
+imprint: photo.heic: the picture's bytes were moved and their offsets
+rewritten; the file may not come back byte for byte
+.fi
+.RE
+.PP
+Later changes to the information move nothing. Removing all of it again
+gives back the file as it was whenever imprint could check that; the note
+is there because that cannot be promised for every file other software
+writes.
 .PP
 A QuickTime movie (\fB.mov\fR) keeps its information in the movie's header,
 where the XMP standard puts it. The header says where each piece of sound
