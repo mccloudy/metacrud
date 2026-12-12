@@ -528,7 +528,8 @@ class MetadataEditor:
         """
         if not self.path:
             return []
-        return find_problems(self.md, None, self.header if self.tabular else None, self.config)
+        return find_problems(self.md, None, self.header if self.tabular else None, self.config,
+                             handler_for(self.path).form_kind)
 
     def row_findings(self) -> Dict[str, List[Finding]]:
         """The findings about each row that has any, by row id.

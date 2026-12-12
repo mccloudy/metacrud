@@ -81,11 +81,13 @@ is stored as typed with a note (`dc:creater is not a dc term; did you mean
 dc:creator?`), and an unknown prefix is refused with the nearest known one.
 
 `set`, `add`, `delete`, `clear`, `column`, `prefix`, `apply` and `copy` accept `--backup`
-to keep the original as `FILE.bak`, and `--force` to remove even what the
-format says a file must have (the identifier, title or language of an EPUB
-book), which is otherwise refused; in Python, `imprint.write(path, metadata,
-force=True)`, and `imprint.objections(path, metadata)` says beforehand what
-a write would take away.
+to keep the original as `FILE.bak`, and `--force` to write what the file's
+format does not allow, which is otherwise refused: removing the identifier,
+title or language of an EPUB book, or storing in a file that keeps XMP a
+value XMP has no place for (a date such as `next week`, a second
+`dc:identifier`). In Python, `imprint.write(path, metadata, force=True)`,
+and `imprint.objections(path, metadata)` says beforehand what a write would
+be refused for.
 
 **PDFs do not grow.** A PDF is changed by adding an update to its end; the
 pages are never rewritten. Left alone, every edit would stay in the file, so

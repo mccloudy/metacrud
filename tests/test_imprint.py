@@ -1827,6 +1827,108 @@ class XmpFormTests(Base):
         self.assertEqual(read.prefixes["dcmitype"], "http://purl.org/dc/dcmitype/")
         self.assertEqual(read.form, "rdf")
 
+    def test_a_date_xmp_cannot_read_is_refused(self):
+        for name in self.XMP_FILES:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                original = rb(path)
+                self.assertEqual(self.run_cli("set", path, "dc:date=next week"),
+                                 (2, "", self.printed(path, "dc:date: 'next week' is not an XMP date")))
+                self.assertEqual(rb(path), original)
+                md = Metadata()
+                md.set("xmp:CreateDate", ["yesterday"])
+                self.assertEqual(imprint.objections(path, md),
+                                 ["xmp:CreateDate: 'yesterday' is not an XMP date"])
+                with self.assertRaises(ImprintError) as caught:
+                    imprint.write(path, md)
+                self.assertEqual(str(caught.exception),
+                                 self.refusal(path, "xmp:CreateDate: 'yesterday' is not an XMP date"))
+                self.assertEqual(rb(path), original)
+
+    def test_every_form_of_date_xmp_has_is_taken(self):
+        path = self.copy("sample.png")
+        for date in ("2026", "2026-03", "2026-03-14", "2026-03-14T09:30", "2026-03-14T09:30Z",
+                     "2026-03-14T09:30:00+01:00", "2026-03-14T09:30:00.25-08:00"):
+            with self.subTest(date=date):
+                self.assertEqual(self.run_cli("set", path, "dc:date=" + date), (0, "", ""))
+        for date in ("14 March 2026", "2026-3-14", "2026-03-14 09:30", "20260314", "2026-03-14T09",
+                     ""):
+            with self.subTest(date=date):
+                md = Metadata()
+                md.set("dc:date", [date])
+                self.assertEqual(imprint.objections(path, md),
+                                 ["dc:date: %r is not an XMP date" % date])
+
+    def test_a_second_value_where_xmp_has_one_is_refused(self):
+        path = self.copy("sample.jpg")
+        for key in ("dc:identifier", "dc:format", "dc:source", "dc:coverage", "xmp:ModifyDate"):
+            with self.subTest(key=key):
+                first, second = ("2026", "2027") if key.startswith("xmp:") else ("one", "two")
+                self.assertEqual(self.run_cli("set", path, "%s=%s" % (key, first)), (0, "", ""))
+                original = rb(path)
+                self.assertEqual(self.run_cli("add", path, "%s=%s" % (key, second)),
+                                 (2, "", self.printed(path, "%s: XMP holds one value here" % key)))
+                self.assertEqual(rb(path), original)
+        # Several dates of the file, and anything on a part of it, are XMP's to hold.
+        self.assertEqual(self.run_cli("set", path, "dc:date=2026", "dc:date=2027",
+                                      "column[a].dc:date=soon", "column[a].dc:source=x",
+                                      "column[a].dc:source=y"), (0, "", ""))
+
+    def test_force_stores_it_with_a_warning(self):
+        path = self.copy("sample.pdf")
+        code, out, err = self.run_cli("set", path, "dc:date=next week", "dc:source=a",
+                                      "dc:source=b", "--force")
+        self.assertEqual((code, out), (0, ""))
+        self.assertEqual(err, self.printed(path, "dc:date: 'next week' is not an XMP date")
+                         + self.printed(path, "dc:source: XMP holds one value here"))
+        md = imprint.read(path)
+        self.assertEqual(md.get("dc:date"), ["next week"])
+        self.assertEqual(md.get("dc:source"), ["a", "b"])
+        self.assertEqual(imprint.write(path, md, force=True), [])
+
+    def test_what_the_file_already_holds_stops_nothing(self):
+        path = self.copy("sample.png")
+        self.run_cli("set", path, "dc:date=next week", "dc:source=a", "dc:source=b", "--force")
+        self.assertEqual(self.run_cli("set", path, "dc:title=Survey"), (0, "", ""))
+        self.assertEqual(self.run_cli("add", path, "dc:source=c"), (0, "", ""))
+        self.assertEqual(self.run_cli("add", path, "dc:date=2026"), (0, "", ""))
+        self.assertEqual(self.run_cli("add", path, "dc:date=someday"),
+                         (2, "", self.printed(path, "dc:date: 'someday' is not an XMP date")))
+
+    def test_other_kinds_of_file_take_any_value(self):
+        for name in ("sample.txt", "sample.docx", "sample.json", "sample.flac"):
+            with self.subTest(file=name):
+                path = self.copy(name)
+                self.assertEqual(self.run_cli("set", path, "dc:date=next week", "dc:source=a",
+                                              "dc:source=b"), (0, "", ""))
+                self.assertEqual(self.run_cli("check", path, "--no-default"), (0, "", ""))
+
+    def test_check_reports_what_xmp_does_not_allow(self):
+        path = self.copy("sample.png")
+        self.run_cli("set", path, "dc:date=next week", "dc:date=2026", "dc:source=a",
+                     "dc:source=b", "--force")
+        code, out, err = self.run_cli("check", path, "--no-default")
+        self.assertEqual((code, err), (1, ""))
+        self.assertEqual(out.splitlines(), [
+            "%s: dc:date: error: 'next week' is not an XMP date" % path,
+            "%s: dc:source: error: XMP holds one value here" % path])
+        editor = gui.MetadataEditor()
+        editor.load(path)
+        self.assertEqual([(finding.key, finding.value) for finding in editor.findings()],
+                         [("dc:date", "next week"), ("dc:source", "")])
+
+    def test_exiftool_finds_no_fault_with_what_is_stored_unforced(self):
+        if not shutil.which("exiftool"):
+            self.skipTest("exiftool is not installed")
+        path = self.copy("sample.jpg")
+        self.assertEqual(self.run_cli(
+            "set", path, "dc:date=2026-03-14T09:30", "dc:date=2026", "xmp:CreateDate=2026-03",
+            "dc:identifier=urn:x:1", "dc:source=https://example.org/archive"), (0, "", ""))
+        self.assertIn("Validate                        : OK", self.exiftool("-validate", path))
+        # exiftool looks at a date that stands alone.
+        self.run_cli("set", path, "dc:date=next week", "--force")
+        self.assertIn("Invalid date/time format", self.exiftool("-validate", "-warning", "-a", path))
+
     def exiftool(self, *args):
         result = subprocess.run(["exiftool"] + list(args), capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)

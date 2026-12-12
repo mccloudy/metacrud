@@ -53,7 +53,10 @@ A handler subclasses `registry.Handler` and provides:
 - Only where a file of the format must have certain fields (an EPUB its
   title): `objections(data, metadata) -> list`, sentences saying what a write
   would take away. `registry.write` refuses such a write unless it is forced,
-  and then returns the sentences as notes. The base class has none.
+  and then returns the sentences as notes. The base class has none, except
+  for a handler with `form_kind = "xmp"`: there it objects to a value the
+  XMP specification does not allow for its property (`xmp.misfits`) and the
+  file does not already hold.
 
 One handler object serves every file of its format, so a handler keeps
 nothing about a file between calls.

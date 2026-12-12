@@ -25,6 +25,7 @@ import shutil
 import tempfile
 from typing import Dict, List, Optional, Type
 
+from . import xmp
 from .model import Metadata, ImprintError, STORED_FORMS
 
 
@@ -77,9 +78,14 @@ class Handler:
 
     def objections(self, data: bytes, md: Metadata) -> List[str]:
         """What is wrong with giving the file this metadata, though it can
-        be done: taking away what the format says a file must have.  A
-        write goes ahead over objections only when it is forced."""
-        return []
+        be done: taking away what the format says a file must have, or a
+        value its metadata standard does not allow that the file does not
+        hold already.  A write goes ahead over objections only when it is
+        forced."""
+        if self.form_kind != "xmp":
+            return []
+        held = xmp.misfits(self.read(data))
+        return [misfit.sentence() for misfit in xmp.misfits(md) if misfit not in held]
 
     def write_notes(self, old: bytes, new: bytes) -> List[str]:
         """What the user is to be told about a write that turned old into

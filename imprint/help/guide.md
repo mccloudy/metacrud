@@ -907,6 +907,7 @@ There is a line like the last one for every template field that is not set.
 | a unit or quantity kind that is not a term at all | error |
 | a described column the header row does not have | error |
 | a template field that is not set | error |
+| in a picture, PDF, sound or video file: a value XMP does not allow | error |
 | a key its vocabulary does not have | warning |
 | a value that is not on its key's list | warning |
 
@@ -1115,6 +1116,22 @@ one property holding a bag, because XMP lets a structure hold a property
 once. A link is written by its full address, because XMP knows no prefixed
 names. In every other kind of file these keys are lines.
 
+XMP also says what some of its properties hold, and imprint keeps to it in
+these files. `dc:date`, `xmp:CreateDate`, `xmp:ModifyDate` and
+`xmp:MetadataDate` are dates written as XMP writes them: a year (`2026`), a
+month (`2026-03`), a day (`2026-03-14`), or a day and time
+(`2026-03-14T09:30:00Z`). `dc:identifier`, `dc:format`, `dc:source`,
+`dc:coverage` and the three `xmp:` dates have one value each. A command
+that would store anything else is refused:
+
+```text
+imprint: chart.png: dc:date: 'next week' is not an XMP date
+```
+
+With `--force` it is stored all the same, and the same line is printed as a
+warning. A value of that kind which is in the file already, whoever wrote
+it, stops nothing. Other kinds of file take any value for these keys.
+
 ### JSON files
 
 A JSON file, and a notebook, keeps its information in one member named
@@ -1287,4 +1304,5 @@ Commands that change a file accept `--backup`, which keeps the original as
 `FILE.bak`, and `--compact` or `--no-compact`, which say whether a PDF's
 earlier changes are dropped (they are, unless `imprint.conf` says not).
 They also accept `--force`, which removes even what the format says a file
-must have, such as the title of an EPUB book.
+must have, such as the title of an EPUB book, and stores a value the
+format's metadata standard does not allow, such as a date XMP cannot read.

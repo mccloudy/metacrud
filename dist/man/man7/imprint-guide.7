@@ -1109,6 +1109,9 @@ error
 a template field that is not set
 error
 .TP
+in a picture, PDF, sound or video file: a value XMP does not allow
+error
+.TP
 a key its vocabulary does not have
 warning
 .TP
@@ -1365,6 +1368,25 @@ one property holding a bag, because XMP lets a structure hold a property
 once. A link is written by its full address, because XMP knows no prefixed
 names. In every other kind of file these keys are lines.
 .PP
+XMP also says what some of its properties hold, and imprint keeps to it in
+these files. \fBdc:date\fR, \fBxmp:CreateDate\fR, \fBxmp:ModifyDate\fR and
+\fBxmp:MetadataDate\fR are dates written as XMP writes them: a year (\fB2026\fR), a
+month (\fB2026\-03\fR), a day (\fB2026\-03\-14\fR), or a day and time
+(\fB2026\-03\-14T09:30:00Z\fR). \fBdc:identifier\fR, \fBdc:format\fR, \fBdc:source\fR,
+\fBdc:coverage\fR and the three \fBxmp:\fR dates have one value each. A command
+that would store anything else is refused:
+.PP
+.PP
+.RS 4
+.nf
+imprint: chart.png: dc:date: 'next week' is not an XMP date
+.fi
+.RE
+.PP
+With \fB\-\-force\fR it is stored all the same, and the same line is printed as a
+warning. A value of that kind which is in the file already, whoever wrote
+it, stops nothing. Other kinds of file take any value for these keys.
+.PP
 .SS "JSON files"
 .PP
 A JSON file, and a notebook, keeps its information in one member named
@@ -1582,6 +1604,7 @@ Commands that change a file accept \fB\-\-backup\fR, which keeps the original as
 \fBFILE.bak\fR, and \fB\-\-compact\fR or \fB\-\-no\-compact\fR, which say whether a PDF's
 earlier changes are dropped (they are, unless \fBimprint.conf\fR says not).
 They also accept \fB\-\-force\fR, which removes even what the format says a file
-must have, such as the title of an EPUB book.
+must have, such as the title of an EPUB book, and stores a value the
+format's metadata standard does not allow, such as a date XMP cannot read.
 .SH "SEE ALSO"
 \fBimprint\fR(1), \fBimprint\-examples\fR(7)
