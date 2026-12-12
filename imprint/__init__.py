@@ -27,7 +27,7 @@ Public API:
 """
 from .model import (Metadata, Entry, ImprintError, parse_key, format_key, format_scope,
                     split_values)
-from .registry import handler_for, read, write, supported_formats
+from .registry import compact, handler_for, read, write, supported_formats
 from .template import (Template, TemplateField, TemplateSource, available_templates,
                        combine_templates, load_template, load_templates, template_names)
 from .config import Config, ConfigFile, load_config
@@ -47,7 +47,7 @@ __version__ = "1.2.0"
 __all__ = [
     "Metadata", "Entry", "ImprintError", "parse_key", "format_key", "format_scope",
     "split_values",
-    "handler_for", "read", "write", "supported_formats",
+    "compact", "handler_for", "read", "write", "supported_formats",
     "Template", "TemplateField", "load_template", "load_templates",
     "combine_templates", "TemplateSource", "available_templates",
     "template_names", "Config", "ConfigFile", "load_config",

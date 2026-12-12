@@ -7,7 +7,7 @@ how to change it without disturbing anything else.
 |---|---|---|
 | `png.py` | PNG | XMP packet in an `iTXt` chunk |
 | `jpeg.py` | JPG | XMP packet in an APP1 segment |
-| `pdf.py` | PDF | XMP metadata stream, appended as an incremental update |
+| `pdf.py` | PDF | XMP metadata stream, appended as an incremental update in place of the earlier metadata-only ones |
 | `ooxml.py` | Word, PowerPoint, Excel | `docProps/core.xml` and `docProps/custom.xml` |
 | `text.py` | TXT, CSV, source code, Markdown, HTML, CSS | Comment block at the top of the file |
 
@@ -21,6 +21,11 @@ A handler subclasses `registry.Handler` and provides:
   refused.
 - `read_bytes(data) -> Metadata`
 - `write_bytes(data, metadata) -> bytes`: the complete new file content.
+- Only where writes leave earlier metadata in the file (PDF):
+  `write_compact(data, metadata) -> bytes`, the same without what earlier
+  writes left behind, and `compact_bytes(data) -> bytes`, which removes that
+  and leaves the metadata as it is. The base class gives `write_bytes` and
+  the content unchanged.
 
 One handler object serves every file of its format, so a handler keeps
 nothing about a file between calls.

@@ -56,6 +56,9 @@ imprint.write("report.pdf", md)
 
 for entry in imprint.read("report.pdf").entries:
     print(entry.scope, entry.key, entry.value)
+
+imprint.write("report.pdf", md, compact=False)     # keep the PDF's earlier metadata updates
+imprint.compact("report.pdf")                      # drop them; True if the file changed
 ```
 
 `imprint.parse_key("title")` turns what a user types into `(scope, key)`,
@@ -105,7 +108,7 @@ template = imprint.load_template("team")           # or one in a configured libr
 
 config = imprint.load_config("report.pdf")         # the imprint.conf files that apply to a file
 config.libraries, config.default_templates         # also vocabulary_folders, short_names, split,
-                                                   # column_fields, files
+                                                   # compact, column_fields, files
 imprint.available_templates(config)                # each name and the folder it comes from
 template = imprint.load_template(None, config)     # the configured default templates
 

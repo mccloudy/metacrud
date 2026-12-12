@@ -30,6 +30,7 @@
                                                       write the templates' suggested values
     imprint check  FILE [FILE ...] [--template NAME] [--no-default] [--strict]
                                                       report likely slips; changes nothing
+    imprint compact FILE [FILE ...]                   drop the earlier metadata updates of PDFs
     imprint copy   SOURCE TARGET
     imprint export FILE [--format turtle|json|lines]
     imprint templates [FILE] [--json]                 the templates that can be used by name
@@ -55,7 +56,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 from . import __version__
 from .model import Entry, Metadata, ImprintError, parse_key, format_key, format_scope, \
     split_values
-from .registry import read, write, handler_for, supported_formats
+from .registry import compact, read, write, handler_for, supported_formats
 from .config import Config, load_config
 from .template import (DEFAULT_TEMPLATE, Template, TemplateField, available_templates,
                        load_templates)
@@ -260,12 +261,19 @@ def cmd_set(args) -> int:
                 md.add(key, v, scope)
         else:
             md.set(key, values, scope)
-    write(args.file, md, backup=args.backup)
+    write(args.file, md, backup=args.backup, compact=_compacting(args, config))
     _print_near_misses([key for key, _ in _pairs(args.pairs)], config, sys.stderr)
     values = [value for values in grouped.values() for value in values]
     notes = [value_note(value, config) for value in dict.fromkeys(values)]
     _print_notes([note for note in notes if note], sys.stderr)
     return 0
+
+
+def _compacting(args, config: Config) -> bool:
+    """Whether a write compacts: as the command says, else as the configuration says."""
+    if args.compact is not None:
+        return args.compact
+    return config.compact
 
 
 def _separator(args, config: Config) -> Optional[str]:
@@ -322,7 +330,7 @@ def cmd_column(args) -> int:
         return 0
     notes = set_column_fields(md, args.name, _column_fields(args.fields), header,
                               column_fields(config), config)
-    write(args.file, md, backup=args.backup)
+    write(args.file, md, backup=args.backup, compact=_compacting(args, config))
     _print_notes(notes, sys.stderr)
     return 0
 
@@ -387,14 +395,14 @@ def cmd_delete(args) -> int:
             print("imprint: %s: no such key %s" % (args.file, format_key(scope, key)),
                   file=sys.stderr)
             missing += 1
-    write(args.file, md, backup=args.backup)
+    write(args.file, md, backup=args.backup, compact=_compacting(args, load_config(args.file)))
     return 1 if missing else 0
 
 
 def cmd_clear(args) -> int:
     md = read(args.file)
     md.clear()
-    write(args.file, md, backup=args.backup)
+    write(args.file, md, backup=args.backup, compact=_compacting(args, load_config(args.file)))
     return 0
 
 
@@ -410,7 +418,8 @@ def cmd_prefix(args) -> int:
         md.prefixes.pop(name, None)
         changed = True
     if changed:
-        write(args.file, md, backup=args.backup)
+        write(args.file, md, backup=args.backup,
+              compact=_compacting(args, load_config(args.file)))
     else:
         for name, iri in md.used_prefixes().items():
             print("%-14s %s" % (name, iri))
@@ -425,7 +434,7 @@ def cmd_apply(args) -> int:
         print("Nothing to apply: template %s suggests no value this file lacks."
               % template.name)
         return 0
-    write(args.file, md, backup=args.backup)
+    write(args.file, md, backup=args.backup, compact=_compacting(args, load_config(args.file)))
     for field in applied:
         print("%s = %s" % (field.label(), _one_line(field.suggestion)))
     return 0
@@ -443,7 +452,8 @@ def cmd_copy(args) -> int:
             continue
         seen.add(ident)
         dst.set(e.key, src.get(e.key, e.scope), e.scope)
-    write(args.target, dst, backup=args.backup)
+    write(args.target, dst, backup=args.backup,
+          compact=_compacting(args, load_config(args.target)))
     return 0
 
 
@@ -484,6 +494,7 @@ def _config_document(config: Config) -> dict:
         "short_names": config.short_names,
         "view": config.view,
         "split": config.split,
+        "compact": config.compact,
         "column_fields": [{"name": field.name, "key": field.key}
                           for field in column_fields(config)],
     }
@@ -505,6 +516,7 @@ def _print_config(config: Config, stream) -> None:
     print("  %-19s %s" % ("split values at",
                           "(never)" if config.split is None else repr(config.split)),
           file=stream)
+    print("  %-19s %s" % ("compact PDFs", "yes" if config.compact else "no"), file=stream)
     _print_setting("column fields",
                    ["%s = %s" % (field.name, field.key) for field in column_fields(config)],
                    stream)
@@ -759,6 +771,21 @@ def _counts(findings: List[Finding], strict: bool) -> bool:
     return any(finding.severity == ERROR for finding in findings)
 
 
+def cmd_compact(args) -> int:
+    """Compact each file; the status is the worst of the files'."""
+    return max(_compact_file(path, args.backup) for path in args.files)
+
+
+def _compact_file(path: str, backup: bool) -> int:
+    """Compact one file: 0 when done or nothing to do, 2 if it cannot be."""
+    try:
+        compact(path, backup=backup)
+    except _FAILURES as exc:
+        _print_failure(exc)
+        return 2
+    return 0
+
+
 def cmd_gui(args) -> int:
     from . import gui
     return gui.main(args.file, debug=args.debug, templates=args.template or (),
@@ -771,14 +798,31 @@ def _add_no_default(sp) -> None:
 
 
 def _add_file_command(sub, name, func, help_text, writes=False, aliases=()):
-    """Add a subcommand that works on one FILE; commands that write also get --backup."""
+    """Add a subcommand that works on one FILE; commands that write also get
+    --backup, --compact and --no-compact."""
     sp = sub.add_parser(name, help=help_text, aliases=list(aliases))
     sp.add_argument("file", metavar="FILE")
     if writes:
-        sp.add_argument("--backup", action="store_true",
-                        help="keep the original as FILE.bak")
+        _add_write_options(sp)
     sp.set_defaults(func=func)
     return sp
+
+
+def _add_write_options(sp) -> None:
+    """Add the options shared by the commands that change a file."""
+    sp.add_argument("--backup", action="store_true",
+                    help="keep the original as FILE.bak")
+    _add_compact_options(sp)
+
+
+def _add_compact_options(sp) -> None:
+    """Add the options that say whether a write to a PDF compacts it."""
+    choice = sp.add_mutually_exclusive_group()
+    choice.add_argument("--compact", dest="compact", action="store_const", const=True,
+                        help="drop the earlier metadata updates of a PDF, "
+                             "whatever the configuration says")
+    choice.add_argument("--no-compact", dest="compact", action="store_const", const=False,
+                        help="keep the earlier metadata updates of a PDF in the file")
 
 
 def _add_value_options(sp) -> None:
@@ -870,11 +914,17 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--strict", action="store_true", help="count a warning as a failure")
     sp.set_defaults(func=cmd_check)
 
+    sp = sub.add_parser("compact", help="drop the earlier metadata updates kept in PDF files")
+    sp.add_argument("files", metavar="FILE", nargs="+")
+    sp.add_argument("--backup", action="store_true", help="keep each original as FILE.bak")
+    sp.set_defaults(func=cmd_compact)
+
     sp = sub.add_parser("copy", help="copy metadata from one file to another")
     sp.add_argument("source", metavar="SOURCE")
     sp.add_argument("target", metavar="TARGET")
     sp.add_argument("--backup", action="store_true",
                     help="keep the original as TARGET.bak")
+    _add_compact_options(sp)
     sp.set_defaults(func=cmd_copy)
 
     sp = _add_file_command(sub, "export", cmd_export,

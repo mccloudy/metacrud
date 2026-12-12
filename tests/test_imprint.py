@@ -54,6 +54,7 @@ from imprint import export, xmp                   # noqa: E402
 from imprint import gui, load_template, Template, TemplateField   # noqa: E402
 from imprint.cli import build_parser              # noqa: E402
 from imprint.handlers import png as png_mod, jpeg as jpeg_mod  # noqa: E402
+from imprint.handlers import pdf as pdf_mod      # noqa: E402
 from imprint.model import KNOWN_PREFIXES         # noqa: E402
 from imprint import completion, keys, manpage     # noqa: E402
 from imprint import rdfterms, values              # noqa: E402
@@ -64,6 +65,10 @@ import build                                      # noqa: E402
 ALL = ["sample.txt", "sample.csv", "sample.png", "sample.jpg", "sample_exif.jpg",
        "sample.pdf", "sample_xrefstream.pdf", "sample_with_xmp.pdf",
        "sample.docx", "sample.pptx", "sample.xlsx"]
+
+# Signed with a certificate made for the purpose (tests/make_signed_fixtures.py):
+# as it was, and after two metadata updates that the signature therefore covers.
+SIGNED_PDFS = ("sample_signed.pdf", "sample_signed_after_metadata.pdf")
 
 # One sample per comment style, plus the placement special cases.
 TEXT_FAMILY = ["sample.py", "sample.sh", "sample_script", "sample.c", "sample.go", "sample.js",
@@ -690,10 +695,8 @@ class LegacyNameTests(Base):
                 if name.endswith(".docx"):
                     with zipfile.ZipFile(path) as z:
                         stored = z.read("docProps/custom.xml")
-                elif name.endswith(".pdf"):
-                    # A PDF keeps earlier revisions; only the newest one must be clean.
-                    stored = rb(path)[len(rb(os.path.join(FIXTURES, name))):]
                 else:
+                    # In a PDF too: the update the old version appended is dropped.
                     stored = rb(path)
                 stored = stored.replace(b"written by " + self.OLD, b"")   # a value, not a marker
                 self.assertNotIn(self.OLD, stored)
@@ -762,6 +765,446 @@ class SafetyTests(Base):
         md.set("dc:title", ["x"])
         imprint.write(path, md, backup=True)
         self.assertEqual(sha(path + ".bak"), before)
+
+
+class PdfCompactTests(Base):
+    """A PDF is changed by appending an update. A write drops the updates at
+    the end of the file that changed nothing but metadata, and leaves every
+    other update, and all before it, byte for byte."""
+
+    PDFS = ("sample.pdf", "sample_xrefstream.pdf", "sample_with_xmp.pdf")
+    # Each command that writes, as typed after the file to change.
+    WRITING = (
+        ("set", ["imprint:n=1"]),
+        ("add", ["imprint:seed=again"]),
+        ("delete", ["imprint:seed"]),
+        ("clear", []),
+        ("prefix", ["ex=http://example.org/ns#"]),
+        ("apply", ["--template", "TEMPLATE", "--no-default"]),
+    )
+
+    def edit(self, path, value, compact=True):
+        """Give the file one more metadata change."""
+        md = imprint.read(path)
+        md.set("imprint:seed", [value])
+        md.set("dc:title", ["Title " + value])
+        imprint.write(path, md, compact=compact)
+
+    def grown(self, name, edits=3):
+        """A copy of a sample that was changed several times with nothing dropped."""
+        path = self.copy(name)
+        for number in range(edits):
+            self.edit(path, "%02d" % number, compact=False)
+        return path
+
+    @staticmethod
+    def updates(path):
+        """How many times the file was written: the original, then each update in it."""
+        return rb(path).count(b"startxref")
+
+    @staticmethod
+    def with_update(data, objects, trailer_extra=b""):
+        """data followed by a hand-written update that defines these objects,
+        as other software would append one."""
+        doc = pdf_mod.Document(data)
+        out, offsets = bytearray(data), {}
+        for number, body in objects.items():
+            offsets[number] = len(out)
+            out += b"%d 0 obj\n%s\nendobj\n" % (number, body)
+        table = len(out)
+        out += b"xref\n"
+        for number in sorted(offsets):
+            out += b"%d 1\n%010d 00000 n \n" % (number, offsets[number])
+        size = max(doc.trailer["Size"], max(offsets) + 1)
+        out += b"trailer\n<</Size %d/Root %s" % (size, doc.trailer.raw["Root"])
+        for key in ("Info", "ID"):
+            if key in doc.trailer.raw and key.encode() not in trailer_extra:
+                out += b"/%s %s" % (key.encode(), doc.trailer.raw[key])
+        out += b"/Prev %d%s>>\nstartxref\n%d\n%%%%EOF\n" % (doc.startxref, trailer_extra, table)
+        return bytes(out)
+
+    @staticmethod
+    def metadata_object(data, packet):
+        """The file's metadata stream holding another packet: its number and body."""
+        _, number, _ = pdf_mod.Document(data).metadata_stream()
+        return number, (b"<</Type/Metadata/Subtype/XML/Length %d>>\nstream\n%s\nendstream"
+                        % (len(packet), packet))
+
+    def use_config(self, text):
+        """Have the commands and the window read a configuration file with this text."""
+        named = os.path.join(self.dir, "imprint.conf")
+        with open(named, "w", encoding="utf-8", newline="") as handle:
+            handle.write(text)
+        patch = mock.patch.dict(os.environ, {"IMPRINT_CONFIG": named})
+        patch.start()
+        self.addCleanup(patch.stop)
+        return named
+
+    def test_a_pdf_does_not_grow_with_edits(self):
+        for name in self.PDFS:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                self.edit(path, "00")
+                once = os.path.getsize(path)
+                for number in range(1, 12):
+                    self.edit(path, "%02d" % number)
+                self.assertEqual(os.path.getsize(path), once)
+                self.assertEqual(self.updates(path), self.updates(os.path.join(FIXTURES, name)) + 1)
+                self.assertTrue(rb(path).startswith(rb(os.path.join(FIXTURES, name))))
+                self.assertEqual(imprint.read(path).get("imprint:seed"), ["11"])
+
+    def test_without_compacting_every_edit_stays_in_the_file(self):
+        for name in self.PDFS:
+            with self.subTest(file=name):
+                path = self.grown(name, edits=12)
+                self.assertEqual(self.updates(path), self.updates(os.path.join(FIXTURES, name)) + 12)
+                self.assertIn(b"Title 03", rb(path))
+                self.assertEqual(imprint.read(path).get("imprint:seed"), ["11"])
+
+    def test_a_deleted_value_is_gone_from_the_file(self):
+        for compact, found in ((True, False), (False, True)):
+            with self.subTest(compact=compact):
+                path = self.copy("sample.pdf")
+                md = imprint.read(path)
+                md.set("imprint:secret", ["XYZZY-4711"])
+                imprint.write(path, md, compact=compact)
+                md.delete("imprint:secret")
+                imprint.write(path, md, compact=compact)
+                self.assertEqual(b"XYZZY-4711" in rb(path), found)
+                self.assertEqual(imprint.read(path).get("imprint:secret"), [])
+
+    def test_compact_shrinks_a_grown_file_and_keeps_its_metadata(self):
+        for name in self.PDFS:
+            with self.subTest(file=name):
+                original = rb(os.path.join(FIXTURES, name))
+                path = self.grown(name, edits=12)
+                grown, before = os.path.getsize(path), imprint.read(path)
+                self.assertTrue(imprint.compact(path))
+                self.assertEqual(imprint.read(path), before)
+                self.assertTrue(rb(path).startswith(original))
+                self.assertEqual(self.updates(path), self.updates(os.path.join(FIXTURES, name)) + 1)
+                self.assertLess(os.path.getsize(path), grown // 3)
+                once = sha(path)
+                self.assertFalse(imprint.compact(path))
+                self.assertEqual(sha(path), once)
+
+    def test_compact_gives_the_file_a_compacting_write_gives(self):
+        for name in self.PDFS:
+            with self.subTest(file=name):
+                grown = self.grown(name)
+                imprint.compact(grown)
+                written = self.copy(name, "written.pdf")
+                self.edit(written, "02")
+                self.assertEqual(rb(grown), rb(written))
+
+    def test_compact_leaves_other_files_alone(self):
+        for name in ("sample.pdf", "legacy_sample.pdf", "sample.png", "sample.docx", "sample.csv"):
+            with self.subTest(file=name):
+                path = self.copy(name)
+                before = sha(path)
+                self.assertFalse(imprint.compact(path))
+                self.assertEqual(sha(path), before)
+
+    def test_clearing_gives_back_a_pdf_that_had_no_metadata(self):
+        catalog = b"1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n"
+        pages = b"2 0 obj\n<</Type/Pages/Kids[]/Count 0>>\nendobj\n"
+        head = b"%PDF-1.4\n"
+        original = (head + catalog + pages
+                    + b"xref\n0 3\n0000000000 65535 f \n%010d 00000 n \n%010d 00000 n \n"
+                    % (len(head), len(head + catalog))
+                    + b"trailer\n<</Size 3/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF\n"
+                    % len(head + catalog + pages))
+        path = os.path.join(self.dir, "bare.pdf")
+        wb(path, original)
+        self.assertEqual(imprint.read(path), Metadata())
+        self.edit(path, "00")
+        self.edit(path, "01")
+        self.assertGreater(os.path.getsize(path), len(original))
+        md = imprint.read(path)
+        md.clear()
+        imprint.write(path, md)
+        self.assertEqual(rb(path), original)
+
+    def test_an_update_that_changed_more_than_metadata_is_kept(self):
+        fixture = rb(os.path.join(FIXTURES, "sample.pdf"))
+        doc = pdf_mod.Document(fixture)
+        catalog, catalog_number, _ = doc.catalog()
+        spare = doc.trailer["Size"] + 5
+        cases = {
+            "a new object": ({spare: b"<</Type/Annot/Subtype/Text>>"}, b""),
+            "a signature": ({spare: b"<</Type/Sig/Filter/Adobe.PPKLite/ByteRange[0 10 20 30]"
+                                    b"/Contents<00>>>",
+                             catalog_number: pdf_mod._dict_with(
+                                 catalog, {"AcroForm": b"<</SigFlags 3/Fields[]>>"})}, b""),
+            "a trailer entry": ({}, b"/Extra 1"),
+            "another file identifier": ({}, b"/ID[<00><11>]"),
+        }
+        for label, (objects, trailer_extra) in cases.items():
+            with self.subTest(update=label):
+                path = self.copy("sample.pdf")
+                self.edit(path, "00", compact=False)
+                data = rb(path)
+                changed = dict(objects)
+                if not changed:
+                    number, body = self.metadata_object(data, pdf_mod.Document(data).metadata_stream()[0])
+                    changed[number] = body
+                kept = self.with_update(data, changed, trailer_extra)
+                wb(path, kept)
+                for value in ("01", "02", "03"):
+                    self.edit(path, value)
+                self.assertTrue(rb(path).startswith(kept))
+                self.assertEqual(self.updates(path), self.updates(os.path.join(FIXTURES, "sample.pdf")) + 3)
+                self.assertEqual(imprint.read(path).get("imprint:seed"), ["03"])
+                self.assertFalse(imprint.compact(path))
+
+    def test_an_update_that_frees_an_object_is_kept(self):
+        path = self.copy("sample.pdf")
+        self.edit(path, "00", compact=False)
+        data = rb(path)
+        doc = pdf_mod.Document(data)
+        table = len(data)
+        kept = data + (b"xref\n1 1\n0000000000 00001 f \ntrailer\n<</Size %d/Root %s/Info %s/Prev %d>>\n"
+                       b"startxref\n%d\n%%%%EOF\n"
+                       % (doc.trailer["Size"], doc.trailer.raw["Root"], doc.trailer.raw["Info"],
+                          doc.startxref, table))
+        wb(path, kept)
+        self.edit(path, "01")
+        self.edit(path, "02")
+        self.assertTrue(rb(path).startswith(kept))
+        self.assertEqual(self.updates(path), self.updates(os.path.join(FIXTURES, "sample.pdf")) + 3)
+
+    def test_other_software_s_metadata_update_is_dropped_and_its_metadata_kept(self):
+        fixture = rb(os.path.join(FIXTURES, "sample_with_xmp.pdf"))
+        packet = pdf_mod.Document(fixture).metadata_stream()[0]
+        theirs = packet.replace(b">fixture<", b">another program<")
+        self.assertNotEqual(theirs, packet)
+        path = self.copy("sample_with_xmp.pdf")
+        number, body = self.metadata_object(fixture, theirs)
+        wb(path, self.with_update(fixture, {number: body}))
+        before = imprint.read(path)
+        self.edit(path, "00")
+        self.assertTrue(rb(path).startswith(fixture))
+        self.assertEqual(self.updates(path), self.updates(os.path.join(FIXTURES, "sample_with_xmp.pdf")) + 1)
+        stored = pdf_mod.Document(rb(path)).metadata_stream()[0]
+        self.assertIn(b">another program<", stored)
+        self.assertEqual(imprint.read(path).get("dc:creator"), before.get("dc:creator"))
+
+    def test_other_software_s_metadata_update_survives_compact_unchanged(self):
+        fixture = rb(os.path.join(FIXTURES, "sample_with_xmp.pdf"))
+        theirs = pdf_mod.Document(fixture).metadata_stream()[0].replace(b">fixture<", b">another<")
+        path = self.copy("sample_with_xmp.pdf")
+        number, body = self.metadata_object(fixture, theirs)
+        data = self.with_update(fixture, {number: body})
+        data = self.with_update(data, {number: body.replace(b">another<", b">a third<")})
+        wb(path, data)
+        before = imprint.read(path)
+        self.assertTrue(imprint.compact(path))
+        self.assertEqual(imprint.read(path), before)
+        self.assertEqual(self.updates(path), self.updates(os.path.join(FIXTURES, "sample_with_xmp.pdf")) + 1)
+        self.assertEqual(pdf_mod.Document(rb(path)).metadata_stream()[0],
+                         theirs.replace(b">another<", b">a third<"))
+        self.assertNotIn(b">another<", rb(path))
+
+    def test_a_hybrid_update_is_kept(self):
+        path = self.copy("sample.pdf")
+        self.edit(path, "00", compact=False)
+        data = rb(path)
+        doc = pdf_mod.Document(data)
+        number, body = self.metadata_object(data, doc.metadata_stream()[0])
+        out = bytearray(data)
+        stream_at = len(out)
+        numbers = pdf_mod._ObjectNumbers(doc.trailer["Size"])
+        out += pdf_mod._xref_stream({}, b"/Root " + doc.trailer.raw["Root"], stream_at, numbers)
+        object_at = len(out)
+        out += b"%d 0 obj\n%s\nendobj\n" % (number, body)
+        table = len(out)
+        out += (b"xref\n%d 1\n%010d 00000 n \ntrailer\n<</Size %d/Root %s/Info %s/Prev %d"
+                b"/XRefStm %d>>\nstartxref\n%d\n%%%%EOF\n"
+                % (number, object_at, numbers.size, doc.trailer.raw["Root"],
+                   doc.trailer.raw["Info"], doc.startxref, stream_at, table))
+        kept = bytes(out)
+        wb(path, kept)
+        self.assertTrue(pdf_mod.Document(kept).newest.hybrid)
+        self.edit(path, "01")
+        self.edit(path, "02")
+        self.assertTrue(rb(path).startswith(kept))
+        self.assertEqual(imprint.read(path).get("imprint:seed"), ["02"])
+
+    def test_a_signed_pdf_keeps_every_signed_byte(self):
+        for name in SIGNED_PDFS:
+            signed = rb(os.path.join(FIXTURES, name))
+            with self.subTest(file=name, then="untouched"):
+                path = self.copy(name)
+                self.assertFalse(imprint.compact(path))
+                self.assertEqual(rb(path), signed)
+            with self.subTest(file=name, then="edited"):
+                path = self.copy(name)
+                for value in ("00", "01", "02"):
+                    self.edit(path, value)
+                self.assertTrue(rb(path).startswith(signed))
+                self.assertEqual(self.updates(path), self.updates(os.path.join(FIXTURES, name)) + 1)
+                self.assertEqual(imprint.read(path).get("imprint:seed"), ["02"])
+                self.assertNotIn(b"Title 00", rb(path))
+            with self.subTest(file=name, then="edited without compacting, then compacted"):
+                path = self.grown(name)
+                edited = imprint.read(path)
+                self.assertTrue(imprint.compact(path))
+                self.assertTrue(rb(path).startswith(signed))
+                self.assertEqual(self.updates(path), self.updates(os.path.join(FIXTURES, name)) + 1)
+                self.assertEqual(imprint.read(path), edited)
+            with self.subTest(file=name, then="cleared"):
+                path = self.copy(name)
+                self.edit(path, "00")
+                md = imprint.read(path)
+                md.clear()
+                imprint.write(path, md)
+                self.assertTrue(rb(path).startswith(signed))
+                self.assertEqual(imprint.read(path), Metadata())
+
+    def test_metadata_written_before_signing_stays_in_the_signed_part(self):
+        name = "sample_signed_after_metadata.pdf"
+        self.assertEqual(imprint.read(os.path.join(FIXTURES, name)).get("dc:title"),
+                         ["Title before signing 2"])
+        path = self.copy(name)
+        self.edit(path, "00")
+        self.edit(path, "01")
+        self.assertEqual(imprint.read(path).get("dc:title"), ["Title 01"])
+        # What the signature covers cannot be taken out, superseded or not.
+        self.assertIn(b"Title before signing 1", rb(path))
+        self.assertIn(b"Title before signing 2", rb(path))
+        self.assertNotIn(b"Title 00", rb(path))
+
+    def test_a_pdf_that_cannot_be_read_is_refused_untouched(self):
+        truncated = self.copy("sample.pdf", "truncated.pdf")
+        wb(truncated, rb(truncated)[:600])
+        for path in (self.copy("sample_encrypted.pdf"), truncated):
+            with self.subTest(file=os.path.basename(path)):
+                before = sha(path)
+                with self.assertRaises(ImprintError):
+                    imprint.compact(path)
+                self.assertEqual(sha(path), before)
+
+    def test_compact_command(self):
+        grown, other = self.grown("sample.pdf"), self.grown("sample_xrefstream.pdf")
+        text = self.copy("sample.txt")
+        before = sha(text)
+        code, out, err = self.run_cli("compact", grown, text, other)
+        self.assertEqual((code, out, err), (0, "", ""))
+        for path, name in ((grown, "sample.pdf"), (other, "sample_xrefstream.pdf")):
+            self.assertEqual(self.updates(path), self.updates(os.path.join(FIXTURES, name)) + 1)
+            self.assertEqual(imprint.read(path).get("imprint:seed"), ["02"])
+        self.assertEqual(sha(text), before)
+        self.assertFalse(os.path.exists(grown + ".bak"))
+
+    def test_compact_command_keeps_a_backup_when_asked(self):
+        grown = self.grown("sample.pdf")
+        before = sha(grown)
+        self.assertEqual(self.run_cli("compact", "--backup", grown), (0, "", ""))
+        self.assertEqual(sha(grown + ".bak"), before)
+        self.assertNotEqual(sha(grown), before)
+
+    def test_compact_command_goes_on_past_a_file_it_cannot_do(self):
+        grown = self.grown("sample.pdf")
+        missing = os.path.join(self.dir, "gone.pdf")
+        encrypted = self.copy("sample_encrypted.pdf")
+        before = sha(encrypted)
+        code, out, err = self.run_cli("compact", missing, encrypted, grown)
+        self.assertEqual((code, out), (2, ""))
+        lines = err.splitlines()
+        self.assertEqual(lines[0], "imprint: %s: no such file" % missing)
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(lines[1].startswith("imprint: "))
+        self.assertEqual(sha(encrypted), before)
+        self.assertEqual(self.updates(grown), self.updates(os.path.join(FIXTURES, "sample.pdf")) + 1)
+
+    def command(self, name, arguments, path, options):
+        """Run one writing command on a file grown by two edits; how many updates it then holds."""
+        template = os.path.join(self.dir, "suggest.template")
+        with open(template, "w", encoding="utf-8", newline="") as handle:
+            handle.write("dc:publisher = Acme\n")
+        arguments = [template if word == "TEMPLATE" else word for word in arguments]
+        code, _, err = self.run_cli(name, path, *(arguments + list(options)))
+        self.assertEqual((code, err), (0, ""))
+        return self.updates(path)
+
+    def test_every_writing_command_follows_the_option_then_the_configuration(self):
+        original = self.updates(os.path.join(FIXTURES, "sample.pdf"))
+        cases = (
+            ("", [], True),
+            ("", ["--no-compact"], False),
+            ("", ["--compact"], True),
+            ("[pdf]\ncompact = no\n", [], False),
+            ("[pdf]\ncompact = no\n", ["--compact"], True),
+            ("[pdf]\ncompact = yes\n", [], True),
+            ("[pdf]\ncompact = yes\n", ["--no-compact"], False),
+        )
+        for config, options, compacts in cases:
+            self.use_config(config)
+            for name, arguments in self.WRITING:
+                with self.subTest(command=name, config=config, options=options):
+                    path = self.grown("sample.pdf", edits=2)
+                    held = self.command(name, arguments, path, options)
+                    self.assertEqual(held, original + 1 if compacts else original + 3)
+
+    def test_copy_follows_the_option_then_the_configuration(self):
+        original = self.updates(os.path.join(FIXTURES, "sample.pdf"))
+        source = self.copy("sample.txt")
+        self.fill(source)
+        for config, options, compacts in (("", [], True), ("", ["--no-compact"], False),
+                                          ("[pdf]\ncompact = no\n", [], False),
+                                          ("[pdf]\ncompact = no\n", ["--compact"], True)):
+            with self.subTest(config=config, options=options):
+                self.use_config(config)
+                target = self.grown("sample.pdf", edits=2)
+                code, _, err = self.run_cli("copy", source, target, *options)
+                self.assertEqual((code, err), (0, ""))
+                self.assertEqual(self.updates(target), original + 1 if compacts else original + 3)
+
+    def test_every_writing_command_takes_the_options_and_not_both(self):
+        parser = build_parser()
+        for name in ("set", "add", "delete", "rm", "clear", "column", "prefix", "apply", "copy"):
+            with self.subTest(command=name):
+                extra = {"column": ["NAME"], "copy": ["TARGET"], "set": ["a=b"], "add": ["a=b"],
+                         "delete": ["a"], "rm": ["a"]}.get(name, [])
+                words = [name, "FILE"] + extra
+                self.assertIsNone(parser.parse_args(words).compact)
+                self.assertIs(parser.parse_args(words + ["--compact"]).compact, True)
+                self.assertIs(parser.parse_args(words + ["--no-compact"]).compact, False)
+                with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                    parser.parse_args(words + ["--compact", "--no-compact"])
+
+    def test_setting_is_read_shown_and_checked(self):
+        self.assertTrue(imprint.load_config().compact)
+        named = self.use_config("[pdf]\ncompact = no\n")
+        self.assertFalse(imprint.load_config().compact)
+        code, out, _ = self.run_cli("config")
+        self.assertIn("  compact PDFs        no\n", out)
+        code, out, _ = self.run_cli("config", "--json")
+        self.assertIs(json.loads(out)["compact"], False)
+        self.use_config("[pdf]\ncompact = sometimes\n")
+        path = self.copy("sample.pdf")
+        before = sha(path)
+        code, out, err = self.run_cli("set", path, "title=New")
+        self.assertEqual((code, out), (2, ""))
+        self.assertEqual(err, "imprint: %s: compact in [pdf] is 'sometimes'; write yes or no\n" % named)
+        self.assertEqual(sha(path), before)
+
+    def test_window_saves_as_the_configuration_says(self):
+        original = self.updates(os.path.join(FIXTURES, "sample.pdf"))
+        for config, held in (("", original + 1), ("[pdf]\ncompact = no\n", original + 3)):
+            with self.subTest(config=config):
+                self.use_config(config)
+                path = self.grown("sample.pdf", edits=2)
+                editor = gui.MetadataEditor()
+                editor.load(path)
+                editor.add("imprint:project", "Artemis")
+                editor.save()
+                self.assertEqual(self.updates(path), held)
+                self.assertEqual(imprint.read(path).get("imprint:project"), ["Artemis"])
+
+    def test_compact_is_part_of_the_api(self):
+        self.assertIn("compact", imprint.__all__)
+        self.assertIs(imprint.compact, imprint.registry.compact)
 
 
 class TransferTests(Base):
@@ -1689,6 +2132,7 @@ class ConfigTests(Base):
             "  short names         no",
             "  view                sectioned",
             "  split values at     ';'",
+            "  compact PDFs        yes",
             "  column fields       unit = qudt:hasUnit",
             "                      kind = qudt:hasQuantityKind",
             "                      type = csvw:datatype",
@@ -3788,14 +4232,18 @@ class ManualPageTests(Base):
                     if action.option_strings and action.help != "show this help message and exit":
                         self.assertTrue(action.help, "%s %s has no description"
                                         % (name, action.option_strings))
-        for usage in ("\\fBimprint set\\fR [\\-\\-backup] [\\-\\-prefix NAME=IRI] "
+        for usage in ("\\fBimprint set\\fR [\\-\\-backup] [\\-\\-compact] [\\-\\-no\\-compact] "
+                      "[\\-\\-prefix NAME=IRI] "
                       "[\\-\\-split TEXT] [\\-\\-no\\-split] "
                       "FILE KEY=VALUE ...",
                       "\\fBimprint list\\fR [\\-\\-flat] [\\-\\-json] [\\-\\-template [NAME]] "
                       "[\\-\\-no\\-default] FILE",
-                      "\\fBimprint column\\fR [\\-\\-backup] FILE NAME [FIELD=VALUE ...]",
+                      "\\fBimprint column\\fR [\\-\\-backup] [\\-\\-compact] [\\-\\-no\\-compact] "
+                      "FILE NAME [FIELD=VALUE ...]",
                       "\\fBimprint columns\\fR [\\-\\-json] FILE",
-                      "\\fBimprint prefix\\fR [\\-\\-backup] [\\-\\-remove NAME] FILE [NAME=IRI ...]",
+                      "\\fBimprint prefix\\fR [\\-\\-backup] [\\-\\-compact] [\\-\\-no\\-compact] "
+                      "[\\-\\-remove NAME] FILE [NAME=IRI ...]",
+                      "\\fBimprint compact\\fR [\\-\\-backup] FILE ...",
                       "\\fBimprint export\\fR [\\-\\-format turtle|json|lines] FILE",
                       "\\fBimprint terms\\fR [\\-\\-kind NAME] [\\-\\-json] [\\-\\-ucum\\-license] "
                       "[PREFIX] [SEARCH]",
@@ -4197,7 +4645,8 @@ class KeyTests(Base):
             (["set", path, "dc:format="], []),
             (["set", path, "nosuch:key=x"], []),
             (["columns", path, "--"], ["--help", "--json"]),
-            (["set", path, "--"], ["--backup", "--help", "--no-split", "--prefix", "--split"]),
+            (["set", path, "--"], ["--backup", "--compact", "--help", "--no-compact", "--no-split",
+                                   "--prefix", "--split"]),
             (["add", "--split", ",", path, "auth"], ["author="]),
             (["add", "--split", ""], []),
             (["list", path, "--template", ""], ["dublin-core"]),
@@ -6146,6 +6595,97 @@ class IndependentParserTests(Base):
             self.fill(path)
             result = subprocess.run(["qpdf", "--check", path], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def after_signing(self, name):
+        """Copies of a signed sample changed after signing, by what was done to each."""
+        compacted = self.copy(name, "compacted.pdf")
+        appended = self.copy(name, "appended.pdf")
+        later = self.copy(name, "later.pdf")
+        cleared = self.copy(name, "cleared.pdf")
+        for value in ("one", "two", "three"):
+            for path, compact in ((compacted, True), (appended, False), (later, False),
+                                  (cleared, True)):
+                md = imprint.read(path)
+                md.set("dc:title", ["Title " + value])
+                md.set("imprint:project", [value])
+                imprint.write(path, md, compact=compact)
+        imprint.compact(later)
+        md = imprint.read(cleared)
+        md.clear()
+        imprint.write(cleared, md)
+        return {"edited": compacted, "edited without compacting": appended,
+                "compacted later": later, "cleared": cleared}
+
+    def test_signed_pdf_with_pdfsig(self):
+        if not shutil.which("pdfsig"):
+            self.skipTest("pdfsig (poppler-utils) not installed")
+        for name in SIGNED_PDFS:
+            paths = dict(self.after_signing(name), untouched=os.path.join(FIXTURES, name))
+            for label, path in paths.items():
+                with self.subTest(file=name, then=label):
+                    result = subprocess.run(["pdfsig", "-nocert", path], capture_output=True,
+                                            text=True)
+                    self.assertEqual(result.stdout.count("Signature Validation:"), 1, result.stdout)
+                    self.assertIn("Signature Validation: Signature is Valid.", result.stdout)
+
+    def test_signed_pdf_with_pyhanko(self):
+        if not have("pyhanko"):
+            self.skipTest("pyHanko not installed")
+        for name in SIGNED_PDFS:
+            paths = self.after_signing(name)
+            verdicts = {label: self.pyhanko_verdict(path) for label, path in paths.items()}
+            for label, verdict in verdicts.items():
+                with self.subTest(file=name, then=label):
+                    self.assertEqual(verdict[:3], (True, True, True), verdict)
+                    # Dropping updates must not change what a validator makes of the file.
+                    self.assertEqual(verdict, verdicts["edited without compacting"])
+
+    @staticmethod
+    def pyhanko_verdict(path):
+        """What pyHanko says of the file's one signature: whether the signed
+        bytes are intact, the signature valid and the later changes allowed,
+        then how it classes those changes."""
+        from pyhanko.pdf_utils.reader import PdfFileReader
+        from pyhanko.sign.validation import validate_pdf_signature
+        from pyhanko_certvalidator import ValidationContext
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            with open(path, "rb") as handle:
+                signature, = PdfFileReader(handle, strict=False).embedded_signatures
+                trusted = ValidationContext(trust_roots=[signature.signer_cert])
+                status = validate_pdf_signature(signature, trusted)
+        return status.intact, status.valid, status.docmdp_ok, status.modification_level.name
+
+    def compacted(self, name):
+        """A copy of a sample changed three times with nothing dropped, then compacted."""
+        path = self.copy(name)
+        for value in ("one", "two", "three"):
+            md = imprint.read(path)
+            md.set("dc:title", ["Title " + value])
+            imprint.write(path, md, compact=False)
+        imprint.compact(path)
+        return path
+
+    def test_compacted_pdf_with_qpdf(self):
+        if not shutil.which("qpdf"):
+            self.skipTest("qpdf not installed")
+        for name in ("sample.pdf", "sample_xrefstream.pdf", "sample_with_xmp.pdf") + SIGNED_PDFS:
+            with self.subTest(file=name):
+                result = subprocess.run(["qpdf", "--check", self.compacted(name)],
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_compacted_pdf_with_pypdf(self):
+        if not have("pypdf"):
+            self.skipTest("pypdf not installed")
+        import pypdf
+        for name in ("sample.pdf", "sample_xrefstream.pdf", "sample_with_xmp.pdf") + SIGNED_PDFS:
+            with self.subTest(file=name):
+                before = pypdf.PdfReader(os.path.join(FIXTURES, name))
+                after = pypdf.PdfReader(self.compacted(name))
+                self.assertEqual([page.extract_text() for page in after.pages],
+                                 [page.extract_text() for page in before.pages])
+                self.assertEqual(after.metadata.title, "Title three")
 
     def test_word_with_python_docx(self):
         if not have("docx"):

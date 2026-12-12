@@ -19,6 +19,11 @@ section and a new trailer are appended to the end of the file.  Not one byte
 of the original document is changed, which is how PDF is designed to be
 edited (it is also how signatures and form filling work).
 
+Each such update stays in the file, so a compacting write first leaves out
+the updates at the end of the file that changed nothing but metadata, and
+appends one in their place.  An update that changed anything else (a page, a
+form field, a signature) is kept, with everything before it.
+
 The four classic Info-dictionary fields (Title, Author, Subject, Keywords) are
 kept in step with the XMP so every PDF viewer shows them.
 
@@ -65,6 +70,21 @@ class PdfDict(dict):
 
 class PdfString(bytes):
     pass
+
+
+class XrefSection:
+    """One cross-reference section: where it is, what it lists and what its trailer says."""
+
+    def __init__(self, offset: int, entries: Dict[int, Tuple], trailer: PdfDict,
+                 is_stream: bool) -> None:
+        self.offset = offset
+        self.entries = entries
+        self.is_stream = is_stream
+        # As written: the document's trailer is later filled in from older sections.
+        self.trailer_keys = frozenset(trailer)
+        self.hybrid = "XRefStm" in trailer
+        prev = trailer.get("Prev")
+        self.prev: Optional[int] = prev if isinstance(prev, int) else None
 
 
 _REF_RE = re.compile(rb"(\d+)[\x00\t\n\x0c\r ]+(\d+)[\x00\t\n\x0c\r ]+R(?![^\x00\t\n\x0c\r ()<>\[\]{}/%])")
@@ -231,6 +251,7 @@ class Document:
             raise Unsupported("malformed cross-reference pointer")
         self.startxref = int(m.group(1))
         self.xref: Dict[int, Tuple] = {}
+        self.newest: Optional[XrefSection] = None
         self.trailer: Optional[PdfDict] = None
         self.uses_xref_stream = False
         self._objstm_cache: Dict[int, Dict[int, bytes]] = {}
@@ -248,13 +269,11 @@ class Document:
                 raise Unsupported("damaged cross-reference chain")
             seen.add(offset)
             pos = skip_ws(self.data, offset)
-            if self.data.startswith(b"xref", pos):
-                trailer = self._load_classic(pos)
-                is_stream = False
-            else:
-                trailer = self._load_stream(pos)
-                is_stream = True
+            is_stream = not self.data.startswith(b"xref", pos)
+            trailer, entries = self._load_stream(pos) if is_stream else self._load_classic(pos)
+            self._take_entries(entries)
             if first:
+                self.newest = XrefSection(offset, entries, trailer, is_stream)
                 self.trailer = trailer
                 self.uses_xref_stream = is_stream
                 first = False
@@ -267,12 +286,19 @@ class Document:
             if not is_stream and isinstance(trailer.get("XRefStm"), int):
                 if trailer["XRefStm"] not in seen:
                     seen.add(trailer["XRefStm"])
-                    self._load_stream(skip_ws(self.data, trailer["XRefStm"]))
+                    self._take_entries(self._load_stream(skip_ws(self.data, trailer["XRefStm"]))[1])
             prev = trailer.get("Prev")
             offset = prev if isinstance(prev, int) else None
 
-    def _load_classic(self, pos: int) -> PdfDict:
+    def _take_entries(self, entries: Dict[int, Tuple]) -> None:
+        """Add a section's entries; an object already listed by a newer section keeps that entry."""
+        for num, entry in entries.items():
+            self.xref.setdefault(num, entry)
+
+    def _load_classic(self, pos: int) -> Tuple[PdfDict, Dict[int, Tuple]]:
+        """Read the table at pos: its trailer and the entries it lists."""
         data = self.data
+        entries: Dict[int, Tuple] = {}
         pos = skip_ws(data, pos + 4)
         while not data.startswith(b"trailer", pos):
             m = re.match(rb"(\d+)[\x00\t\n\x0c\r ]+(\d+)", data[pos:pos + 40])
@@ -284,20 +310,19 @@ class Document:
                 m = re.match(rb"(\d{10}) (\d{5}) ([nf])", data[pos:pos + 20])
                 if not m:
                     raise Unsupported("malformed cross-reference entry")
-                num = first + i
-                if num not in self.xref:
-                    if m.group(3) == b"n":
-                        self.xref[num] = ("n", int(m.group(1)), int(m.group(2)))
-                    else:
-                        self.xref[num] = ("f",)
+                if m.group(3) == b"n":
+                    entries.setdefault(first + i, ("n", int(m.group(1)), int(m.group(2))))
+                else:
+                    entries.setdefault(first + i, ("f",))
                 pos = skip_ws(data, pos + m.end())
         pos = skip_ws(data, pos + len(b"trailer"))
         if data[pos:pos + 2] != b"<<":
             raise Unsupported("malformed trailer")
         trailer, _ = parse_dict(data, pos)
-        return trailer
+        return trailer, entries
 
-    def _load_stream(self, pos: int) -> PdfDict:
+    def _load_stream(self, pos: int) -> Tuple[PdfDict, Dict[int, Tuple]]:
+        """Read the cross-reference stream at pos: its dictionary and the entries it lists."""
         d, stream, _, _ = self._object_at(pos)
         if not isinstance(d, PdfDict) or d.get("Type") != "XRef" or stream is None:
             raise Unsupported("cross-reference data not found where expected")
@@ -310,6 +335,7 @@ class Document:
         if row == 0:
             raise Unsupported("malformed cross-reference stream")
         p = 0
+        entries: Dict[int, Tuple] = {}
         for first, count in zip(index[0::2], index[1::2]):
             for i in range(count):
                 if p + row > len(body):
@@ -317,16 +343,13 @@ class Document:
                 f = [int.from_bytes(body[p + sum(w[:k]):p + sum(w[:k + 1])], "big") for k in range(3)]
                 p += row
                 kind = f[0] if w[0] else 1
-                num = first + i
-                if num in self.xref:
-                    continue
                 if kind == 1:
-                    self.xref[num] = ("n", f[1], f[2])
+                    entries.setdefault(first + i, ("n", f[1], f[2]))
                 elif kind == 2:
-                    self.xref[num] = ("c", f[1], f[2])
+                    entries.setdefault(first + i, ("c", f[1], f[2]))
                 else:
-                    self.xref[num] = ("f",)
-        return d
+                    entries.setdefault(first + i, ("f",))
+        return d, entries
 
     # -- objects ------------------------------------------------------------
     def _object_at(self, pos: int):
@@ -521,6 +544,17 @@ class _ObjectNumbers:
         return self.size - 1
 
 
+# What the trailer of an update may hold when the update changed nothing but
+# metadata: the usual keys, and those of a cross-reference stream.
+_UPDATE_TRAILER_KEYS = frozenset((
+    "Size", "Root", "Info", "ID", "Prev",
+    "Type", "W", "Index", "Length", "Filter", "DecodeParms",
+))
+
+# One object of an update: (number, generation, body).
+_Object = Tuple[int, int, bytes]
+
+
 @register
 class PdfHandler(Handler):
     name = "pdf"
@@ -551,102 +585,246 @@ class PdfHandler(Handler):
 
     def write_bytes(self, data: bytes, md: Metadata) -> bytes:
         doc = Document(data)
-        existing, meta_num, meta_gen = doc.metadata_stream()
-        packet = xmp.update_packet(existing, md)
-        cat, cat_num, cat_gen = doc.catalog()
-        info, info_num, info_gen = doc.info()
+        return _updated(doc, _wanted_packet(doc, md), _wanted_info(doc, md))
 
-        size = doc.trailer.get("Size")
-        if not isinstance(size, int):
-            raise Unsupported("trailer has no size")
-        numbers = _ObjectNumbers(max(size, max(doc.xref) + 1 if doc.xref else 0))
-        objects: List[Tuple[int, int, bytes]] = []  # (number, generation, body)
+    def write_compact(self, data: bytes, md: Metadata) -> bytes:
+        doc = Document(data)
+        return _updated(_base_of(doc), _wanted_packet(doc, md), _wanted_info(doc, md))
 
-        # 1. Metadata stream and catalog.
-        if packet is not None:
-            if existing is not None and packet == existing:
-                pass
-            else:
-                rewrite_catalog = meta_num is None
-                if meta_num is None:
-                    meta_num, meta_gen = numbers.take(), 0
-                body = (b"<</Type/Metadata/Subtype/XML/Length %d>>\nstream\n" % len(packet)
-                        + packet + b"\nendstream")
-                objects.append((meta_num, meta_gen, body))
-                if rewrite_catalog:
-                    objects.append((cat_num, cat_gen, self._dict_with(
-                        cat, {"Metadata": b"%d %d R" % (meta_num, meta_gen)})))
-        elif "Metadata" in cat:
-            objects.append((cat_num, cat_gen, self._dict_with(cat, {"Metadata": None})))
-
-        # 2. Info dictionary mirror.
-        wanted = _info_values(md)
-        current = {f: doc.info_text(info, f) for f, _ in INFO_FIELDS}
-        info_ref_raw = doc.trailer.raw.get("Info") if info is not None else None
-        if any((wanted[f] or None) != (current[f] or None) for f, _ in INFO_FIELDS):
-            changes = {f: (encode_text(v) if v else None) for f, v in wanted.items()}
-            if info is None:
-                info = PdfDict()
-                info_num, info_gen = numbers.take(), 0
-            objects.append((info_num, info_gen, self._dict_with(info, changes)))
-            info_ref_raw = b"%d %d R" % (info_num, info_gen)
-
-        if not objects:
+    def compact_bytes(self, data: bytes) -> bytes:
+        doc = Document(data)
+        base = _base_of(doc)
+        if base is doc:
             return data
+        packet, _, _ = doc.metadata_stream()
+        info, _, _ = doc.info()
+        return _updated(base, packet, _info_body(info))
 
-        # 3. Append the objects, then a cross-reference section and trailer.
-        out = bytearray(data)
-        if not out.endswith((b"\n", b"\r")):
-            out += b"\n"
-        offsets: Dict[int, Tuple[int, int]] = {}
-        for num, gen, body in objects:
-            offsets[num] = (len(out), gen)
-            out += b"%d %d obj\n" % (num, gen) + body + b"\nendobj\n"
 
-        trailer_items = [b"/Root " + doc.trailer.raw["Root"]]
-        if info_ref_raw is not None:
-            trailer_items.append(b"/Info " + info_ref_raw)
-        if "ID" in doc.trailer.raw:
-            trailer_items.append(b"/ID " + doc.trailer.raw["ID"])
-        trailer_items.append(b"/Prev %d" % doc.startxref)
+def _wanted_packet(doc: Document, md: Metadata) -> Optional[bytes]:
+    """The XMP packet doc is to have for md, or None for no metadata stream at all."""
+    existing, _, _ = doc.metadata_stream()
+    return xmp.update_packet(existing, md)
 
-        if doc.uses_xref_stream:
-            xref_num = numbers.take()
-            xref_offset = len(out)
-            offsets[xref_num] = (xref_offset, 0)
-            width = 4 if xref_offset < 2 ** 32 else 8
-            nums = sorted(offsets)
-            rows = b"".join(b"\x01" + offsets[n][0].to_bytes(width, "big")
-                            + offsets[n][1].to_bytes(2, "big") for n in nums)
-            index = b" ".join(b"%d %d" % (first, count) for first, count in _runs(nums))
-            out += (b"%d 0 obj\n<</Type/XRef/Size %d/W[1 %d 2]/Index[%s]" % (xref_num, numbers.size, width, index)
-                    + b"".join(trailer_items) + b"/Length %d>>\nstream\n" % len(rows)
-                    + rows + b"\nendstream\nendobj\n")
-        else:
-            xref_offset = len(out)
-            nums = sorted(offsets)
-            out += b"xref\n"
-            for first, count in _runs(nums):
-                out += b"%d %d\n" % (first, count)
-                for n in range(first, first + count):
-                    out += b"%010d %05d n \n" % offsets[n]
-            out += b"trailer\n<</Size %d" % numbers.size + b"".join(trailer_items) + b">>\n"
-        out += b"startxref\n%d\n%%%%EOF\n" % xref_offset
-        return bytes(out)
 
-    @staticmethod
-    def _dict_with(d: PdfDict, changes: Dict[str, Optional[bytes]]) -> bytes:
-        """Serialize d from its original raw values, with some keys replaced or removed."""
-        parts = [b"<<"]
-        for key in d:
-            if key in changes:
-                continue
-            parts.append(b"/" + d.raw_name[key] + b" " + d.raw[key])
-        for key, raw in changes.items():
-            if raw is not None:
-                parts.append(b"/" + key.encode("ascii") + b" " + raw)
-        parts.append(b">>")
-        return b"".join(parts)
+def _wanted_info(doc: Document, md: Metadata) -> Optional[bytes]:
+    """The Info dictionary doc is to have for md, or None for the one it has, if any."""
+    info, _, _ = doc.info()
+    wanted = _info_values(md)
+    current = {f: doc.info_text(info, f) for f, _ in INFO_FIELDS}
+    if all((wanted[f] or None) == (current[f] or None) for f, _ in INFO_FIELDS):
+        return _info_body(info)
+    changes = {f: (encode_text(v) if v else None) for f, v in wanted.items()}
+    return _dict_with(info if info is not None else PdfDict(), changes)
+
+
+def _info_body(info: Optional[PdfDict]) -> Optional[bytes]:
+    """An Info dictionary as it is written in the file, or None when there is none."""
+    return None if info is None else _dict_with(info, {})
+
+
+def _base_of(doc: Document) -> Document:
+    """doc without the updates at its end that changed nothing but metadata."""
+    older = _before_newest_update(doc)
+    while older is not None:
+        doc = older
+        older = _before_newest_update(doc)
+    return doc
+
+
+def _before_newest_update(doc: Document) -> Optional[Document]:
+    """The document as it was before its newest update, if that update changed
+    nothing but metadata; None if it changed more, or is not understood well
+    enough to be sure."""
+    section = doc.newest
+    if section.prev is None or section.hybrid or not section.trailer_keys <= _UPDATE_TRAILER_KEYS:
+        return None
+    offsets = [entry[1] for entry in section.entries.values() if entry[0] == "n"]
+    if not offsets or any(entry[0] == "c" for entry in section.entries.values()):
+        return None
+    start = min(offsets)
+    head = doc.data[:start]
+    if not head.rstrip(b"\r\n ").endswith(b"%%EOF"):
+        return None
+    try:
+        older = Document(head)
+    except Unsupported:
+        return None
+    if older.startxref != section.prev or not _only_metadata_differs(doc, older):
+        return None
+    return older
+
+
+def _only_metadata_differs(newer: Document, older: Document) -> bool:
+    """Whether newer's newest update left older as it was apart from the
+    metadata stream, the Info dictionary and the catalog's pointer to the stream."""
+    if newer.trailer["Root"] != older.trailer["Root"]:
+        return False
+    if newer.trailer.raw.get("ID") != older.trailer.raw.get("ID"):
+        return False
+    catalog, catalog_num, _ = newer.catalog()
+    if catalog_num in newer.newest.entries and not _same_but_metadata(catalog, older.catalog()[0]):
+        return False
+    allowed = [catalog_num] + _metadata_numbers(newer, older)
+    return all(num in allowed if entry[0] == "n" else _same_or_new(older, num, None)
+               for num, entry in newer.newest.entries.items())
+
+
+def _same_but_metadata(catalog: PdfDict, other: PdfDict) -> bool:
+    """Whether two catalogs are written alike apart from their /Metadata entry."""
+    return ({key: catalog.raw[key] for key in catalog if key != "Metadata"}
+            == {key: other.raw[key] for key in other if key != "Metadata"})
+
+
+def _metadata_numbers(newer: Document, older: Document) -> List[int]:
+    """The objects newer's newest update may define besides the catalog: its
+    metadata stream and its Info dictionary, each where older has the same
+    thing under that number or nothing, and its own cross-reference stream."""
+    numbers = []
+    _, metadata, _ = newer.metadata_stream()
+    if metadata is not None and _same_or_new(older, metadata, older.metadata_stream()[1]):
+        numbers.append(metadata)
+    _, info, _ = newer.info()
+    if info is not None and _same_or_new(older, info, older.info()[1]):
+        numbers.append(info)
+    section = newer.newest
+    if section.is_stream:
+        numbers.extend(num for num, entry in section.entries.items()
+                       if entry[1] == section.offset and _same_or_new(older, num, None))
+    return numbers
+
+
+def _same_or_new(older: Document, num: int, held: Optional[int]) -> bool:
+    """Whether num is the object older holds for the same purpose, or one it lacks.
+    With nothing held, whether older lacks the object."""
+    return num == held or older.xref.get(num, ("f",))[0] == "f"
+
+
+def _updated(base: Document, packet: Optional[bytes], info_body: Optional[bytes]) -> bytes:
+    """base's content followed by one update giving it this XMP packet and this
+    Info dictionary; base's content as it is when it holds both already."""
+    size = base.trailer.get("Size")
+    if not isinstance(size, int):
+        raise Unsupported("trailer has no size")
+    numbers = _ObjectNumbers(max(size, max(base.xref) + 1 if base.xref else 0))
+    objects = _metadata_objects(base, packet, numbers)
+    info, _, _ = base.info()
+    info_ref = base.trailer.raw.get("Info") if info is not None else None
+    info_object = _info_object(base, info_body, numbers)
+    if info_object is not None:
+        objects.append(info_object)
+        info_ref = b"%d %d R" % info_object[:2]
+    if not objects:
+        return base.data
+    return _append_update(base, objects, info_ref, numbers)
+
+
+def _metadata_objects(base: Document, packet: Optional[bytes],
+                      numbers: _ObjectNumbers) -> List[_Object]:
+    """The metadata stream holding packet, and the catalog where its pointer
+    to the stream has to change; nothing where base has the packet already."""
+    existing, meta_num, meta_gen = base.metadata_stream()
+    cat, cat_num, cat_gen = base.catalog()
+    if packet is None:
+        if "Metadata" not in cat:
+            return []
+        return [(cat_num, cat_gen, _dict_with(cat, {"Metadata": None}))]
+    if packet == existing:
+        return []
+    objects = []
+    rewrite_catalog = meta_num is None
+    if meta_num is None:
+        meta_num, meta_gen = numbers.take(), 0
+    body = (b"<</Type/Metadata/Subtype/XML/Length %d>>\nstream\n" % len(packet)
+            + packet + b"\nendstream")
+    objects.append((meta_num, meta_gen, body))
+    if rewrite_catalog:
+        objects.append((cat_num, cat_gen, _dict_with(
+            cat, {"Metadata": b"%d %d R" % (meta_num, meta_gen)})))
+    return objects
+
+
+def _info_object(base: Document, body: Optional[bytes],
+                 numbers: _ObjectNumbers) -> Optional[_Object]:
+    """The Info dictionary written as body, or None where base needs no new one."""
+    info, info_num, info_gen = base.info()
+    if body is None or body == _info_body(info):
+        return None
+    if info is None:
+        if body == _dict_with(PdfDict(), {}):
+            return None
+        info_num, info_gen = numbers.take(), 0
+    return info_num, info_gen, body
+
+
+def _append_update(base: Document, objects: List[_Object], info_ref: Optional[bytes],
+                   numbers: _ObjectNumbers) -> bytes:
+    """base's content, then the objects, a cross-reference section of base's
+    own kind listing them, and a trailer."""
+    out = bytearray(base.data)
+    if not out.endswith((b"\n", b"\r")):
+        out += b"\n"
+    offsets: Dict[int, Tuple[int, int]] = {}
+    for num, gen, body in objects:
+        offsets[num] = (len(out), gen)
+        out += b"%d %d obj\n" % (num, gen) + body + b"\nendobj\n"
+
+    trailer_items = [b"/Root " + base.trailer.raw["Root"]]
+    if info_ref is not None:
+        trailer_items.append(b"/Info " + info_ref)
+    if "ID" in base.trailer.raw:
+        trailer_items.append(b"/ID " + base.trailer.raw["ID"])
+    trailer_items.append(b"/Prev %d" % base.startxref)
+
+    xref_offset = len(out)
+    if base.uses_xref_stream:
+        out += _xref_stream(offsets, b"".join(trailer_items), xref_offset, numbers)
+    else:
+        out += _xref_table(offsets, b"".join(trailer_items), numbers)
+    out += b"startxref\n%d\n%%%%EOF\n" % xref_offset
+    return bytes(out)
+
+
+def _xref_stream(offsets: Dict[int, Tuple[int, int]], trailer_items: bytes,
+                 xref_offset: int, numbers: _ObjectNumbers) -> bytes:
+    """A cross-reference stream at xref_offset listing the objects and itself."""
+    offsets = dict(offsets)
+    xref_num = numbers.take()
+    offsets[xref_num] = (xref_offset, 0)
+    width = 4 if xref_offset < 2 ** 32 else 8
+    nums = sorted(offsets)
+    rows = b"".join(b"\x01" + offsets[n][0].to_bytes(width, "big")
+                    + offsets[n][1].to_bytes(2, "big") for n in nums)
+    index = b" ".join(b"%d %d" % (first, count) for first, count in _runs(nums))
+    return (b"%d 0 obj\n<</Type/XRef/Size %d/W[1 %d 2]/Index[%s]" % (xref_num, numbers.size, width, index)
+            + trailer_items + b"/Length %d>>\nstream\n" % len(rows)
+            + rows + b"\nendstream\nendobj\n")
+
+
+def _xref_table(offsets: Dict[int, Tuple[int, int]], trailer_items: bytes,
+                numbers: _ObjectNumbers) -> bytes:
+    """A classic cross-reference table listing the objects, and its trailer."""
+    out = bytearray(b"xref\n")
+    for first, count in _runs(sorted(offsets)):
+        out += b"%d %d\n" % (first, count)
+        for n in range(first, first + count):
+            out += b"%010d %05d n \n" % offsets[n]
+    out += b"trailer\n<</Size %d" % numbers.size + trailer_items + b">>\n"
+    return bytes(out)
+
+
+def _dict_with(d: PdfDict, changes: Dict[str, Optional[bytes]]) -> bytes:
+    """Serialize d from its original raw values, with some keys replaced or removed."""
+    parts = [b"<<"]
+    for key in d:
+        if key in changes:
+            continue
+        parts.append(b"/" + d.raw_name[key] + b" " + d.raw[key])
+    for key, raw in changes.items():
+        if raw is not None:
+            parts.append(b"/" + key.encode("ascii") + b" " + raw)
+    parts.append(b">>")
+    return b"".join(parts)
 
 
 def _runs(nums: List[int]) -> List[Tuple[int, int]]:
