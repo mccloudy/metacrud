@@ -9,9 +9,11 @@ how to change it without disturbing anything else.
 | `jpeg.py` | JPG | XMP packet in an APP1 segment; past 64 KB, Extended XMP in further APP1 segments |
 | `gif.py` | GIF | XMP packet in an application extension; a GIF 87a file is marked as GIF 89a |
 | `webp.py` | WebP | XMP packet in an `XMP ` chunk, announced in the `VP8X` chunk |
-| `wav.py`, `avi.py` | WAV, AVI | XMP packet in a `_PMX` chunk after the other chunks |
-| `riff.py` | (no format) | The RIFF container that WebP, WAV and AVI share, and the handler for a `_PMX` chunk |
-| `mp3.py` | MP3 | XMP packet in a `PRIV` frame of the ID3v2 tag; a file with no tag gets one |
+| `wav.py`, `avi.py` | WAV, AVI | XMP packet in a `_PMX` chunk after the other chunks; five keys also in the `LIST/INFO` tags players show |
+| `riff.py` | (no format) | The RIFF container that WebP, WAV and AVI share, and the handler for a `_PMX` chunk and the `INFO` list |
+| `mp3.py` | MP3 | XMP packet in a `PRIV` frame of the ID3v2 tag; a file with no tag gets one; five keys also in the frames players show |
+| `id3text.py` | (no format) | Those frames (`TIT2`, `TPE1`, `TCOP`, `TDRC` or `TYER`, `COMM`) to and from entries |
+| `nativetags.py` | (no format) | A format's own tags beside an XMP packet: the packet wins, a tag supplies a key it lacks |
 | `flac.py` | FLAC | Vorbis comments: `TITLE`, `ARTIST`, `DESCRIPTION`, `DATE`, `COPYRIGHT`, `ORGANIZATION` and `LICENSE` for the title, creators, description, date, rights, publisher and license, every other key in one `IMPRINT` comment |
 | `ogg.py` | Ogg Vorbis, Opus | The same comments, in the stream's comment packet; the header's pages are laid out again |
 | `vorbiscomment.py` | (no format) | Vorbis comments to and from entries, for FLAC and Ogg |

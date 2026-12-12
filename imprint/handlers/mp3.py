@@ -20,9 +20,15 @@ flags, data) and usually some zero bytes of padding.  The XMP specification
 (Part 3) puts the packet in a 'PRIV' frame whose owner is 'XMP'.
 
 We add that frame after the tag's other frames, or replace it where it is,
-and correct the tag's length; the other frames, the padding and the sound
-are not changed.  A file with no tag gets one holding that frame alone, and
-loses it again when the metadata is cleared.
+and correct the tag's length; the padding and the sound are not changed.
+A file with no tag gets one, and loses it again when the metadata is
+cleared.
+
+The title, creators, rights, date and description are also in the frames
+players show (id3text.py), kept in step with the packet on every write.
+When other software has set such a frame and the packet has nothing for
+its key, the frame's value is shown.  The packet wins when both speak.
+Every other frame is left as it is.
 """
 from __future__ import annotations
 
@@ -32,6 +38,8 @@ from typing import List, Optional, Tuple
 from ..model import Metadata, ImprintError
 from ..registry import Handler, register
 from .. import xmp
+from . import id3text
+from .nativetags import filled, for_packet
 
 ID3 = b"ID3"
 _HEADER_SIZE = 10          # of the tag and of a frame alike
@@ -84,13 +92,13 @@ class Tag:
         body = b"".join(raw for _, raw in self.frames) + self.padding
         return ID3 + bytes([self.version, self.revision, 0]) + _syncsafe(len(body)) + body
 
-    def frame(self, content: bytes) -> Frame:
-        """A 'PRIV' frame of this tag's version holding content."""
+    def frame(self, name: bytes, content: bytes) -> Frame:
+        """A frame of this tag's version holding content."""
         if self.version >= _SYNCSAFE_FROM:
             length = _syncsafe(len(content))
         else:
             length = struct.pack(">I", len(content))
-        return PRIVATE, PRIVATE + length + b"\x00\x00" + content
+        return name, name + length + b"\x00\x00" + content
 
     def data(self, frame: Frame) -> bytes:
         """What a frame holds, or nothing when its flags say it is
@@ -151,7 +159,7 @@ class Mp3Handler(Handler):
     name = "mp3"
     description = "MP3 sound"
     extensions = (".mp3",)
-    storage = "XMP packet in a 'PRIV' frame of the ID3v2 tag"
+    storage = "XMP packet in a 'PRIV' frame of the ID3v2 tag, and the tag's own frames"
     # Other sound files may begin with an ID3 tag too, so this is used only
     # for .mp3; and an MP3 file may have no tag, so the content is checked
     # here instead of by sniff().
@@ -163,23 +171,29 @@ class Mp3Handler(Handler):
         return head.startswith(ID3)
 
     def read_bytes(self, data: bytes) -> Metadata:
-        return xmp.read_packet(_find(split_file(data)[0])[1])
+        tag = split_file(data)[0]
+        return filled(xmp.read_packet(_find(tag)[1]), id3text.read(tag))
 
     def write_bytes(self, data: bytes, md: Metadata) -> bytes:
         tag, sound = split_file(data)
         index, existing = _find(tag)
-        packet = xmp.update_packet(existing, md)
-        if packet is None and index is None:
-            return data
+        held = xmp.read_packet(existing)
+        packet = xmp.update_packet(existing, for_packet(md, held, id3text.read(tag)))
         if tag is None:
             tag = Tag(_NEW_VERSION, 0, [], b"")
         if tag.version < _FRAMES_FROM:
+            if packet is None:
+                return data
             raise ImprintError("ID3v2.2 tag cannot hold metadata")
-        new = [tag.frame(XMP_OWNER + packet)] if packet is not None else []
-        if index is None:
-            tag.frames = tag.frames + new
-        else:
-            tag.frames = tag.frames[:index] + new + tag.frames[index + 1:]
+        before = tag.frames
+        last = index is None or index == len(before) - 1
+        tag.frames = [frame for at, frame in enumerate(before) if at != index]
+        tag.frames = id3text.updated(tag, md)
+        new = [tag.frame(PRIVATE, XMP_OWNER + packet)] if packet is not None else []
+        at = len(tag.frames) if last else index
+        tag.frames = tag.frames[:at] + new + tag.frames[at:]
+        if tag.frames == before:
+            return data
         if not tag.frames and not tag.padding:
             return sound
         return tag.to_bytes() + sound
