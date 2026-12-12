@@ -46,6 +46,9 @@ A file is in INI form:
     [pdf]
     compact = yes
 
+    [json]
+    form = json-ld
+
     [column fields]
     source = dcterms:source
     type =
@@ -90,7 +93,12 @@ _SETTINGS: Dict[str, Tuple[str, ...]] = {
     "window": ("short names", "view"),
     "values": ("split",),
     "pdf": ("compact",),
+    "json": ("form",),
 }
+
+# The forms a JSON file or notebook can keep its metadata in; the first is
+# the one a file gets when nothing is said.
+JSON_FORMS = ("json-ld", "plain")
 
 # The views the window can open with, as its buttons name them; the first
 # is the one it opens with when nothing is said.
@@ -122,7 +130,8 @@ class Config:
     order, empty when no file names any; `default_template_file` is the file
     that names them.  `split` is None when values are not to be split.
     `compact` says whether a write to a PDF drops the metadata updates
-    earlier writes left in it.  `column_fields` holds what the files
+    earlier writes left in it.  `json_form` is the form a JSON file or
+    notebook that has no metadata yet gets it in.  `column_fields` holds what the files
     say about the usual fields of a column, as (short name, key) pairs in the
     order they are written, the winning file's first; a blank key takes the
     short name away.  `files` lists where configuration was looked for, the
@@ -137,6 +146,7 @@ class Config:
     view: str = WINDOW_VIEWS[0]
     split: Optional[str] = None
     compact: bool = True
+    json_form: str = JSON_FORMS[0]
     column_fields: Tuple[Tuple[str, str], ...] = ()
     files: Tuple[ConfigFile, ...] = ()
 
@@ -234,9 +244,17 @@ class _Merged:
             view=self._view(),
             split=_unquoted(self.single.get(("values", "split"), "")) or None,
             compact=self._switch(("pdf", "compact"), True),
+            json_form=self._json_form(),
             column_fields=tuple(self.column_fields.items()),
             files=files,
         )
+
+    def _json_form(self) -> str:
+        text = self.single.get(("json", "form"), JSON_FORMS[0]).lower().strip()
+        if text not in JSON_FORMS:
+            raise ImprintError("%s: form in [json] is %r; write one of: %s"
+                               % (self.origin[("json", "form")], text, ", ".join(JSON_FORMS)))
+        return text
 
     def _view(self) -> str:
         text = " ".join(self.single.get(("window", "view"), WINDOW_VIEWS[0]).lower().split())

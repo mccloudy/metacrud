@@ -339,7 +339,8 @@ class MetadataEditor:
         """Write the metadata to the open file and return what the writer
         had to say about it. A save there are objections to goes ahead only
         when forced. Raises ImprintError or OSError."""
-        return write(self.path, self.md, compact=self.config.compact, force=force)
+        return write(self.path, self.md, compact=self.config.compact, force=force,
+                     json_form=self.config.json_form)
 
     def force_question(self, objections: List[str]) -> str:
         """What to ask before saving over objections."""

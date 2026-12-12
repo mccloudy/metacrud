@@ -1029,6 +1029,9 @@ split = ;
 [pdf]
 compact = no
 \&
+[json]
+form = plain
+\&
 [column fields]
 source = dcterms:source
 type =
@@ -1043,6 +1046,9 @@ gives \fBset\fR and \fBadd\fR a separator to split values at, as if \fB\-\-split
 typed each time; \fB\-\-no\-split\fR stores one value whole. \fBcompact\fR says whether
 a change to a PDF drops the earlier ones (section 9); it is \fByes\fR unless you
 say otherwise, and \fB\-\-compact\fR or \fB\-\-no\-compact\fR decides for one command.
+\fBform\fR names the form a JSON file or a notebook gets its information in,
+\fBjson\-ld\fR unless you say otherwise or \fBplain\fR (section 9, "JSON files");
+\fB\-\-json\-form\fR decides for one command.
 .PP
 \fBcolumn fields\fR changes the fields every column of a table is described by,
 which are \fBunit\fR, \fBkind\fR, \fBtype\fR and \fBdesc\fR unless you say otherwise. Each
@@ -1149,7 +1155,10 @@ OpenDocument (\fB.odt\fR, \fB.ods\fR, \fB.odp\fR), as LibreOffice saves
 The document properties, as shown under File > Properties
 .TP
 Jupyter notebooks (\fB.ipynb\fR)
-The notebook's own metadata, the title and authors in its title and authors fields
+The notebook's own metadata, the title and authors in its title and authors fields, the rest as in a JSON file
+.TP
+JSON and JSON\-LD (\fB.json\fR, \fB.jsonld\fR)
+A member named \fBimprint\fR of the file's top\-level object, as JSON\-LD or in a plain form
 .TP
 EPUB books (\fB.epub\fR)
 The book's own Dublin Core metadata, in its package file
@@ -1238,6 +1247,93 @@ link by its full address, because XMP knows no prefixed names; any other
 value is text. Earlier versions kept these keys as lines of text in
 \fBimprint:scoped\fR; such a file is still read and is brought up to date the
 next time it is written. In every other kind of file they are lines.
+.PP
+.SS "JSON files"
+.PP
+A JSON file, and a notebook, keeps its information in one member named
+\fBimprint\fR. Only that member is ever written; the rest of the file stays
+byte for byte, and the member is laid out as the file is. There are two
+forms it can be in, and imprint always reads both.
+.PP
+JSON\-LD is the usual one. JSON\-LD is a standard for writing linked data in
+JSON: a \fB@context\fR says what each prefix stands for, and the keys follow.
+.PP
+.PP
+.RS 4
+.nf
+"imprint": {
+  "@context": {
+    "@vocab": "urn:imprint:local/",
+    "dc": "http://purl.org/dc/elements/1.1/",
+    "csvw": "http://www.w3.org/ns/csvw#",
+    "qudt": "http://qudt.org/schema/qudt/",
+    "unit": "http://qudt.org/vocab/unit/"
+  },
+  "@id": "",
+  "dc:title": "Survey",
+  "dc:creator": ["Ada", "Ben"],
+  "project": "Alpha",
+  "csvw:tableSchema": {"csvw:column": {"@list": [
+    {"csvw:name": "depth", "qudt:hasUnit": {"@id": "unit:M"}}
+  ]}}
+}
+.fi
+.RE
+.PP
+A key of your own (\fBproject\fR) has no prefix, as you typed it. One value is
+written alone and several in a list. A value that names a term is a link
+(\fB{"@id": "unit:M"}\fR); any other is text. What you say about a column is a
+description of that column. Any JSON\-LD or RDF tool given this member reads
+it as statements about the file, the same ones \fBimprint export\fR prints,
+without knowing anything about imprint.
+.PP
+The plain form is two lists and nothing to learn: every key as
+\fBimprint list \-\-flat\fR shows it, with its values, and the prefixes.
+.PP
+.PP
+.RS 4
+.nf
+"imprint": {
+  "entries": {
+    "dc:title": ["Survey"],
+    "dc:creator": ["Ada", "Ben"],
+    "local:project": ["Alpha"],
+    "column[depth].qudt:hasUnit": ["unit:M"]
+  },
+  "prefixes": {
+    "dc": "http://purl.org/dc/elements/1.1/",
+    "local": "urn:imprint:local/",
+    "qudt": "http://qudt.org/schema/qudt/",
+    "unit": "http://qudt.org/vocab/unit/"
+  }
+}
+.fi
+.RE
+.PP
+A few lines of any script read it, but an RDF tool sees nothing in it, and
+a key about a column is a string only imprint understands.
+.PP
+JSON\-LD is the default because it is what other software understands
+without being told about imprint. Choose plain when the files are read by
+your own scripts and nothing else: put \fBform = plain\fR under \fB[json]\fR in
+\fBimprint.conf\fR. A file that already has an \fBimprint\fR member keeps the form
+it is in, whatever the setting, so a file does not change form because it
+was edited on another machine. To change it, give \fB\-\-json\-form plain\fR or
+\fB\-\-json\-form json\-ld\fR to any command that writes:
+.PP
+.PP
+.RS 4
+.nf
+imprint set data.json \-\-json\-form plain title="Survey"
+.fi
+.RE
+.PP
+A JSON\-LD file with a \fB@context\fR of its own takes the same member. Its own
+context decides whether an RDF reader of the whole file sees the member:
+it does when that context sets \fB@vocab\fR, and imprint says so when it
+writes. A file whose top level is not an object (a list, say) has nowhere
+for the member and is not changed, nor is one that already has an \fBimprint\fR
+member that is something else.
 .PP
 In an OpenDocument file (\fB.odt\fR, \fB.ods\fR, \fB.odp\fR) the author is what
 LibreOffice shows as "Created by" and the keywords are its Keywords; other

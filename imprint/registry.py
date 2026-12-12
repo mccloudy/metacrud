@@ -44,6 +44,9 @@ class Handler:
     # (camera raw files begin as a TIFF does): such a handler is used only
     # for a file with one of its own extensions.
     shared_signature = False
+    # The forms a format can keep its metadata in, the usual one first, for
+    # a format that has more than one (JSON: JSON-LD or plain).
+    forms: tuple = ()
 
     @classmethod
     def sniff(cls, head: bytes) -> bool:
@@ -64,6 +67,11 @@ class Handler:
     def write_compact(self, data: bytes, md: Metadata) -> bytes:
         """write_bytes, without what earlier writes left behind.  The same
         thing in a format whose writes leave nothing behind."""
+        return self.write_bytes(data, md)
+
+    def write_formed(self, data: bytes, md: Metadata, form: str, keep: bool) -> bytes:
+        """write_bytes in one of the format's forms: the one the file has
+        when it has one and keep is true, else the form named."""
         return self.write_bytes(data, md)
 
     def compact_bytes(self, data: bytes) -> bytes:
@@ -169,14 +177,17 @@ def read(path: str) -> Metadata:
 
 
 def write(path: str, md: Metadata, backup: bool = False, compact: bool = True,
-          force: bool = False) -> List[str]:
+          force: bool = False, json_form: str = "json-ld",
+          keep_form: bool = True) -> List[str]:
     """Rewrite path with md embedded.  Atomic: the original is replaced only on success.
 
     A format that keeps earlier metadata in the file (PDF) loses it here
     unless compact is false.  A write that would take away what the format
     says a file must have (the title of an EPUB) is refused unless force is
-    true.  Returns what the user is to be told about the write, usually
-    nothing.
+    true.  A JSON file or notebook that has no metadata yet gets it in
+    json_form, "json-ld" or "plain"; one that has some keeps the form it is
+    in unless keep_form is false, which converts it.  Returns what the user
+    is to be told about the write, usually nothing.
     """
     with open(path, "rb") as fh:
         data = fh.read()
@@ -185,7 +196,10 @@ def write(path: str, md: Metadata, backup: bool = False, compact: bool = True,
     objections = handler.objections(data, md)
     if objections and not force:
         raise ImprintError("%s: %s" % (path, objections[0]))
-    new = handler.write_compact(data, md) if compact else handler.write_bytes(data, md)
+    if handler.forms:
+        new = handler.write_formed(data, md, json_form, keep_form)
+    else:
+        new = handler.write_compact(data, md) if compact else handler.write_bytes(data, md)
     _replace(path, data, new, handler, md, backup)
     return objections + handler.write_notes(data, new)
 

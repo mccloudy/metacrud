@@ -65,6 +65,7 @@ from imprint.handlers import webp as webp_mod    # noqa: E402
 from imprint.handlers import tiff as tiff_mod    # noqa: E402
 from imprint.handlers import notebook as notebook_mod    # noqa: E402
 from imprint.handlers import ziparchive as zip_mod    # noqa: E402
+from imprint.handlers import jsonfile as json_mod, jsonmember    # noqa: E402
 from imprint.handlers import riff as riff_mod    # noqa: E402
 from imprint.handlers import mp3 as mp3_mod      # noqa: E402
 from imprint.handlers import flac as flac_mod    # noqa: E402
@@ -87,6 +88,8 @@ ALL = ["sample.txt", "sample.csv", "sample.png", "sample.jpg", "sample_exif.jpg"
        "sample.pdf", "sample_xrefstream.pdf", "sample_with_xmp.pdf",
        "sample.docx", "sample.pptx", "sample.xlsx",
        "sample.odt", "sample.ods", "sample.odp", "sample.ipynb",
+       "sample.json", "sample_compact.json", "sample_crlf.json", "sample_empty.json",
+       "sample.jsonld", "sample_vocab.jsonld",
        "sample.zip", "sample_comment.zip",
        "sample.wav", "sample_8bit.wav", "sample_info.wav", "sample.avi",
        "sample.mp3", "sample_id3v23.mp3", "sample_id3v24.mp3", "sample_padded.mp3",
@@ -2841,6 +2844,23 @@ class NotebookTests(Base):
         metadata = self.notebook(path)["metadata"]
         self.assertEqual(metadata["title"], TRICKY[0][1][0])
         self.assertEqual(metadata["authors"], [{"name": "Jane Doe"}, {"name": "Bob Roe"}])
+        ours = metadata["imprint"]
+        self.assertNotIn("dc:title", ours)
+        self.assertNotIn("dc:creator", ours)
+        self.assertEqual(ours["dc:subject"], ["sales", "finance", "north-west"])
+        columns = ours["csvw:tableSchema"]["csvw:column"]["@list"]
+        self.assertEqual(columns[0]["csvw:name"], "air_temp")
+        self.assertEqual(columns[0]["qudt:hasUnit"], {"@id": "unit:DEG_C"})
+        self.assertEqual(ours["@context"]["ex"], "http://example.org/ns#")
+        self.assertEqual(ours["@context"]["@vocab"], "urn:imprint:local/")
+
+    def test_the_plain_form_holds_every_full_key(self):
+        path = self.copy("sample.ipynb")
+        md = self.fill(path)
+        imprint.write(path, md, json_form="plain", keep_form=False)
+        self.assertEqual(imprint.read(path), md)
+        metadata = self.notebook(path)["metadata"]
+        self.assertEqual(metadata["title"], TRICKY[0][1][0])
         entries = metadata["imprint"]["entries"]
         self.assertNotIn("dc:title", entries)
         self.assertNotIn("dc:creator", entries)
@@ -2848,6 +2868,22 @@ class NotebookTests(Base):
         self.assertEqual(entries["column[air_temp].qudt:hasUnit"], ["unit:DEG_C"])
         self.assertEqual(metadata["imprint"]["prefixes"]["ex"], "http://example.org/ns#")
         self.assertEqual(sorted(metadata["imprint"]), ["entries", "prefixes"])
+
+    def test_a_notebook_keeps_the_form_it_has(self):
+        path = self.copy("former_sample.ipynb")
+        self.assertEqual(sorted(self.notebook(path)["metadata"]["imprint"]),
+                         ["entries", "prefixes"])
+        self.assertEqual(self.run_cli("set", path, "dc:subject=x"), (0, "", ""))
+        ours = self.notebook(path)["metadata"]["imprint"]
+        self.assertEqual(ours["entries"], {"local:project": ["Apollo"], "dc:subject": ["x"]})
+        self.assertEqual(self.run_cli("set", path, "--json-form", "json-ld", "dc:subject=y"),
+                         (0, "", ""))
+        ours = self.notebook(path)["metadata"]["imprint"]
+        self.assertEqual((ours["project"], ours["dc:subject"]), ("Apollo", "y"))
+        self.assertEqual(self.run_cli("set", path, "--json-form", "plain", "dc:subject=z"),
+                         (0, "", ""))
+        self.assertEqual(self.notebook(path)["metadata"]["imprint"]["entries"],
+                         {"local:project": ["Apollo"], "dc:subject": ["z"]})
 
     def test_only_the_metadata_object_changes(self):
         path = self.copy("sample.ipynb")
@@ -2868,8 +2904,9 @@ class NotebookTests(Base):
         self.assertEqual(metadata["title"], "Only a title")
         self.assertEqual(self.run_cli("set", path, "dc:subject=x"), (0, "", ""))
         self.assertEqual(self.notebook(path)["metadata"]["imprint"],
-                         {"entries": {"dc:subject": ["x"]},
-                          "prefixes": {"dc": "http://purl.org/dc/elements/1.1/"}})
+                         {"@context": {"@vocab": "urn:imprint:local/",
+                                       "dc": "http://purl.org/dc/elements/1.1/"},
+                          "@id": "", "dc:subject": "x"})
         self.assertEqual(self.run_cli("delete", path, "dc:subject"), (0, "", ""))
         self.assertNotIn("imprint", self.notebook(path)["metadata"])
 
@@ -2920,8 +2957,8 @@ class NotebookTests(Base):
                 data = rb(path)
                 self.assertTrue(data.startswith(mark))
                 self.assertEqual(data.count(b"\n"), data.count(newline))
-                self.assertEqual(self.notebook(path)["metadata"]["imprint"]["entries"],
-                                 {"dc:subject": ["a", "b"]})
+                self.assertEqual(self.notebook(path)["metadata"]["imprint"]["dc:subject"],
+                                 ["a", "b"])
                 md.delete("dc:subject")
                 md.set("dc:title", ["Already titled"])
                 imprint.write(path, md)
@@ -4368,6 +4405,317 @@ class EpubTests(Base):
         self.assertEqual(imprint.handler_for(self.copy("sample.epub")).name, "epub")
 
 
+class JsonTests(Base):
+    """A JSON file keeps its entries in an 'imprint' member of its top-level
+    object, as JSON-LD or in the plain form; nothing else in the file changes."""
+
+    LOCAL = "urn:imprint:local/"
+    DC = "http://purl.org/dc/elements/1.1/"
+    FILES = ["sample.json", "sample_compact.json", "sample_crlf.json", "sample_empty.json",
+             "sample.jsonld", "sample_vocab.jsonld"]
+
+    def described(self):
+        md = Metadata()
+        md.set("dc:title", ["Survey"])
+        md.set("dc:creator", ["Ada", "Zo\u00eb"])
+        md.set("local:project", ["Alpha"])
+        md.set("dcterms:license", ["https://example.org/license"])
+        md.set("cp:revision", ["3"])
+        md.set("qudt:hasUnit", ["unit:M"], ("column", "depth"))
+        md.set("dc:subject", ["reef", "unit:M"], ("column", "depth"))
+        md.set("local:note", ["warm"], ("column", "temp"))
+        md.set("local:reviewed", ["yes"], ("sheet", "Summary"))
+        return md
+
+    def document(self, path):
+        return json.loads(rb(path).decode("utf-8-sig"))
+
+    def test_the_json_ld_form(self):
+        path = self.copy("sample.json")
+        imprint.write(path, self.described())
+        self.assertEqual(self.document(path)["imprint"], {
+            "@context": {
+                "@vocab": self.LOCAL,
+                "dc": self.DC,
+                "dcterms": "http://purl.org/dc/terms/",
+                "cp": {"@id": "http://schemas.openxmlformats.org/package/2006/metadata/"
+                              "core-properties", "@prefix": True},
+                "qudt": "http://qudt.org/schema/qudt/",
+                "unit": "http://qudt.org/vocab/unit/",
+                "csvw": "http://www.w3.org/ns/csvw#",
+                "imprint": "urn:imprint:1.0/",
+            },
+            "@id": "",
+            "dc:title": "Survey",
+            "dc:creator": ["Ada", "Zo\u00eb"],
+            "project": "Alpha",
+            "dcterms:license": {"@id": "https://example.org/license"},
+            "cp:revision": "3",
+            "csvw:tableSchema": {"csvw:column": {"@list": [
+                {"csvw:name": "depth", "qudt:hasUnit": {"@id": "unit:M"},
+                 "dc:subject": ["reef", {"@id": "unit:M"}]},
+                {"csvw:name": "temp", "note": "warm"},
+            ]}},
+            "imprint:part": [{"imprint:partType": "sheet", "imprint:partName": "Summary",
+                              "reviewed": "yes"}],
+        })
+
+    def test_the_plain_form(self):
+        path = self.copy("sample.json")
+        md = Metadata()
+        md.set("dc:title", ["Survey"])
+        md.set("local:project", ["Alpha"])
+        md.set("qudt:hasUnit", ["unit:M"], ("column", "depth"))
+        imprint.write(path, md, json_form="plain")
+        self.assertEqual(self.document(path)["imprint"], {
+            "prefixes": {"dc": self.DC, "local": self.LOCAL,
+                         "qudt": "http://qudt.org/schema/qudt/",
+                         "unit": "http://qudt.org/vocab/unit/"},
+            "entries": {"dc:title": ["Survey"], "local:project": ["Alpha"],
+                        "column[depth].qudt:hasUnit": ["unit:M"]},
+        })
+
+    def test_everything_reads_back_in_both_forms(self):
+        for name in self.FILES:
+            for form in ("json-ld", "plain"):
+                with self.subTest(file=name, form=form):
+                    path = self.copy(name)
+                    md = self.fill(path)
+                    md.set("csvw:name", ["Depth"], ("column", "depth"))
+                    imprint.write(path, md, json_form=form, keep_form=False)
+                    self.assertEqual(imprint.read(path), md)
+                    self.assertEqual(jsonmember.form_of(self.document(path)["imprint"]), form)
+
+    def test_the_member_is_added_last_in_the_files_own_layout(self):
+        md = Metadata()
+        md.set("dc:title", ["Caf\u00e9"])
+        md.set("local:project", ["Alpha"])
+        expected = {
+            "sample.json":
+                ',\n  "imprint": {\n    "@context": {\n      "@vocab": "urn:imprint:local/",\n'
+                '      "dc": "%s"\n    },\n    "@id": "",\n    "dc:title": "Caf\u00e9",\n'
+                '    "project": "Alpha"\n  }\n}\n' % self.DC,
+            "sample_compact.json":
+                ',"imprint":{"@context":{"@vocab":"urn:imprint:local/","dc":"%s"},"@id":"",'
+                '"dc:title":"Caf\\u00e9","project":"Alpha"}}' % self.DC,
+            "sample_crlf.json":
+                ',\r\n\t"imprint": {\r\n\t\t"@context": {\r\n\t\t\t"@vocab": '
+                '"urn:imprint:local/",\r\n\t\t\t"dc": "%s"\r\n\t\t},\r\n\t\t"@id": "",\r\n'
+                '\t\t"dc:title": "Caf\\u00e9",\r\n\t\t"project": "Alpha"\r\n\t}\r\n}\r\n' % self.DC,
+            "sample_empty.json":
+                '{"imprint": {"@context": {"@vocab": "urn:imprint:local/", "dc": "%s"}, '
+                '"@id": "", "dc:title": "Caf\\u00e9", "project": "Alpha"}}\n' % self.DC,
+        }
+        for name, tail in expected.items():
+            with self.subTest(file=name):
+                path = self.copy(name)
+                original = rb(path).decode("utf-8")
+                imprint.write(path, md)
+                written = rb(path).decode("utf-8")
+                self.assertTrue(written.endswith(tail), written)
+                kept = len(written) - len(tail)
+                self.assertEqual(written[:kept], original[:kept])
+                imprint.write(path, Metadata())
+                self.assertEqual(rb(path).decode("utf-8"), original)
+
+    def test_a_file_in_plain_ascii_stays_so(self):
+        path = self.copy("sample_compact.json")
+        md = Metadata()
+        md.set("dc:title", ["Caf\u00e9 \u2603"])
+        imprint.write(path, md)
+        rb(path).decode("ascii")
+        self.assertEqual(imprint.read(path), md)
+        path = self.copy("sample.json")
+        imprint.write(path, md)
+        self.assertIn("Caf\u00e9 \u2603".encode("utf-8"), rb(path))
+
+    def test_a_member_that_is_not_last_is_changed_and_removed_where_it_is(self):
+        for position, text in {
+            "first": '{\n "imprint": {"entries": {"dc:title": ["Old"]}, "prefixes": {}},\n "a": 1\n}\n',
+            "middle": '{"a": 1, "imprint": {"entries": {"dc:title": ["Old"]}, "prefixes": {}}, "b": 2}',
+            "only": '{ "imprint": {"entries": {"dc:title": ["Old"]}, "prefixes": {}} }',
+        }.items():
+            with self.subTest(position=position):
+                path = os.path.join(self.dir, position + ".json")
+                wb(path, text.encode("utf-8"))
+                md = imprint.read(path)
+                self.assertEqual(md.get("dc:title"), ["Old"])
+                md.set("dc:title", ["New"])
+                imprint.write(path, md)
+                written = rb(path).decode("utf-8")
+                start, end = text.index('{"entries"'), text.index('{}}') + 3
+                self.assertEqual(written[:start], text[:start])
+                self.assertTrue(written.endswith(text[end:]))
+                self.assertEqual(imprint.read(path), md)
+                imprint.write(path, Metadata())
+                document = self.document(path)
+                self.assertNotIn("imprint", document)
+                self.assertEqual(document, {key: value for key, value in json.loads(text).items()
+                                            if key != "imprint"})
+
+    def test_a_file_keeps_the_form_it_has(self):
+        path = self.copy("sample.json")
+        self.assertEqual(self.run_cli("set", path, "--json-form", "plain", "title=One"),
+                         (0, "", ""))
+        self.assertEqual(jsonmember.form_of(self.document(path)["imprint"]), "plain")
+        self.assertEqual(self.run_cli("set", path, "project=Alpha"), (0, "", ""))
+        self.assertEqual(self.document(path)["imprint"]["entries"],
+                         {"dc:title": ["One"], "local:project": ["Alpha"]})
+        self.assertEqual(self.run_cli("set", path, "--json-form", "json-ld", "title=Two"),
+                         (0, "", ""))
+        ours = self.document(path)["imprint"]
+        self.assertEqual((ours["dc:title"], ours["project"]), ("Two", "Alpha"))
+        self.assertEqual(self.run_cli("add", path, "keywords=reef"), (0, "", ""))
+        self.assertEqual(jsonmember.form_of(self.document(path)["imprint"]), "json-ld")
+
+    def test_the_configuration_names_the_form_of_a_new_file_only(self):
+        named = os.path.join(self.dir, "imprint.conf")
+        wb(named, b"[json]\nform = plain\n")
+        with mock.patch.dict(os.environ, {"IMPRINT_CONFIG": named}):
+            fresh = self.copy("sample.json")
+            self.assertEqual(self.run_cli("set", fresh, "title=One"), (0, "", ""))
+            self.assertEqual(jsonmember.form_of(self.document(fresh)["imprint"]), "plain")
+            linked = self.copy("sample_compact.json")
+            imprint.write(linked, self.described())
+            self.assertEqual(self.run_cli("set", linked, "title=One"), (0, "", ""))
+            self.assertEqual(jsonmember.form_of(self.document(linked)["imprint"]), "json-ld")
+            other = self.copy("sample_empty.json")
+            self.assertEqual(self.run_cli("set", other, "--json-form", "json-ld", "title=One"),
+                             (0, "", ""))
+            self.assertEqual(jsonmember.form_of(self.document(other)["imprint"]), "json-ld")
+            self.assertEqual(imprint.load_config().json_form, "plain")
+            wb(named, b"[json]\nform = yaml\n")
+            code, out, err = self.run_cli("set", fresh, "title=Two")
+            self.assertEqual((code, out), (2, ""))
+            self.assertEqual(err, "imprint: %s: form in [json] is 'yaml'; write one of: "
+                                  "json-ld, plain\n" % named)
+
+    def test_an_unknown_form_is_refused(self):
+        path = self.copy("sample.json")
+        with self.assertRaises(ImprintError) as caught:
+            imprint.write(path, self.described(), json_form="yaml")
+        self.assertEqual(str(caught.exception), "unknown JSON form 'yaml'")
+
+    def test_a_bare_name_that_is_also_a_prefix_keeps_its_prefix(self):
+        path = self.copy("sample.json")
+        md = Metadata()
+        md.set("dc:title", ["Survey"])
+        md.set("local:dc", ["odd"])
+        md.set("local:project", ["Alpha"])
+        imprint.write(path, md)
+        ours = self.document(path)["imprint"]
+        self.assertEqual((ours["local:dc"], ours["project"]), ("odd", "Alpha"))
+        self.assertEqual(ours["@context"]["local"], self.LOCAL)
+        self.assertEqual(imprint.read(path), md)
+
+    def test_a_key_that_names_its_part_is_a_line(self):
+        path = self.copy("sample.json")
+        md = Metadata()
+        md.set("csvw:name", ["Depth"], ("column", "depth"))
+        imprint.write(path, md)
+        self.assertEqual(self.document(path)["imprint"]["imprint:scoped"],
+                         ["column[depth].csvw:name = Depth"])
+        self.assertEqual(imprint.read(path), md)
+
+    def test_files_not_understood_are_refused_and_left_alone(self):
+        ld = '{"imprint": {"@context": {"@vocab": "urn:imprint:local/"%s}%s}}'
+        cases = {
+            "not JSON": ('{"a": 1', json_mod.NOT_JSON),
+            "not UTF-8": (b'{"a": "\xff"}', json_mod.NOT_JSON),
+            "a list": ('[{"a": 1}]', json_mod.NOT_AN_OBJECT),
+            "a number": ("5", json_mod.NOT_AN_OBJECT),
+            "someone else's member": ('{"imprint": "Penguin"}', jsonmember.UNREADABLE),
+            "neither form": ('{"imprint": {"entries": {}}}', jsonmember.UNREADABLE),
+            "values not lists": ('{"imprint": {"entries": {"dc:x": "y"}, "prefixes": {}}}',
+                                 jsonmember.UNREADABLE),
+            "the member twice": ('{"imprint": {"entries": {}, "prefixes": {}}, "a": 1, '
+                                 '"imprint": {"entries": {}, "prefixes": {}}}', json_mod.TWICE),
+            "another vocabulary": ('{"imprint": {"@context": {"@vocab": "http://example.org/"}}}',
+                                   jsonmember.UNREADABLE),
+            "a context by address": ('{"imprint": {"@context": "http://example.org/c"}}',
+                                     jsonmember.UNREADABLE),
+            "about something else": (ld % ("", ', "@id": "http://example.org/x"'),
+                                     jsonmember.UNREADABLE),
+            "a nested value": (ld % ("", ', "x": {"y": "z"}'), jsonmember.UNREADABLE),
+            "a typed value": (ld % ("", ', "x": {"@value": "1", "@type": "xsd:integer"}'),
+                              jsonmember.UNREADABLE),
+            "a number for a value": (ld % ("", ', "x": 5'), jsonmember.UNREADABLE),
+            "an undeclared prefix": (ld % ("", ', "ex:x": "y"'), jsonmember.UNREADABLE),
+            "a keyword": (ld % ("", ', "@type": "x"'), jsonmember.UNREADABLE),
+            "a column without a name": (
+                ld % (', "csvw": "http://www.w3.org/ns/csvw#"',
+                      ', "csvw:tableSchema": {"csvw:column": {"@list": [{"x": "y"}]}}'),
+                jsonmember.UNREADABLE),
+            "columns not in a list": (
+                ld % (', "csvw": "http://www.w3.org/ns/csvw#"',
+                      ', "csvw:tableSchema": {"csvw:column": [{"csvw:name": "a"}]}'),
+                jsonmember.UNREADABLE),
+        }
+        for label, (content, message) in cases.items():
+            with self.subTest(label):
+                path = os.path.join(self.dir, "case.json")
+                data = content if isinstance(content, bytes) else content.encode("utf-8")
+                wb(path, data)
+                with self.assertRaises(ImprintError) as caught:
+                    imprint.read(path)
+                self.assertEqual(str(caught.exception), message)
+                with self.assertRaises(ImprintError) as caught:
+                    imprint.write(path, self.described())
+                self.assertEqual(str(caught.exception), message)
+                self.assertEqual(rb(path), data)
+
+    def test_a_member_named_imprint_deeper_in_the_file_is_not_ours(self):
+        path = self.copy("sample.json")
+        self.assertEqual(imprint.read(path).entries, [])
+        imprint.write(path, self.described())
+        self.assertEqual(self.document(path)["nested"], {"imprint": "not ours"})
+
+    def test_a_json_ld_file_takes_the_same_member(self):
+        path = self.copy("sample.jsonld")
+        self.assertEqual(self.run_cli("set", path, "title=Survey", "project=Alpha"), (0, "", ""))
+        document = self.document(path)
+        self.assertEqual(document["@context"], {"schema": "https://schema.org/"})
+        self.assertEqual(document["imprint"]["project"], "Alpha")
+        self.assertEqual(self.run_cli("get", path, "dc:title"), (0, "Survey\n", ""))
+
+    def test_a_file_whose_vocabulary_shows_the_member_gets_a_note(self):
+        path = self.copy("sample_vocab.jsonld")
+        note = "imprint: %s: the file's @vocab makes the imprint member part of its RDF\n" % path
+        self.assertEqual(self.run_cli("set", path, "title=Survey"), (0, "", note))
+        self.assertEqual(imprint.write(path, imprint.read(path)), [json_mod.SEEN_AS_RDF])
+        self.assertEqual(self.run_cli("clear", path), (0, "", ""))
+        self.assertEqual(rb(path), rb(os.path.join(FIXTURES, "sample_vocab.jsonld")))
+
+    def test_the_window_saves_in_the_configured_form(self):
+        named = os.path.join(self.dir, "imprint.conf")
+        wb(named, b"[json]\nform = plain\n")
+        with mock.patch.dict(os.environ, {"IMPRINT_CONFIG": named}):
+            path = self.copy("sample.json")
+            editor = gui.MetadataEditor()
+            editor.load(path)
+            editor.add("dc:title", "Survey")
+            editor.save()
+        self.assertEqual(jsonmember.form_of(self.document(path)["imprint"]), "plain")
+
+    @unittest.skipUnless(have("rdflib"), "rdflib not installed")
+    def test_an_rdf_reader_gets_the_statements_of_the_export(self):
+        rdflib = importlib.import_module("rdflib")
+        compare = importlib.import_module("rdflib.compare")
+        path = self.copy("sample.json")
+        md = self.described()
+        imprint.write(path, md)
+        base = "http://example.org/sample.json"
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            member = rdflib.Graph().parse(data=json.dumps(self.document(path)["imprint"]),
+                                          format="json-ld", publicID=base)
+        turtle = rdflib.Graph().parse(data=export.to_turtle(md), format="turtle", publicID=base)
+        self.assertEqual(len(member), len(turtle))
+        self.assertTrue(compare.isomorphic(member, turtle))
+        self.assertIn((rdflib.URIRef(base), rdflib.URIRef(self.LOCAL + "project"),
+                       rdflib.Literal("Alpha")), member)
+
+
 class ZipTests(Base):
     """ZIP archives: the block in the archive comment, nothing else changed."""
 
@@ -5394,6 +5742,7 @@ class ConfigTests(Base):
             "  view                sectioned",
             "  split values at     ';'",
             "  compact PDFs        yes",
+            "  JSON form           json-ld",
             "  column fields       unit = qudt:hasUnit",
             "                      kind = qudt:hasQuantityKind",
             "                      type = csvw:datatype",
@@ -7494,15 +7843,18 @@ class ManualPageTests(Base):
                         self.assertTrue(action.help, "%s %s has no description"
                                         % (name, action.option_strings))
         for usage in ("\\fBimprint set\\fR [\\-\\-backup] [\\-\\-force] [\\-\\-compact] [\\-\\-no\\-compact] "
+                      "[\\-\\-json\\-form FORM] "
                       "[\\-\\-prefix NAME=IRI] "
                       "[\\-\\-split TEXT] [\\-\\-no\\-split] "
                       "FILE KEY=VALUE ...",
                       "\\fBimprint list\\fR [\\-\\-flat] [\\-\\-json] [\\-\\-template [NAME]] "
                       "[\\-\\-no\\-default] FILE",
                       "\\fBimprint column\\fR [\\-\\-backup] [\\-\\-force] [\\-\\-compact] [\\-\\-no\\-compact] "
+                      "[\\-\\-json\\-form FORM] "
                       "FILE NAME [FIELD=VALUE ...]",
                       "\\fBimprint columns\\fR [\\-\\-json] FILE",
                       "\\fBimprint prefix\\fR [\\-\\-backup] [\\-\\-force] [\\-\\-compact] [\\-\\-no\\-compact] "
+                      "[\\-\\-json\\-form FORM] "
                       "[\\-\\-remove NAME] FILE [NAME=IRI ...]",
                       "\\fBimprint compact\\fR [\\-\\-backup] FILE ...",
                       "\\fBimprint export\\fR [\\-\\-format turtle|json|lines] FILE",
@@ -7906,7 +8258,9 @@ class KeyTests(Base):
             (["set", path, "dc:format="], []),
             (["set", path, "nosuch:key=x"], []),
             (["columns", path, "--"], ["--help", "--json"]),
-            (["set", path, "--"], ["--backup", "--compact", "--force", "--help", "--no-compact", "--no-split",
+            (["set", path, "--json-form", ""], ["json-ld", "plain"]),
+            (["set", path, "--"], ["--backup", "--compact", "--force", "--help", "--json-form",
+                                   "--no-compact", "--no-split",
                                    "--prefix", "--split"]),
             (["add", "--split", ",", path, "auth"], ["author="]),
             (["add", "--split", ""], []),

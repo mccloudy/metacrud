@@ -7,7 +7,7 @@ The application code. Standard library only.
 | `model.py` | The data model: entries, keys, scopes, prefixes, and the `key = value` text form |
 | `registry.py` | `Handler` base class, handler registration, format detection, safe atomic writes |
 | `xmp.py` | Reads, edits and writes XMP packets (used by the PNG, JPG and PDF handlers) |
-| `nested.py` | Scoped keys as descriptions of the parts of a file (`csvw:tableSchema` for columns, `imprint:part` for the rest), and which values are links: shared by the Turtle export and the XMP packets |
+| `nested.py` | Scoped keys as descriptions of the parts of a file (`csvw:tableSchema` for columns, `imprint:part` for the rest), and which values are links: shared by the Turtle export, the XMP packets and the JSON-LD form of JSON files |
 | `export.py` | Converts metadata to Turtle and JSON |
 | `template.py` | Templates: the fields a file is expected to have, and their suggested values |
 | `config.py` | Configuration: the `imprint.conf` files (user, project, system), the template library folders and the behavior settings they hold |
@@ -60,6 +60,8 @@ for entry in imprint.read("report.pdf").entries:
 
 imprint.write("report.pdf", md, compact=False)     # keep the PDF's earlier metadata updates
 notes = imprint.write("old.gif", md)               # what the user should be told, usually []
+imprint.write("data.json", md, json_form="plain")  # the form a JSON file with no metadata gets
+imprint.write("data.json", md, json_form="json-ld", keep_form=False)   # convert what is there
 imprint.compact("report.pdf")                      # drop them; True if the file changed
 ```
 
@@ -110,7 +112,7 @@ template = imprint.load_template("team")           # or one in a configured libr
 
 config = imprint.load_config("report.pdf")         # the imprint.conf files that apply to a file
 config.libraries, config.default_templates         # also vocabulary_folders, short_names, split,
-                                                   # compact, column_fields, files
+                                                   # compact, json_form, column_fields, files
 imprint.available_templates(config)                # each name and the folder it comes from
 template = imprint.load_template(None, config)     # the configured default templates
 

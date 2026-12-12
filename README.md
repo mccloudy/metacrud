@@ -99,6 +99,15 @@ touched. `--no-compact` on a command that writes, or `compact = no` in
 for one command, and `imprint compact FILE ...` drops them without changing
 the metadata.
 
+**JSON files and notebooks.** The metadata is one member named `imprint` of
+the file's top-level object (of a notebook's `metadata`); nothing else in the
+file is rewritten. It is JSON-LD by default, which any RDF or JSON-LD tool
+reads as statements about the file. A plain form (`entries` and `prefixes`)
+is there for whoever wants a shape a few lines of script can read: set
+`form = plain` under `[json]` in `imprint.conf`. Both forms are always read,
+a file keeps the form it has, and `--json-form plain|json-ld` on a command
+that writes converts it. The guide shows both side by side.
+
 **Large metadata in a JPEG.** One JPEG segment holds under 64 KB. A larger
 packet is stored as Extended XMP, the XMP specification's way: the largest
 values move to further segments and the rest stay in the standard packet,
@@ -290,6 +299,9 @@ split = ;
 [pdf]
 compact = no
 
+[json]
+form = plain
+
 [column fields]
 source = dcterms:source
 type =
@@ -307,6 +319,10 @@ type =
   typed each time; `--no-split` turns it off for one command.
 - `compact`: whether a write to a PDF drops the earlier metadata updates
   (`yes` unless set); `--compact` and `--no-compact` decide for one command.
+- `form`: the form a JSON file or notebook gets its metadata in: `json-ld`
+  (the default: a standard other software reads) or `plain` (two simple
+  lists for your own scripts). A file that has metadata keeps its form;
+  `--json-form` converts it.
 - `[column fields]`: the fields every column of a table is described by, in
   the window's column views and by short name in `imprint column`. Each line
   is a short name, then the key it is stored under; the built-in ones are
