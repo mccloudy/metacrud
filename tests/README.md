@@ -17,6 +17,7 @@ folders.
 | `SourceAndMarkdownTests` | `#!`, `<?php`, front matter and similar stay first; tagged programs still run and compile; config files still parse; Markdown renders the same |
 | `LegacyNameTests` | Files tagged by the earlier `filemeta` versions still read and are upgraded on save |
 | `SafetyTests` | Encrypted, truncated, mislabeled and unsupported files are refused and left unchanged |
+| `PdfCompactTests` | A PDF does not grow with edits and a deleted value is gone from it; `imprint compact`; updates that changed more than metadata, and everything before them, are kept byte for byte, signed samples included; other software's metadata survives; `--compact`, `--no-compact` and the `[pdf] compact` setting on every command that writes and in the window's logic |
 | `TransferTests` | Metadata survives a content-only copy, a ZIP round trip and a TAR round trip |
 | `CliTests` | The same operations through the `imprint` command; every command and option parses |
 | `TemplateTests` | Template files parse or are refused with the line number; missing fields are reported without changing any sample file; suggested values are applied only where a value is lacking |
@@ -28,11 +29,11 @@ folders.
 | `ExampleSetTests` | The shipped example configuration, template and vocabulary: written by `imprint config --example` and never over a file, printed by `imprint help`, commented, naming every setting, and offering what the comments say |
 | `KeyTests` | Known keys: which are offered, their descriptions, completing a half-typed key, suggestions for near misses and unknown prefixes; `imprint complete` for every command; the completion scripts, with the bash one run in bash and the zsh one loaded in zsh when those shells are installed |
 | `WindowLogicTests` | The window's editing logic and the Add dialog's key list without a display; the description of each row's key; the window itself, its Add dialog, its row tooltip and its help window when Tkinter and a display are present |
-| `IndependentParserTests` | Tagged files open in other libraries and show the values |
+| `IndependentParserTests` | Tagged files open in other libraries and show the values; compacted PDFs pass `qpdf --check` and keep their pages; signed PDFs changed after signing still validate, with the same verdict whether or not updates were dropped |
 
 Some checks use other software when it is installed and are skipped when it is
 not: Pillow, pypdf, python-docx, python-pptx, openpyxl, PyYAML, markdown-it-py, rdflib,
-qpdf, and the interpreters and compilers for the source samples (sh, node, php,
+pyHanko, qpdf, pdfsig (poppler-utils), and the interpreters and compilers for the source samples (sh, node, php,
 ruby, perl, make, gcc, rustc, go, javac).
 
 ## Sample files
@@ -44,6 +45,12 @@ regenerated.
 `make_fixtures.py` recreates the binary samples (images, PDFs, Office files).
 It needs Pillow, reportlab, pikepdf, python-docx, python-pptx and openpyxl; the
 tests themselves do not.
+
+`make_signed_fixtures.py` recreates the two signed PDFs from `sample.pdf`:
+`sample_signed.pdf`, and `sample_signed_after_metadata.pdf`, which was given
+metadata before it was signed. It needs pyHanko and cryptography, and signs
+with a certificate made for the purpose whose key is thrown away, so the
+files differ on every run.
 
 ## Adding a format
 

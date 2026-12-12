@@ -43,6 +43,9 @@ A file is in INI form:
     [values]
     split = ;
 
+    [pdf]
+    compact = yes
+
     [column fields]
     source = dcterms:source
     type =
@@ -86,6 +89,7 @@ _SETTINGS: Dict[str, Tuple[str, ...]] = {
     "vocabularies": ("library",),
     "window": ("short names", "view"),
     "values": ("split",),
+    "pdf": ("compact",),
 }
 
 # The views the window can open with, as its buttons name them; the first
@@ -116,7 +120,9 @@ class Config:
     searched, and `vocabulary_folders` the folders of local vocabularies.
     `default_templates` are the templates used on every file, in
     order, empty when no file names any; `default_template_file` is the file
-    that names them.  `split` is None when values are not to be split.  `column_fields` holds what the files
+    that names them.  `split` is None when values are not to be split.
+    `compact` says whether a write to a PDF drops the metadata updates
+    earlier writes left in it.  `column_fields` holds what the files
     say about the usual fields of a column, as (short name, key) pairs in the
     order they are written, the winning file's first; a blank key takes the
     short name away.  `files` lists where configuration was looked for, the
@@ -130,6 +136,7 @@ class Config:
     short_names: bool = False
     view: str = WINDOW_VIEWS[0]
     split: Optional[str] = None
+    compact: bool = True
     column_fields: Tuple[Tuple[str, str], ...] = ()
     files: Tuple[ConfigFile, ...] = ()
 
@@ -226,6 +233,7 @@ class _Merged:
             short_names=self._switch(("window", "short names")),
             view=self._view(),
             split=_unquoted(self.single.get(("values", "split"), "")) or None,
+            compact=self._switch(("pdf", "compact"), True),
             column_fields=tuple(self.column_fields.items()),
             files=files,
         )
@@ -238,8 +246,11 @@ class _Merged:
                                   ", ".join(WINDOW_VIEWS)))
         return text
 
-    def _switch(self, setting: Tuple[str, str]) -> bool:
-        text = self.single.get(setting, "no").lower()
+    def _switch(self, setting: Tuple[str, str], default: bool = False) -> bool:
+        """A yes-or-no setting, or default where no file sets it."""
+        if setting not in self.single:
+            return default
+        text = self.single[setting].lower()
         if text not in configparser.ConfigParser.BOOLEAN_STATES:
             raise ImprintError("%s: %s in [%s] is %r; write yes or no"
                                % (self.origin[setting], setting[1], setting[0], text))

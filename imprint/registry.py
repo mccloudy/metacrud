@@ -57,6 +57,16 @@ class Handler:
         """Return new file content carrying md.  Must not alter the payload."""
         raise NotImplementedError
 
+    def write_compact(self, data: bytes, md: Metadata) -> bytes:
+        """write_bytes, without what earlier writes left behind.  The same
+        thing in a format whose writes leave nothing behind."""
+        return self.write_bytes(data, md)
+
+    def compact_bytes(self, data: bytes) -> bytes:
+        """Return the content without what earlier writes left behind, its
+        metadata as it is."""
+        return data
+
 
 # A script named by no known extension is handled as this one is: with '#' comments.
 _SCRIPT_EXTENSION = ".sh"
@@ -136,12 +146,33 @@ def read(path: str) -> Metadata:
     return handler_for(path, data).read(data)
 
 
-def write(path: str, md: Metadata, backup: bool = False) -> None:
-    """Rewrite path with md embedded.  Atomic: the original is replaced only on success."""
+def write(path: str, md: Metadata, backup: bool = False, compact: bool = True) -> None:
+    """Rewrite path with md embedded.  Atomic: the original is replaced only on success.
+
+    A format that keeps earlier metadata in the file (PDF) loses it here
+    unless compact is false.
+    """
     with open(path, "rb") as fh:
         data = fh.read()
     handler = handler_for(path, data)
-    new = handler.write_bytes(data, md)
+    new = handler.write_compact(data, md) if compact else handler.write_bytes(data, md)
+    _replace(path, data, new, handler, md, backup)
+
+
+def compact(path: str, backup: bool = False) -> bool:
+    """Take out of path the metadata earlier writes left behind (in a PDF),
+    leaving its metadata as it is.  Returns whether the file changed."""
+    with open(path, "rb") as fh:
+        data = fh.read()
+    handler = handler_for(path, data)
+    new = handler.compact_bytes(data)
+    _replace(path, data, new, handler, handler.read(data), backup)
+    return new != data
+
+
+def _replace(path: str, data: bytes, new: bytes, handler: Handler, md: Metadata,
+             backup: bool) -> None:
+    """Put new in place of path's content, data, once it is seen to carry md."""
     # Verify before touching the original: what we wrote must read back identically.
     check = handler.read(new)
     if check != md:

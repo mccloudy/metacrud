@@ -1020,6 +1020,9 @@ view = all entries
 [values]
 split = ;
 \&
+[pdf]
+compact = no
+\&
 [column fields]
 source = dcterms:source
 type =
@@ -1031,7 +1034,9 @@ names" checked. \fBview\fR names the view the window opens with: \fBsectioned\fR
 unless you say otherwise, \fBall entries\fR, \fBcolumn outline\fR or \fBcolumn form\fR. A
 file that is not a table opens sectioned when a column view is named. \fBsplit\fR
 gives \fBset\fR and \fBadd\fR a separator to split values at, as if \fB\-\-split ;\fR were
-typed each time; \fB\-\-no\-split\fR stores one value whole.
+typed each time; \fB\-\-no\-split\fR stores one value whole. \fBcompact\fR says whether
+a change to a PDF drops the earlier ones (section 9); it is \fByes\fR unless you
+say otherwise, and \fB\-\-compact\fR or \fB\-\-no\-compact\fR decides for one command.
 .PP
 \fBcolumn fields\fR changes the fields every column of a table is described by,
 which are \fBunit\fR, \fBkind\fR, \fBtype\fR and \fBdesc\fR unless you say otherwise. Each
@@ -1156,6 +1161,16 @@ standard: other programs will treat it as ordinary comments. In a CSV file
 the block sits above the header row, and a program reading the file must be
 told to skip lines starting with \fB#\fR.
 .PP
+A PDF is changed by adding to its end, which is how the format is meant to
+be edited: the pages are never rewritten. Each change would stay in the
+file, so whenever imprint writes it first drops the earlier changes at the
+end of the file that touched nothing but this information. The file does
+not grow with every edit, and a value you delete is gone from it. A change
+of any other kind (a filled form, a signature) is left alone, with
+everything before it. \fB\-\-no\-compact\fR on a command, or \fBcompact = no\fR under
+\fB[pdf]\fR in \fBimprint.conf\fR, keeps the earlier changes; \fBimprint compact FILE\fR
+then drops them when you choose.
+.PP
 \fBimprint formats\fR lists every kind of file imprint can label.
 .PP
 .SH "10. REFERENCE"
@@ -1267,6 +1282,7 @@ imprint columns FILE                      the columns of a table
 imprint prefix FILE [NAME=ADDRESS ...]    list or declare prefixes
 imprint apply  FILE [\-\-template NAME]     write a template's suggested values
 imprint check  FILE ... [\-\-strict]        report what looks like a slip
+imprint compact FILE ...                  drop a PDF's earlier changes
 imprint copy   SOURCE TARGET              copy from one file to another
 imprint export FILE [\-\-format turtle|json|lines]
 imprint terms  [PREFIX [SEARCH]]          look up vocabulary terms
@@ -1283,6 +1299,7 @@ imprint completion bash|zsh|powershell    a Tab\-completion script for a shell
 .RE
 .PP
 Commands that change a file accept \fB\-\-backup\fR, which keeps the original as
-\fBFILE.bak\fR.
+\fBFILE.bak\fR, and \fB\-\-compact\fR or \fB\-\-no\-compact\fR, which say whether a PDF's
+earlier changes are dropped (they are, unless \fBimprint.conf\fR says not).
 .SH "SEE ALSO"
 \fBimprint\fR(1), \fBimprint\-examples\fR(7)

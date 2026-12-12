@@ -832,6 +832,9 @@ view = all entries
 [values]
 split = ;
 
+[pdf]
+compact = no
+
 [column fields]
 source = dcterms:source
 type =
@@ -842,7 +845,9 @@ names" checked. `view` names the view the window opens with: `sectioned`
 unless you say otherwise, `all entries`, `column outline` or `column form`. A
 file that is not a table opens sectioned when a column view is named. `split`
 gives `set` and `add` a separator to split values at, as if `--split ;` were
-typed each time; `--no-split` stores one value whole.
+typed each time; `--no-split` stores one value whole. `compact` says whether
+a change to a PDF drops the earlier ones (section 9); it is `yes` unless you
+say otherwise, and `--compact` or `--no-compact` decides for one command.
 
 `column fields` changes the fields every column of a table is described by,
 which are `unit`, `kind`, `type` and `desc` unless you say otherwise. Each
@@ -940,6 +945,16 @@ standard: other programs will treat it as ordinary comments. In a CSV file
 the block sits above the header row, and a program reading the file must be
 told to skip lines starting with `#`.
 
+A PDF is changed by adding to its end, which is how the format is meant to
+be edited: the pages are never rewritten. Each change would stay in the
+file, so whenever imprint writes it first drops the earlier changes at the
+end of the file that touched nothing but this information. The file does
+not grow with every edit, and a value you delete is gone from it. A change
+of any other kind (a filled form, a signature) is left alone, with
+everything before it. `--no-compact` on a command, or `compact = no` under
+`[pdf]` in `imprint.conf`, keeps the earlier changes; `imprint compact FILE`
+then drops them when you choose.
+
 `imprint formats` lists every kind of file imprint can label.
 
 ## 10. Reference
@@ -1016,6 +1031,7 @@ imprint columns FILE                      the columns of a table
 imprint prefix FILE [NAME=ADDRESS ...]    list or declare prefixes
 imprint apply  FILE [--template NAME]     write a template's suggested values
 imprint check  FILE ... [--strict]        report what looks like a slip
+imprint compact FILE ...                  drop a PDF's earlier changes
 imprint copy   SOURCE TARGET              copy from one file to another
 imprint export FILE [--format turtle|json|lines]
 imprint terms  [PREFIX [SEARCH]]          look up vocabulary terms
@@ -1031,4 +1047,5 @@ imprint completion bash|zsh|powershell    a Tab-completion script for a shell
 ```
 
 Commands that change a file accept `--backup`, which keeps the original as
-`FILE.bak`.
+`FILE.bak`, and `--compact` or `--no-compact`, which say whether a PDF's
+earlier changes are dropped (they are, unless `imprint.conf` says not).

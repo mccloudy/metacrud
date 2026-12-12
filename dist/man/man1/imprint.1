@@ -6,25 +6,27 @@ imprint \- embed key\-value metadata inside files
 .br
 \fBimprint get\fR FILE KEY
 .br
-\fBimprint set\fR [\-\-backup] [\-\-prefix NAME=IRI] [\-\-split TEXT] [\-\-no\-split] FILE KEY=VALUE ...
+\fBimprint set\fR [\-\-backup] [\-\-compact] [\-\-no\-compact] [\-\-prefix NAME=IRI] [\-\-split TEXT] [\-\-no\-split] FILE KEY=VALUE ...
 .br
-\fBimprint add\fR [\-\-backup] [\-\-prefix NAME=IRI] [\-\-split TEXT] [\-\-no\-split] FILE KEY=VALUE ...
+\fBimprint add\fR [\-\-backup] [\-\-compact] [\-\-no\-compact] [\-\-prefix NAME=IRI] [\-\-split TEXT] [\-\-no\-split] FILE KEY=VALUE ...
 .br
-\fBimprint delete\fR [\-\-backup] FILE KEY ...
+\fBimprint delete\fR [\-\-backup] [\-\-compact] [\-\-no\-compact] FILE KEY ...
 .br
-\fBimprint clear\fR [\-\-backup] FILE
+\fBimprint clear\fR [\-\-backup] [\-\-compact] [\-\-no\-compact] FILE
 .br
-\fBimprint column\fR [\-\-backup] FILE NAME [FIELD=VALUE ...]
+\fBimprint column\fR [\-\-backup] [\-\-compact] [\-\-no\-compact] FILE NAME [FIELD=VALUE ...]
 .br
 \fBimprint columns\fR [\-\-json] FILE
 .br
-\fBimprint prefix\fR [\-\-backup] [\-\-remove NAME] FILE [NAME=IRI ...]
+\fBimprint prefix\fR [\-\-backup] [\-\-compact] [\-\-no\-compact] [\-\-remove NAME] FILE [NAME=IRI ...]
 .br
-\fBimprint apply\fR [\-\-backup] [\-\-template NAME] [\-\-no\-default] FILE
+\fBimprint apply\fR [\-\-backup] [\-\-compact] [\-\-no\-compact] [\-\-template NAME] [\-\-no\-default] FILE
 .br
 \fBimprint check\fR [\-\-template NAME] [\-\-no\-default] [\-\-strict] FILE ...
 .br
-\fBimprint copy\fR [\-\-backup] SOURCE TARGET
+\fBimprint compact\fR [\-\-backup] FILE ...
+.br
+\fBimprint copy\fR [\-\-backup] [\-\-compact] [\-\-no\-compact] SOURCE TARGET
 .br
 \fBimprint export\fR [\-\-format turtle|json|lines] FILE
 .br
@@ -83,13 +85,19 @@ Also show the fields the file lacks of the default templates (the configured one
 Leave the default templates out and use only those named.
 .SS "imprint get FILE KEY"
 Print the value(s) of one key.
-.SS "imprint set [\-\-backup] [\-\-prefix NAME=IRI] [\-\-split TEXT] [\-\-no\-split] FILE KEY=VALUE ..."
+.SS "imprint set [\-\-backup] [\-\-compact] [\-\-no\-compact] [\-\-prefix NAME=IRI] [\-\-split TEXT] [\-\-no\-split] FILE KEY=VALUE ..."
 Create or replace keys.
 .PP
 .TP
 \fB\-\-backup\fR
 Keep the original as FILE.bak.
 .TP
+\fB\-\-compact\fR
+Drop the earlier metadata updates of a PDF, whatever the configuration says.
+.TP
+\fB\-\-no\-compact\fR
+Keep the earlier metadata updates of a PDF in the file.
+.TP
 \fB\-\-prefix NAME=IRI\fR
 Declare a namespace prefix first.
 .TP
@@ -98,13 +106,19 @@ Split each VALUE into several values at TEXT, so that \-\-split , stores keyword
 .TP
 \fB\-\-no\-split\fR
 Store each VALUE whole, whatever separator the configuration sets.
-.SS "imprint add [\-\-backup] [\-\-prefix NAME=IRI] [\-\-split TEXT] [\-\-no\-split] FILE KEY=VALUE ..."
+.SS "imprint add [\-\-backup] [\-\-compact] [\-\-no\-compact] [\-\-prefix NAME=IRI] [\-\-split TEXT] [\-\-no\-split] FILE KEY=VALUE ..."
 Append a further value to keys.
 .PP
 .TP
 \fB\-\-backup\fR
 Keep the original as FILE.bak.
 .TP
+\fB\-\-compact\fR
+Drop the earlier metadata updates of a PDF, whatever the configuration says.
+.TP
+\fB\-\-no\-compact\fR
+Keep the earlier metadata updates of a PDF in the file.
+.TP
 \fB\-\-prefix NAME=IRI\fR
 Declare a namespace prefix first.
 .TP
@@ -113,46 +127,76 @@ Split each VALUE into several values at TEXT, so that \-\-split , stores keyword
 .TP
 \fB\-\-no\-split\fR
 Store each VALUE whole, whatever separator the configuration sets.
-.SS "imprint delete [\-\-backup] FILE KEY ..."
+.SS "imprint delete [\-\-backup] [\-\-compact] [\-\-no\-compact] FILE KEY ..."
 Remove keys.
 Also typed as \fBimprint rm\fR.
 .PP
 .TP
 \fB\-\-backup\fR
 Keep the original as FILE.bak.
-.SS "imprint clear [\-\-backup] FILE"
+.TP
+\fB\-\-compact\fR
+Drop the earlier metadata updates of a PDF, whatever the configuration says.
+.TP
+\fB\-\-no\-compact\fR
+Keep the earlier metadata updates of a PDF in the file.
+.SS "imprint clear [\-\-backup] [\-\-compact] [\-\-no\-compact] FILE"
 Remove all metadata.
 .PP
 .TP
 \fB\-\-backup\fR
 Keep the original as FILE.bak.
-.SS "imprint column [\-\-backup] FILE NAME [FIELD=VALUE ...]"
+.TP
+\fB\-\-compact\fR
+Drop the earlier metadata updates of a PDF, whatever the configuration says.
+.TP
+\fB\-\-no\-compact\fR
+Keep the earlier metadata updates of a PDF in the file.
+.SS "imprint column [\-\-backup] [\-\-compact] [\-\-no\-compact] FILE NAME [FIELD=VALUE ...]"
 Describe one column of a CSV or TSV table.
 .PP
 .TP
 \fB\-\-backup\fR
 Keep the original as FILE.bak.
+.TP
+\fB\-\-compact\fR
+Drop the earlier metadata updates of a PDF, whatever the configuration says.
+.TP
+\fB\-\-no\-compact\fR
+Keep the earlier metadata updates of a PDF in the file.
 .SS "imprint columns [\-\-json] FILE"
 List the columns of a CSV or TSV table and their descriptions.
 .PP
 .TP
 \fB\-\-json\fR
 Output JSON.
-.SS "imprint prefix [\-\-backup] [\-\-remove NAME] FILE [NAME=IRI ...]"
+.SS "imprint prefix [\-\-backup] [\-\-compact] [\-\-no\-compact] [\-\-remove NAME] FILE [NAME=IRI ...]"
 List or declare namespace prefixes.
 .PP
 .TP
 \fB\-\-backup\fR
 Keep the original as FILE.bak.
 .TP
+\fB\-\-compact\fR
+Drop the earlier metadata updates of a PDF, whatever the configuration says.
+.TP
+\fB\-\-no\-compact\fR
+Keep the earlier metadata updates of a PDF in the file.
+.TP
 \fB\-\-remove NAME\fR
 Stop declaring a prefix that no key uses any more.
-.SS "imprint apply [\-\-backup] [\-\-template NAME] [\-\-no\-default] FILE"
+.SS "imprint apply [\-\-backup] [\-\-compact] [\-\-no\-compact] [\-\-template NAME] [\-\-no\-default] FILE"
 Write a template's suggested values for the fields a file lacks.
 .PP
 .TP
 \fB\-\-backup\fR
 Keep the original as FILE.bak.
+.TP
+\fB\-\-compact\fR
+Drop the earlier metadata updates of a PDF, whatever the configuration says.
+.TP
+\fB\-\-no\-compact\fR
+Keep the earlier metadata updates of a PDF in the file.
 .TP
 \fB\-\-template NAME\fR
 A template to use besides the default ones (the configured ones, else dublin\-core): a template file or a name listed by 'imprint templates'; may be given several times.
@@ -171,12 +215,24 @@ Leave the default templates out and use only those named.
 .TP
 \fB\-\-strict\fR
 Count a warning as a failure.
-.SS "imprint copy [\-\-backup] SOURCE TARGET"
+.SS "imprint compact [\-\-backup] FILE ..."
+Drop the earlier metadata updates kept in PDF files.
+.PP
+.TP
+\fB\-\-backup\fR
+Keep each original as FILE.bak.
+.SS "imprint copy [\-\-backup] [\-\-compact] [\-\-no\-compact] SOURCE TARGET"
 Copy metadata from one file to another.
 .PP
 .TP
 \fB\-\-backup\fR
 Keep the original as TARGET.bak.
+.TP
+\fB\-\-compact\fR
+Drop the earlier metadata updates of a PDF, whatever the configuration says.
+.TP
+\fB\-\-no\-compact\fR
+Keep the earlier metadata updates of a PDF in the file.
 .SS "imprint export [\-\-format turtle|json|lines] FILE"
 Convert metadata to Turtle, JSON or plain lines.
 .PP

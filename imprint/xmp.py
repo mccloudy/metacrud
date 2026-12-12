@@ -172,7 +172,7 @@ class Packet:
             root = wrapper
         elif root.find(_q(RDF_NS, "RDF")) is None:
             raise ImprintError("existing XMP packet has no rdf:RDF element")
-        return cls(root, nsmap)
+        return cls(root, _usual_prefixes(nsmap))
 
     # -- tree access --------------------------------------------------------
     @property
@@ -360,6 +360,25 @@ class Packet:
                            for p, u in writer.extra.items())
         body = "\n".join(lines).replace(" @NS@", (" " + ns_decl) if ns_decl else "")
         return ("%s\n%s\n%s" % (PACKET_BEGIN, body, PACKET_END)).encode("utf-8")
+
+
+def _usual_prefixes(nsmap: Dict[str, str]) -> Dict[str, str]:
+    """A packet's prefixes, with each namespace imprint knows under the prefix
+    imprint uses for it.
+
+    Other software that rewrites a packet may call a namespace what it likes
+    (`ns0` for imprint's own is common); the keys must read the same whatever
+    it chose.  A usual prefix the packet has given to another namespace is
+    left with that one.
+    """
+    usual = {uri: prefix for prefix, uri in KNOWN_PREFIXES.items()}
+    out: Dict[str, str] = {}
+    for prefix, uri in nsmap.items():
+        wanted = usual.get(uri, prefix)
+        if nsmap.get(wanted, uri) != uri:
+            wanted = prefix
+        out.setdefault(wanted, uri)
+    return out
 
 
 _INVALID_XML = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f￾￿]")

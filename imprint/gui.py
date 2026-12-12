@@ -325,7 +325,7 @@ class MetadataEditor:
 
     def save(self) -> None:
         """Write the metadata to the open file. Raises ImprintError or OSError."""
-        write(self.path, self.md)
+        write(self.path, self.md, compact=self.config.compact)
 
     def add(self, raw_key: str, value: str) -> None:
         """Add a value under a key as the user typed it. Raises ImprintError."""

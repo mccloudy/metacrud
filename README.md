@@ -49,6 +49,7 @@ imprint check  FILE ...               report likely slips: mistyped keys and val
                                       that does not fit its quantity kind, a described
                                       column the table lacks, template fields not set
 imprint prefix FILE [NAME=IRI ...]    list or declare prefixes
+imprint compact FILE ...              drop the earlier metadata updates kept in PDFs
 imprint copy   SOURCE TARGET          copy metadata between files, any formats
 imprint export FILE --format turtle   Turtle, json or lines
 imprint templates [FILE]              the templates that can be used by name, and their folders
@@ -81,6 +82,18 @@ dc:creator?`), and an unknown prefix is refused with the nearest known one.
 
 `set`, `add`, `delete`, `clear`, `column`, `prefix`, `apply` and `copy` accept `--backup`
 to keep the original as `FILE.bak`.
+
+**PDFs do not grow.** A PDF is changed by adding an update to its end; the
+pages are never rewritten. Left alone, every edit would stay in the file, so
+each write first drops the updates at the end of the file that changed
+nothing but metadata and adds one in their place. The file stays about one
+update larger than the original however often it is edited, and a deleted
+value is gone from it. An update that changed anything else (a filled form, a
+signature) is kept, with everything before it, so signed content is never
+touched. `--no-compact` on a command that writes, or `compact = no` in
+`imprint.conf`, keeps the earlier updates; `--compact` overrides that setting
+for one command, and `imprint compact FILE ...` drops them without changing
+the metadata.
 
 **Checking.** `imprint check FILE ...` changes nothing and prints one line for
 each thing that looks like a slip, or nothing for a clean file:
@@ -262,6 +275,9 @@ short names = yes
 [values]
 split = ;
 
+[pdf]
+compact = no
+
 [column fields]
 source = dcterms:source
 type =
@@ -277,6 +293,8 @@ type =
   `column outline` or `column form`.
 - `split`: a separator `set` and `add` split values at, as if `--split` were
   typed each time; `--no-split` turns it off for one command.
+- `compact`: whether a write to a PDF drops the earlier metadata updates
+  (`yes` unless set); `--compact` and `--no-compact` decide for one command.
 - `[column fields]`: the fields every column of a table is described by, in
   the window's column views and by short name in `imprint column`. Each line
   is a short name, then the key it is stored under; the built-in ones are
