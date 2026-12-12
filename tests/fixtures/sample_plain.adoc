@@ -1,0 +1,6 @@
+Some *text* with unicode: café
+
+// an ordinary comment
+== Section
+
+More text.

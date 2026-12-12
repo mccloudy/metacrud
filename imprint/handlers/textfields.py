@@ -51,6 +51,25 @@ Front matter is never created, and only its simplest shapes are read: a
 value on the key's own line (plain or quoted), a list in brackets on that
 line, and in YAML a list of '- ' lines under the key.  A key whose value
 is in any other shape is left alone and the entry stays in the block.
+
+Org, AsciiDoc and reStructuredText keep a field on a line of its own
+(LineFields).  Each holds one line of text; several subjects are parted
+by commas, several creators as the format parts them.
+
+    Org (before the first heading; a new line is added)
+        dc:title  #+TITLE:    dc:creator  #+AUTHOR:    dc:date  #+DATE:
+        dc:description  #+DESCRIPTION:    dc:subject  #+KEYWORDS:
+
+    AsciiDoc (in the header a document title begins; the title is
+    never created, the other lines are added to a header)
+        dc:title  = Title     dc:creator  the author line under it
+        dc:description  :description:    dc:subject  :keywords:
+        dc:date  :revdate:
+
+    reStructuredText (the document title, and the field list right
+    under it; nothing is ever added but to a field list that is there)
+        dc:title  the title and its underline
+        dc:creator  :Author: or :Authors:    dc:date  :Date:
 """
 from __future__ import annotations
 
@@ -570,3 +589,328 @@ class FrontMatterFields(Fields):
             start, end = (item.start, item.end) if item else (place, place)
             text = text[:start] + new + text[end:]
         return text, kept
+
+
+class _Line(NamedTuple):
+    """A field on lines of its own: where the lines are, the text it
+    holds (None when it is in a shape not understood), and the lines as
+    they are written."""
+    start: int
+    end: int
+    value: Optional[str]
+    raw: str = ""
+
+
+def _lines_of(text: str) -> List[Tuple[int, int, str]]:
+    """Each line of a text as (where it starts, where the next starts,
+    the line without its ending)."""
+    out, at = [], 0
+    for line in text.splitlines(keepends=True):
+        out.append((at, at + len(line), line.rstrip("\r\n")))
+        at += len(line)
+    return out
+
+
+def _one_line(value: str) -> bool:
+    """Whether a value is text a single line holds exactly."""
+    return bool(value) and " ".join(value.split()) == value
+
+
+class LineFields(Fields):
+    """Fields that are each a line, or a few lines, of the text.
+
+    A subclass finds them (`_scan`), says where a new one goes
+    (`_place`, None when the format gives it no place) and how one is
+    written (`_render`), and may part several values (`_joined`,
+    `_parted`).
+    """
+
+    ORDER: Tuple[str, ...] = ()
+    LISTS: Dict[str, str] = {}    # the keys that hold several values, and what parts them
+
+    def _scan(self, text: str) -> Optional[Dict[str, _Line]]:
+        raise NotImplementedError
+
+    def _place(self, text: str, key: str) -> Optional[int]:
+        raise NotImplementedError
+
+    def _render(self, key: str, value: str, line: Optional[_Line]) -> str:
+        raise NotImplementedError
+
+    def _joined(self, key: str, values: List[str]) -> Optional[str]:
+        """The one line of text a key's values make, or None when there
+        are none or the field cannot hold them exactly."""
+        parter = self.LISTS.get(key)
+        if not values or not all(_one_line(value) for value in values):
+            return None
+        if parter is None:
+            return values[0] if len(values) == 1 else None
+        if any(parter.strip() in value for value in values):
+            return None
+        return parter.join(values)
+
+    def _parted(self, key: str, value: str) -> List[str]:
+        """The values in a field's line of text."""
+        parter = self.LISTS.get(key)
+        if parter is None:
+            return [value]
+        return [part.strip() for part in value.split(parter.strip()) if part.strip()]
+
+    def read(self, text: str) -> Tags:
+        """The values the text's own lines hold, by key."""
+        tags: Tags = {}
+        for key, line in (self._scan(text) or {}).items():
+            values = self._parted(key, line.value) if line.value else []
+            if values and clean(values) == values:
+                tags[key] = values
+        return tags
+
+    def apply(self, text: str, md: Metadata, newline: str) -> Tuple[str, List[str]]:
+        """The text with its lines holding md's values, and the keys now
+        kept there."""
+        kept = []
+        for key in self.ORDER:
+            found = self._scan(text)
+            if found is None:
+                return text, []
+            line = found.get(key)
+            if line is not None and line.value is None:
+                continue
+            wanted = self._joined(key, md.get(key))
+            place = self._place(text, key) if line is None else line.start
+            if wanted is not None and place is not None:
+                kept.append(key)
+            elif wanted is not None:
+                continue
+            if (line.value if line else None) == wanted or (line and not line.value and not wanted):
+                continue
+            new = self._render(key, wanted, line).replace("\n", newline) + newline if wanted else ""
+            text = text[:place] + new + text[line.end if line else place:]
+        return text, kept
+
+
+_ORG_KEYWORD = re.compile(r"#\+(\w+):[ \t]*(.*)$")
+_ORG_ABOVE = re.compile(r"#(?: |$)|:[^ :]+:(?: |$)|\s*$")
+
+
+class OrgFields(LineFields):
+    """The keywords an Org file has before its first heading."""
+
+    NAMES = {"TITLE": "dc:title", "AUTHOR": "dc:creator", "DESCRIPTION": "dc:description",
+             "KEYWORDS": "dc:subject", "DATE": "dc:date"}
+    ORDER = tuple(NAMES.values())
+    LISTS = {"dc:subject": ", "}
+
+    def _keywords(self, text: str) -> List[Tuple[int, int, "re.Match[str]"]]:
+        """The keyword lines before the first heading."""
+        found = []
+        for start, end, line in _lines_of(text):
+            if line.startswith("* "):
+                break
+            keyword = _ORG_KEYWORD.match(line)
+            if keyword:
+                found.append((start, end, keyword))
+        return found
+
+    def _scan(self, text: str) -> Optional[Dict[str, _Line]]:
+        lines: Dict[str, _Line] = {}
+        for start, end, keyword in self._keywords(text):
+            key = self.NAMES.get(keyword.group(1).upper())
+            if key is None:
+                continue
+            value = keyword.group(2).strip()
+            # A keyword given twice is one Org joins: not ours to write.
+            lines[key] = lines[key]._replace(value=None) if key in lines else _Line(
+                start, end, value, keyword.group(1))
+        return lines
+
+    def _place(self, text: str, key: str) -> Optional[int]:
+        keywords = self._keywords(text)
+        if keywords:
+            return keywords[-1][1]
+        for start, _, line in _lines_of(text):
+            if not _ORG_ABOVE.match(line):
+                return start
+        return len(text)
+
+    def _render(self, key: str, value: str, line: Optional[_Line]) -> str:
+        name = line.raw if line else [name for name, held in self.NAMES.items() if held == key][0]
+        return "#+%s: %s" % (name, value)
+
+
+_ADOC_TITLE = re.compile(r"= +(\S.*)$")
+_ADOC_ATTRIBUTE = re.compile(r":(!?[\w-]+!?):(?:[ \t]+(.*))?$")
+_ADOC_NAME = re.compile(r"[\w'.-]+(?: [\w'.-]+){0,2}$")
+_ADOC_AUTHOR = re.compile(r"([^<>]*?)\s*(?:<[^<>]*>)?$")
+
+
+class AsciiDocFields(LineFields):
+    """The header of an AsciiDoc document: its title, the author line and
+    the attributes under them, up to the first empty line."""
+
+    required = ("dc:title",)
+    what = "an AsciiDoc document"
+    ATTRIBUTES = {"description": "dc:description", "keywords": "dc:subject",
+                  "revdate": "dc:date"}
+    ORDER = ("dc:title", "dc:creator", "dc:description", "dc:subject", "dc:date")
+    LISTS = {"dc:creator": "; ", "dc:subject": ", "}
+
+    def _header(self, text: str) -> List[Tuple[int, int, str]]:
+        """The lines of the header, the title's first; none for a
+        document that does not begin with a title."""
+        lines = _lines_of(text)
+        index = 0
+        while index < len(lines) and (not lines[index][2].strip()
+                                      or lines[index][2].startswith("//")):
+            index += 1
+        if index == len(lines) or not _ADOC_TITLE.match(lines[index][2]):
+            return []
+        end = index + 1
+        while end < len(lines) and lines[end][2].strip():
+            end += 1
+        return lines[index:end]
+
+    def _names(self, raw: str) -> Optional[str]:
+        """The names in an author line, parted as our values are; None
+        when it is not a line of names."""
+        names = [_ADOC_AUTHOR.match(part.strip()) for part in raw.split(";")]
+        if not all(name and _ADOC_NAME.match(name.group(1)) for name in names):
+            return None
+        return "; ".join(name.group(1) for name in names)
+
+    def _scan(self, text: str) -> Optional[Dict[str, _Line]]:
+        header = self._header(text)
+        if not header:
+            return None
+        start, end, line = header[0]
+        lines = {"dc:title": _Line(start, end, _ADOC_TITLE.match(line).group(1).strip())}
+        for index, (start, end, line) in enumerate(header[1:], 1):
+            attribute = _ADOC_ATTRIBUTE.match(line)
+            if attribute is None:
+                if index == 1 and not line.startswith("//"):
+                    lines["dc:creator"] = _Line(start, end, self._names(line), line)
+                continue
+            key = self.ATTRIBUTES.get(attribute.group(1))
+            value = (attribute.group(2) or "").strip()
+            if key is not None and key not in lines:
+                continued = value.endswith((" \\", " +"))
+                lines[key] = _Line(start, end, None if continued else value)
+        return lines
+
+    def _place(self, text: str, key: str) -> Optional[int]:
+        header = self._header(text)
+        if key == "dc:title":
+            return None
+        return header[0][1] if key == "dc:creator" else header[-1][1]
+
+    def _render(self, key: str, value: str, line: Optional[_Line]) -> str:
+        if key == "dc:title":
+            return "= " + value
+        if key != "dc:creator":
+            name = [name for name, held in self.ATTRIBUTES.items() if held == key][0]
+            return ":%s: %s" % (name, value)
+        written = {}
+        for part in (line.raw.split(";") if line else []):
+            written[_ADOC_AUTHOR.match(part.strip()).group(1)] = part.strip()
+        return "; ".join(written.get(name, name) for name in value.split("; "))
+
+    def _joined(self, key: str, values: List[str]) -> Optional[str]:
+        if key == "dc:creator" and not all(_ADOC_NAME.match(value) for value in values):
+            return None
+        return super()._joined(key, values)
+
+
+_RST_RULE = re.compile(r"([!-/:-@\[-`{-~])\1{2,}\s*$")
+_RST_FIELD = re.compile(r":([^:\s][^:]*):(?:[ \t]+(.*))?$")
+_RST_COMMENT = re.compile(r"\.\.(?: (?!_|\[|\|)(?![\w.-]+::)|$)")
+
+
+class RstFields(LineFields):
+    """The title of a reStructuredText document and the field list right
+    under it."""
+
+    required = ("dc:title",)
+    what = "a reStructuredText document"
+    FIELDS = {"author": "dc:creator", "authors": "dc:creator", "date": "dc:date"}
+    ORDER = ("dc:title", "dc:creator", "dc:date")
+    LISTS = {"dc:creator": "; "}
+
+    def _top(self, lines: List[Tuple[int, int, str]]) -> int:
+        """The first line that is neither empty nor in a comment."""
+        index, inside = 0, False
+        while index < len(lines):
+            line = lines[index][2]
+            comment = bool(_RST_COMMENT.match(line))
+            if line.strip() and not comment and not (inside and line[:1] in " \t"):
+                break
+            inside = comment or (inside and bool(line.strip()))
+            index += 1
+        return index
+
+    def _title(self, lines: List[Tuple[int, int, str]]) -> Optional[Tuple[int, int]]:
+        """The first and last line of the title the document begins
+        with, rules included; None when it begins with something else."""
+        first = self._top(lines)
+        over = first < len(lines) and bool(_RST_RULE.match(lines[first][2]))
+        last = first + 2 if over else first + 1
+        if last >= len(lines) or not _RST_RULE.match(lines[last][2]):
+            return None
+        title = lines[last - 1][2]
+        if not title.strip() or len(lines[last][2].rstrip()) < len(title.rstrip()):
+            return None
+        return (first, last) if not over or lines[first][2] == lines[last][2] else None
+
+    def _fields(self, lines: List[Tuple[int, int, str]], after: int) -> List[int]:
+        """The lines of the field list that follows the title."""
+        index = after + 1
+        while index < len(lines) and not lines[index][2].strip():
+            index += 1
+        found = []
+        while index < len(lines) and (_RST_FIELD.match(lines[index][2])
+                                      or (found and lines[index][2][:1] in (" ", "\t"))):
+            found.append(index)
+            index += 1
+        return found
+
+    def _scan(self, text: str) -> Optional[Dict[str, _Line]]:
+        lines = _lines_of(text)
+        title = self._title(lines)
+        if title is None:
+            return None
+        first, last = title
+        raw = text[lines[first][0]:lines[last][1]]
+        found = {"dc:title": _Line(lines[first][0], lines[last][1],
+                                   lines[last - 1][2].strip(), raw)}
+        listed = self._fields(lines, last)
+        for place, index in enumerate(listed):
+            field = _RST_FIELD.match(lines[index][2])
+            key = self.FIELDS.get(field.group(1).strip().lower()) if field else None
+            if key is None or key in found:
+                continue
+            continued = place + 1 < len(listed) and not _RST_FIELD.match(lines[listed[place + 1]][2])
+            value = (field.group(2) or "").strip()
+            if field.group(1).strip().lower() == "authors" and ";" not in value:
+                value = "; ".join(part.strip() for part in value.split(","))
+            found[key] = _Line(lines[index][0], lines[index][1], None if continued else value)
+        return found
+
+    def _place(self, text: str, key: str) -> Optional[int]:
+        lines = _lines_of(text)
+        title = self._title(lines)
+        listed = self._fields(lines, title[1]) if title and key != "dc:title" else []
+        return lines[listed[-1]][1] if listed else None
+
+    def _render(self, key: str, value: str, line: Optional[_Line]) -> str:
+        if key == "dc:date":
+            return ":Date: " + value
+        if key == "dc:creator":
+            return (":Authors: " if "; " in value else ":Author: ") + value
+        parts = line.raw.splitlines()
+        rule = parts[-1].strip()[0] * max(len(value), 3)
+        indent = parts[-2][:len(parts[-2]) - len(parts[-2].lstrip())]
+        return "\n".join(([rule] if len(parts) == 3 else []) + [indent + value, rule])
+
+    def _joined(self, key: str, values: List[str]) -> Optional[str]:
+        if key == "dc:creator" and any("," in value for value in values):
+            return None
+        return super()._joined(key, values)

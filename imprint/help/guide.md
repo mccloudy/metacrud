@@ -1024,6 +1024,28 @@ brackets, a list of `- ` lines. A key whose value is in another shape (a
 block of text, a nested structure) is left exactly as it is, and what you
 set for it goes in the block.
 
+Org, AsciiDoc and reStructuredText files have lines of their own for some
+of the keys, and imprint uses those in the same way:
+
+| Key | Org | AsciiDoc | reStructuredText |
+|---|---|---|---|
+| `dc:title` | `#+TITLE:` | `= Title` | the title and its underline |
+| `dc:creator` | `#+AUTHOR:` | the author line | `:Author:`, `:Authors:` |
+| `dc:description` | `#+DESCRIPTION:` | `:description:` | (the block) |
+| `dc:subject` | `#+KEYWORDS:` | `:keywords:` | (the block) |
+| `dc:date` | `#+DATE:` | `:revdate:` | `:Date:` |
+
+In an Org file a line that is missing is added above the first heading.
+In an AsciiDoc file lines are added only to a header, which a document has
+when it begins with a title; imprint never writes the title line itself
+where there is none. In a reStructuredText file nothing is added except
+to a list of fields that is already under the title, because a title and
+such a list are part of what the reader sees. Each line holds one line of
+text: `#+AUTHOR:` one creator, an author line names of at most three
+words. What a line cannot hold stays in the block. The title of an
+AsciiDoc or reStructuredText document is not removed unless the command
+is given `--force`.
+
 A picture keeps this information as XMP and nowhere else. What a camera or
 another program wrote elsewhere in the file (EXIF, IPTC, a PNG's text
 chunks) is left as it is; imprint does not show it and does not change it

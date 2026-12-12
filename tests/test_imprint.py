@@ -116,9 +116,12 @@ TEXT_FAMILY = ["sample.py", "sample.sh", "sample_script", "sample.c", "sample.go
                "sample.rkt", "sample.bat", "sample_plain.md", "sample_fragment.html",
                "sample.css", "sample.ml", "sample.tex", "sample.f90", "sample.vb", "sample.ini",
                "Makefile", "sample.yaml", "sample.toml",
-               "sample.rst", "sample_plain.mdx", "sample.adoc", "sample.org", "sample_drawer.org",
+               "sample_plain.rst", "sample_plain.mdx", "sample_plain.adoc", "sample_plain.org",
                "sample.xml"]
 ALL += TEXT_FAMILY
+
+# The keys some text formats keep in fields of their own, which a renderer shows.
+FIELD_KEYS = ("dc:title", "dc:creator", "dc:description", "dc:subject", "dc:date")
 
 TRICKY = [
     ("dc:title", ["Q3 Sales \u2014 caf\u00e9 \u2603 \U0001F4C8"]),
@@ -191,11 +194,13 @@ class Base(unittest.TestCase):
         shutil.copyfile(os.path.join(FIXTURES, name), dst)
         return dst
 
-    def fill(self, path):
+    def fill(self, path, keep=()):
+        """Give the file every awkward value; the keys in keep stay as they are."""
         md = imprint.read(path)
         md.declare_prefix("ex", "http://example.org/ns#")
         for key, values in TRICKY:
-            md.set(key, values)
+            if key not in keep:
+                md.set(key, values)
         for scope, key, values in SCOPED:
             md.set(key, values, scope)
         md.set("ex:custom", ["declared prefix"])
@@ -608,7 +613,8 @@ class SourceAndMarkdownTests(Base):
             with self.subTest(file=name):
                 path = self.copy(name)
                 original = rb(path)
-                self.fill(path)
+                # An Org file takes the title and the like as lines of its own.
+                self.fill(path, keep=FIELD_KEYS if name.endswith(".org") else ())
                 keep = len(self.FIRST_LINES.get(name, []))
                 eol = b"\r\n" if b"\r\n" in original else b"\n"
                 head = eol.join(original.split(eol)[:keep]) + (eol if keep else b"")
@@ -709,7 +715,7 @@ class SourceAndMarkdownTests(Base):
     def test_restructuredtext_block_is_one_comment(self):
         """A marker line and the indented lines under it, closed by a blank line."""
         path = self.copy("sample.rst")
-        self.fill(path)
+        self.fill(path, keep=FIELD_KEYS)
         lines = rb(path).decode("utf-8").split("\n")
         end = lines.index("   ---end---")
         self.assertEqual(lines[0], ".. ---imprint 1.0---")
@@ -739,7 +745,7 @@ class SourceAndMarkdownTests(Base):
             warnings.simplefilter("ignore", PendingDeprecationWarning)
             before = publish_parts(rb(path).decode("utf-8"), writer_name="html5",
                                    settings_overrides=strict)
-            self.fill(path)
+            self.fill(path, keep=FIELD_KEYS)
             after = publish_parts(rb(path).decode("utf-8"), writer_name="html5",
                                   settings_overrides=strict)
         self.assertEqual(after["title"], before["title"])
@@ -754,7 +760,7 @@ class SourceAndMarkdownTests(Base):
             self.skipTest("asciidoctor not installed")
         path = self.copy("sample.adoc")
         before = self._run(["asciidoctor", "-o", "-", path], self.dir)
-        self.fill(path)
+        self.fill(path, keep=FIELD_KEYS)
         after = self._run(["asciidoctor", "-o", "-", path], self.dir)
         self.assertEqual((before.returncode, after.returncode, after.stderr), (0, 0, ""))
         stamp = re.compile(r"Last updated .*")
@@ -797,11 +803,11 @@ class SourceAndMarkdownTests(Base):
         """Org allows comment lines, and nothing else, above the drawer of a whole file."""
         drawer = b"# a note\n#\n:properties:\n:ID: abc\n:end:\n"
         path = os.path.join(self.dir, "commented.org")
-        wb(path, drawer + b"#+TITLE: T\n")
+        wb(path, drawer + b"#+OPTIONS: toc:nil\n")
         self.fill(path)
         self.assertTrue(rb(path).startswith(drawer + b"# ---imprint 1.0---\n"))
         self.run_cli("clear", path)
-        self.assertEqual(rb(path), drawer + b"#+TITLE: T\n")
+        self.assertEqual(rb(path), drawer + b"#+OPTIONS: toc:nil\n")
         for label, content in (("not closed", b":PROPERTIES:\n:ID: abc\n* Heading\n"),
                                ("under a heading", b"* Heading\n:PROPERTIES:\n:ID: abc\n:END:\n"),
                                ("under an empty line", b"\n:PROPERTIES:\n:ID: abc\n:END:\n")):
@@ -831,7 +837,7 @@ class SourceAndMarkdownTests(Base):
             with self.subTest(file=name):
                 path = self.copy(name, "note.org")
                 before = self._run(["emacs", "--batch", "-Q", "-l", script, path], self.dir)
-                self.fill(path)
+                self.fill(path, keep=FIELD_KEYS)
                 after = self._run(["emacs", "--batch", "-Q", "-l", script, path], self.dir)
                 self.assertEqual((before.returncode, after.returncode), (0, 0), after.stderr)
                 self.assertEqual(generated.sub("", after.stdout), generated.sub("", before.stdout))
@@ -3659,6 +3665,225 @@ class HtmlFieldsTests(Base):
         self.assertEqual(editor.objections(), [])
         editor.md.delete("dc:title")
         self.assertEqual(editor.objections(), ["an HTML page must keep dc:title"])
+
+
+class LineFieldsTests(Base):
+    """Org, AsciiDoc and reStructuredText keep some keys on lines of their own."""
+
+    def write(self, name, text):
+        path = os.path.join(self.dir, name)
+        wb(path, text.encode("utf-8"))
+        return path
+
+    def text(self, path):
+        return rb(path).decode("utf-8")
+
+    def pairs(self, path):
+        return [(entry.key, entry.value) for entry in imprint.read(path).entries]
+
+    def test_lines_already_there_are_read_and_reading_changes_nothing(self):
+        held = [("dc:title", "Sample document"), ("dc:creator", "Jane Doe")]
+        for name, expected in (("sample.org", held), ("sample.adoc", held), ("sample.rst", held),
+                               ("sample_drawer.org", [("dc:title", "Roam note"), held[1]]),
+                               ("sample_plain.org", []), ("sample_plain.adoc", []),
+                               ("sample_plain.rst", [])):
+            with self.subTest(file=name):
+                path = self.copy(name)
+                original = rb(path)
+                self.assertEqual(self.pairs(path), expected)
+                imprint.write(path, imprint.read(path))
+                self.assertEqual(rb(path), original)
+
+    def test_org_keywords(self):
+        path = self.copy("sample.org")
+        original = self.text(path)
+        self.assertEqual(self.run_cli(
+            "set", path, "dc:title=Reef survey", "dc:description=About the reef",
+            "dc:subject=reef", "dc:subject=tide", "dc:date=<2026-03-14 Sat>"), (0, "", ""))
+        self.assertEqual(self.text(path), original.replace(
+            "#+TITLE: Sample document\n#+AUTHOR: Jane Doe\n",
+            "#+TITLE: Reef survey\n#+AUTHOR: Jane Doe\n#+DESCRIPTION: About the reef\n"
+            "#+KEYWORDS: reef, tide\n#+DATE: <2026-03-14 Sat>\n"))
+        self.assertEqual(self.pairs(path), [
+            ("dc:title", "Reef survey"), ("dc:creator", "Jane Doe"),
+            ("dc:description", "About the reef"), ("dc:subject", "reef"), ("dc:subject", "tide"),
+            ("dc:date", "<2026-03-14 Sat>")])
+        self.assertEqual(self.run_cli("delete", path, "dc:description", "dc:subject", "dc:date"),
+                         (0, "", ""))
+        self.assertEqual(self.run_cli("set", path, "dc:title=Sample document"), (0, "", ""))
+        self.assertEqual(self.text(path), original)
+        # Two creators, or a subject with a comma, are more than a line holds.
+        self.assertEqual(self.run_cli("add", path, "dc:creator=Bo Chen"), (0, "", ""))
+        self.assertEqual(self.run_cli("set", path, "dc:subject=reef, coral"), (0, "", ""))
+        text = self.text(path)
+        self.assertNotIn("#+AUTHOR", text)
+        self.assertNotIn("#+KEYWORDS", text)
+        self.assertIn("# dc:creator = Jane Doe\n# dc:creator = Bo Chen\n", text)
+        self.assertIn("# dc:subject = reef, coral\n", text)
+        self.assertEqual(self.run_cli("clear", path), (0, "", ""))
+        self.assertEqual(self.text(path), original.replace(
+            "#+TITLE: Sample document\n#+AUTHOR: Jane Doe\n", ""))
+
+    def test_org_adds_lines_below_the_block_and_the_drawer(self):
+        for name, above in (("sample_plain.org", ""),
+                            ("sample_drawer.org", None)):
+            with self.subTest(file=name):
+                path = self.copy(name)
+                original = self.text(path)
+                self.assertEqual(self.run_cli("set", path, "dc:date=2026", "local:x=1"),
+                                 (0, "", ""))
+                block = "# ---imprint 1.0---\n# @prefix local = urn:imprint:local/\n" \
+                        "# local:x = 1\n# ---end---\n\n"
+                if above is None:
+                    drawer, rest = original.split(":END:\n")
+                    self.assertEqual(self.text(path), drawer + ":END:\n" + block + rest.replace(
+                        "#+AUTHOR: Jane Doe\n", "#+AUTHOR: Jane Doe\n#+DATE: 2026\n"))
+                else:
+                    self.assertEqual(self.text(path), block + "#+DATE: 2026\n" + original)
+                self.assertEqual(self.run_cli("delete", path, "dc:date", "local:x"), (0, "", ""))
+        path = self.write("twice.org", "#+title: One\n#+TITLE: Two\n#+author:   Ann Lee  \n* H\n"
+                                       "#+DATE: under a heading\n")
+        self.assertEqual(self.pairs(path), [("dc:creator", "Ann Lee")])
+        self.assertEqual(self.run_cli("set", path, "dc:title=Ours", "dc:creator=Bo Chen"),
+                         (0, "", ""))
+        text = self.text(path)
+        self.assertIn("#+title: One\n#+TITLE: Two\n#+author: Bo Chen\n* H\n", text)
+        self.assertIn("# dc:title = Ours\n", text)
+
+    def test_asciidoc_header(self):
+        path = self.copy("sample.adoc")
+        original = self.text(path)
+        self.assertEqual(self.run_cli(
+            "set", path, "dc:title=Reef survey", "dc:creator=Jane Doe", "dc:creator=Bo Chen",
+            "dc:description=About the reef", "dc:subject=reef", "dc:subject=tide",
+            "dc:date=2026-03-14"), (0, "", ""))
+        self.assertEqual(self.text(path), original.replace(
+            "= Sample document\nJane Doe <jane@example.org>\n:toc:\n",
+            "= Reef survey\nJane Doe <jane@example.org>; Bo Chen\n:toc:\n"
+            ":description: About the reef\n:keywords: reef, tide\n:revdate: 2026-03-14\n"))
+        self.assertEqual(self.pairs(path), [
+            ("dc:title", "Reef survey"), ("dc:creator", "Jane Doe"), ("dc:creator", "Bo Chen"),
+            ("dc:description", "About the reef"), ("dc:subject", "reef"), ("dc:subject", "tide"),
+            ("dc:date", "2026-03-14")])
+        self.assertEqual(self.run_cli("delete", path, "dc:description", "dc:subject", "dc:date"),
+                         (0, "", ""))
+        self.assertEqual(self.run_cli("set", path, "dc:title=Sample document",
+                                      "dc:creator=Jane Doe"), (0, "", ""))
+        self.assertEqual(self.text(path), original)
+        # A name of more than three words is no author line to AsciiDoc.
+        self.assertEqual(self.run_cli("set", path, "dc:creator=Ann van der Lee"), (0, "", ""))
+        self.assertEqual(self.text(path).count("Jane Doe"), 0)
+        self.assertIn("// dc:creator = Ann van der Lee\n", self.text(path))
+        self.assertIn("= Sample document\n:toc:\n", self.text(path))
+
+    def test_asciidoc_without_a_title_has_no_header(self):
+        path = self.copy("sample_plain.adoc")
+        original = rb(path)
+        self.assertEqual(self.run_cli("set", path, "dc:title=In the block", "dc:date=2026"),
+                         (0, "", ""))
+        self.assertIn(b"// dc:title = In the block\n// dc:date = 2026\n", rb(path))
+        self.assertEqual(self.run_cli("clear", path), (0, "", ""))
+        self.assertEqual(rb(path), original)
+        path = self.write("bare.adoc", "= Only a title\n\nText.\n")
+        self.assertEqual(self.run_cli("set", path, "dc:creator=Ann Lee", "dc:date=2026"),
+                         (0, "", ""))
+        self.assertEqual(self.text(path), "= Only a title\nAnn Lee\n:revdate: 2026\n\nText.\n")
+
+    def test_restructuredtext_title_and_fields(self):
+        path = self.copy("sample.rst")
+        original = self.text(path)
+        self.assertEqual(self.run_cli(
+            "set", path, "dc:title=A much longer title", "dc:creator=Ann Lee",
+            "dc:creator=Bo Chen", "dc:date=2026-03-14", "dc:description=About it",
+            "dc:subject=reef"), (0, "", ""))
+        text = self.text(path)
+        self.assertIn("A much longer title\n===================\n\n"
+                      ":Authors: Ann Lee; Bo Chen\n:Date: 2026-03-14\n\nSome *text*", text)
+        self.assertIn("   dc:description = About it\n   dc:subject = reef\n", text)
+        self.assertEqual(self.run_cli("delete", path, "dc:date", "dc:description", "dc:subject"),
+                         (0, "", ""))
+        self.assertEqual(self.run_cli("set", path, "dc:title=Sample document",
+                                      "dc:creator=Jane Doe"), (0, "", ""))
+        self.assertEqual(self.text(path), original)
+
+    def test_restructuredtext_adds_nothing_where_there_is_no_field_list(self):
+        path = self.write("plain.rst", "=====\nTitle\n=====\n\nText.\n")
+        self.assertEqual(self.pairs(path), [("dc:title", "Title")])
+        self.assertEqual(self.run_cli("set", path, "dc:title=Longer title", "dc:creator=Ann Lee",
+                                      "dc:date=2026"), (0, "", ""))
+        text = self.text(path)
+        self.assertTrue(text.endswith("\n============\nLonger title\n============\n\nText.\n"))
+        self.assertIn("   dc:creator = Ann Lee\n   dc:date = 2026\n", text)
+        path = self.copy("sample_plain.rst")
+        original = rb(path)
+        self.assertEqual(self.run_cli("set", path, "dc:title=In the block"), (0, "", ""))
+        self.assertIn(b"   dc:title = In the block\n", rb(path))
+        self.assertEqual(self.run_cli("clear", path), (0, "", ""))
+        self.assertEqual(rb(path), original)
+
+    def test_a_title_is_not_removed_unless_forced(self):
+        for name, what in (("sample.adoc", "an AsciiDoc document"),
+                           ("sample.rst", "a reStructuredText document")):
+            with self.subTest(file=name):
+                path = self.copy(name)
+                original = rb(path)
+                self.assertEqual(self.run_cli("clear", path), (2, "", self.printed(
+                    path, "%s must keep dc:title" % what)))
+                self.assertEqual(rb(path), original)
+                self.assertEqual(self.run_cli("delete", path, "dc:creator"), (0, "", ""))
+                self.assertEqual(self.run_cli("clear", path, "--force")[0], 0)
+                self.assertEqual(self.pairs(path), [])
+                self.assertNotIn(b"Sample document", rb(path))
+
+    def test_docutils_sees_the_title_and_fields(self):
+        if not have("docutils"):
+            self.skipTest("docutils not installed")
+        from docutils.core import publish_parts
+        path = self.copy("sample.rst")
+        self.run_cli("set", path, "dc:title=Reef — survey", "dc:creator=Ann Lee",
+                     "dc:creator=Bo Chen", "dc:date=2026-03-14")
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", PendingDeprecationWarning)
+            parts = publish_parts(self.text(path), writer_name="html5",
+                                  settings_overrides={"report_level": 1, "halt_level": 2})
+        self.assertEqual(parts["title"], "Reef — survey")
+        for shown in ("Ann Lee", "Bo Chen", "2026-03-14"):
+            self.assertIn(shown, parts["docinfo"])
+
+    def test_asciidoctor_sees_the_header(self):
+        if not shutil.which("asciidoctor"):
+            self.skipTest("asciidoctor not installed")
+        path = self.copy("sample.adoc")
+        self.run_cli("set", path, "dc:title=Reef survey", "dc:creator=Jane Doe",
+                     "dc:creator=Bo Chen", "dc:description=About the reef", "dc:subject=reef",
+                     "dc:subject=tide", "dc:date=2026-03-14", "local:x=1")
+        page = subprocess.run(["asciidoctor", "-o", "-", path], capture_output=True, text=True)
+        self.assertEqual((page.returncode, page.stderr), (0, ""))
+        for shown in ("<title>Reef survey</title>", '<meta name="description" content="About the reef">',
+                      '<meta name="keywords" content="reef, tide">',
+                      '<meta name="author" content="Jane Doe, Bo Chen">', "2026-03-14"):
+            self.assertIn(shown, page.stdout)
+        self.assertNotIn("imprint", page.stdout)
+
+    def test_emacs_sees_the_keywords(self):
+        if not shutil.which("emacs"):
+            self.skipTest("Emacs not installed")
+        path = self.copy("sample_drawer.org", "note.org")
+        self.run_cli("set", path, "dc:title=Reef survey", "dc:subject=reef", "dc:subject=tide",
+                     "dc:date=2026-03-14", "local:x=1")
+        script = os.path.join(self.dir, "report.el")
+        wb(script, b"""(require 'org)
+(with-current-buffer (find-file-noselect (car command-line-args-left))
+  (princ (format "%S %S" (org-entry-get (point-min) "ID")
+                 (org-collect-keywords '("TITLE" "AUTHOR" "KEYWORDS" "DATE")))))
+""")
+        seen = subprocess.run(["emacs", "--batch", "-Q", "-l", script, path],
+                              capture_output=True, text=True)
+        self.assertEqual(seen.returncode, 0, seen.stderr)
+        for shown in ('"1f3c9d2e-aaaa-bbbb-cccc-0123456789ab"', '("TITLE" "Reef survey")',
+                      '("AUTHOR" "Jane Doe")', '("KEYWORDS" "reef, tide")',
+                      '("DATE" "2026-03-14")'):
+            self.assertIn(shown, seen.stdout)
 
 
 class FrontMatterFieldsTests(Base):
