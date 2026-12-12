@@ -969,10 +969,10 @@ class FormerBareKeyTests(Base):
                                  ["imprint:" + term])
         path = self.copy("sample.png")
         md = imprint.read(path)
-        md.set("qudt:hasUnit", ["unit:M"], ("column", "depth"))
+        md.set("local:reviewed", ["yes"], ("sheet", "Summary"))
         imprint.write(path, md)
         self.assertIn(b'xmlns:imprint="urn:imprint:1.0/"', rb(path))
-        self.assertIn(b"<imprint:scoped>", rb(path))
+        self.assertIn(b"<imprint:partType>sheet</imprint:partType>", rb(path))
 
     def test_a_file_that_gives_either_prefix_a_namespace_of_its_own_is_left_alone(self):
         for prefix in ("imprint", "local"):
@@ -1530,7 +1530,8 @@ class XmpPrefixTests(unittest.TestCase):
         self.assertEqual(again, md)
         self.assertEqual(again.get("local:project"), ["Apollo"])
         self.assertEqual(again.get("dcterms:source"), ["the archive", "the library"])
-        self.assertIn(b'xmlns:imprint="urn:imprint:1.0/"', packet)
+        self.assertIn(b"<csvw:name>depth</csvw:name>", packet)
+        self.assertNotIn(b"urn:imprint:1.0/", packet)
         self.assertIn(b'xmlns:local="urn:imprint:local/"', packet)
         self.assertNotIn(b"imprint:project", packet)
         self.assertNotIn(b"ns0", packet)
@@ -1552,6 +1553,296 @@ class XmpPrefixTests(unittest.TestCase):
         self.assertEqual(md.get("ns0:project"), ["Artemis"])
         self.assertEqual(md.prefixes["imprint"], "http://example.org/theirs#")
         self.assertEqual(md.prefixes["ns0"], "urn:imprint:1.0/")
+
+
+def element_shape(element):
+    """An XML element and all inside it, without the white space between elements."""
+    return [(el.tag, sorted(el.attrib.items()), (el.text or "").strip()) for el in element.iter()]
+
+
+class NestedScopedTests(Base):
+    """In XMP a key about a part of the file is a statement in that part's
+    own description, not a line of text."""
+
+    XMP_FILES = ["sample.png", "sample.jpg", "sample.gif", "sample.webp", "sample.tif",
+                 "sample.svg", "sample.pdf", "sample.wav", "sample.avi", "sample.mp3",
+                 "sample.mp4"]
+    HEAD = (
+        '<x:xmpmeta xmlns:x="adobe:ns:meta/">'
+        '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+        '<rdf:Description rdf:about="" xmlns:csvw="http://www.w3.org/ns/csvw#" '
+        'xmlns:qudt="http://qudt.org/schema/qudt/" xmlns:imprint="urn:imprint:1.0/" '
+        'xmlns:local="urn:imprint:local/" xmlns:dc="http://purl.org/dc/elements/1.1/">')
+    TAIL = "</rdf:Description></rdf:RDF></x:xmpmeta>"
+
+    def described(self):
+        md = Metadata()
+        md.set("dc:title", ["Survey"])
+        md.set("qudt:hasUnit", ["unit:M"], ("column", "depth"))
+        md.set("dc:subject", ["reef", "unit:M", "https://example.org/b"], ("column", "depth"))
+        md.set("local:note", ["a <b> & \"c\""], ("column", "temp ]"))
+        md.set("local:reviewed", ["yes"], ("sheet", "Summary"))
+        return md
+
+    def packet(self, body):
+        return (self.HEAD + body + self.TAIL).encode("utf-8")
+
+    def test_every_xmp_format_stores_the_descriptions(self):
+        for name in self.XMP_FILES:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                md = self.described()
+                imprint.write(path, md)
+                self.assertEqual(imprint.read(path), md)
+                stored = rb(path)
+                self.assertIn(b"<csvw:name>depth</csvw:name>", stored)
+                self.assertIn(b"<imprint:partName>Summary</imprint:partName>", stored)
+                self.assertNotIn(b"imprint:scoped", stored)
+
+    def test_the_shape_of_the_packet(self):
+        packet = xmp.update_packet(None, self.described()).decode("utf-8")
+        self.assertIn(
+            '   <csvw:tableSchema rdf:parseType="Resource">\n'
+            "    <csvw:column>\n"
+            "     <rdf:Seq>\n"
+            '      <rdf:li rdf:parseType="Resource">\n'
+            "       <csvw:name>depth</csvw:name>\n"
+            '       <qudt:hasUnit rdf:resource="http://qudt.org/vocab/unit/M"/>\n'
+            "       <dc:subject>\n"
+            "        <rdf:Bag>\n"
+            "         <rdf:li>reef</rdf:li>\n"
+            '         <rdf:li rdf:resource="http://qudt.org/vocab/unit/M"/>\n'
+            '         <rdf:li rdf:resource="https://example.org/b"/>\n'
+            "        </rdf:Bag>\n"
+            "       </dc:subject>\n"
+            "      </rdf:li>\n"
+            '      <rdf:li rdf:parseType="Resource">\n'
+            "       <csvw:name>temp ]</csvw:name>\n"
+            '       <local:note>a &lt;b&gt; &amp; "c"</local:note>\n'
+            "      </rdf:li>\n"
+            "     </rdf:Seq>\n"
+            "    </csvw:column>\n"
+            "   </csvw:tableSchema>\n"
+            "   <imprint:part>\n"
+            "    <rdf:Bag>\n"
+            '     <rdf:li rdf:parseType="Resource">\n'
+            "      <imprint:partType>sheet</imprint:partType>\n"
+            "      <imprint:partName>Summary</imprint:partName>\n"
+            "      <local:reviewed>yes</local:reviewed>\n"
+            "     </rdf:li>\n"
+            "    </rdf:Bag>\n"
+            "   </imprint:part>\n", packet)
+
+    def test_values_of_one_key_keep_their_order(self):
+        md = xmp.read_packet(xmp.update_packet(None, self.described()))
+        self.assertEqual(md.get("dc:subject", ("column", "depth")),
+                         ["reef", "unit:M", "https://example.org/b"])
+
+    def test_a_value_is_a_link_only_when_the_link_reads_back_as_the_value(self):
+        cases = [
+            ("unit:M", b'rdf:resource="http://qudt.org/vocab/unit/M"'),
+            ("https://example.org/x", b'rdf:resource="https://example.org/x"'),
+            ("plain text", b"<local:v>plain text</local:v>"),
+            ("nothing:declared", b"<local:v>nothing:declared</local:v>"),
+            # Its link would read back as unit:M.
+            ("http://qudt.org/vocab/unit/M", b"<local:v>http://qudt.org/vocab/unit/M</local:v>"),
+            ("unit:has space", b"<local:v>unit:has space</local:v>"),
+        ]
+        for value, written in cases:
+            with self.subTest(value=value):
+                md = Metadata()
+                md.set("qudt:hasUnit", ["unit:FT"], ("column", "a"))
+                md.set("local:v", [value], ("column", "a"))
+                packet = xmp.update_packet(None, md)
+                self.assertIn(written, packet)
+                self.assertEqual(xmp.read_packet(packet), md)
+
+    def test_a_link_under_a_namespace_declared_twice_stays_text(self):
+        md = Metadata()
+        md.declare_prefix("u", "http://qudt.org/vocab/unit/")
+        md.set("local:v", ["u:M"], ("column", "a"))
+        packet = xmp.update_packet(None, md)
+        self.assertIn(b"<local:v>u:M</local:v>", packet)
+        self.assertEqual(xmp.read_packet(packet), md)
+
+    def test_a_key_that_names_its_part_stays_a_line(self):
+        md = Metadata()
+        md.set("csvw:name", ["Depth"], ("column", "depth"))
+        md.set("csvw:titles", ["Depth (m)"], ("column", "depth"))
+        md.set("imprint:partName", ["x"], ("sheet", "Summary"))
+        packet = xmp.update_packet(None, md)
+        self.assertIn(b"<rdf:li>column[depth].csvw:name = Depth</rdf:li>", packet)
+        self.assertIn(b"<rdf:li>sheet[Summary].imprint:partName = x</rdf:li>", packet)
+        self.assertIn(b"<csvw:titles>Depth (m)</csvw:titles>", packet)
+        self.assertEqual(xmp.read_packet(packet), md)
+
+    def test_lines_written_by_an_earlier_version_are_read_and_replaced(self):
+        path = self.copy("former_sample.png")
+        self.assertIn(b"<rdf:li>column[air_temp].imprint:note = checked</rdf:li>", rb(path))
+        md = imprint.read(path)
+        self.assertEqual(md.get("local:note", ("column", "air_temp")), ["checked"])
+        imprint.write(path, md)
+        self.assertEqual(imprint.read(path), md)
+        self.assertNotIn(b"imprint:scoped", rb(path))
+        self.assertIn(b"<local:note>checked</local:note>", rb(path))
+
+    def test_descriptions_and_lines_are_read_together(self):
+        md = xmp.read_packet(self.packet(
+            '<imprint:scoped><rdf:Bag><rdf:li>column[a].local:x = 1</rdf:li></rdf:Bag>'
+            '</imprint:scoped>'
+            '<csvw:tableSchema rdf:parseType="Resource"><csvw:column><rdf:Seq>'
+            '<rdf:li rdf:parseType="Resource"><csvw:name>a</csvw:name>'
+            '<local:y>2</local:y></rdf:li></rdf:Seq></csvw:column></csvw:tableSchema>'))
+        self.assertEqual([(e.scope, e.key, e.value) for e in md.entries],
+                         [(("column", "a"), "local:x", "1"), (("column", "a"), "local:y", "2")])
+
+    def test_other_ways_of_writing_the_same_structure_are_read(self):
+        """A nested rdf:Description for a structure, attributes for its
+        fields, a property repeated instead of an array."""
+        md = xmp.read_packet(self.packet(
+            '<csvw:tableSchema><rdf:Description><csvw:column><rdf:Seq>'
+            '<rdf:li><rdf:Description csvw:name="depth" local:note="deep">'
+            '<qudt:hasUnit rdf:resource="http://qudt.org/vocab/unit/M"/>'
+            '<dc:subject>reef</dc:subject><dc:subject>sound</dc:subject>'
+            '</rdf:Description></rdf:li>'
+            '</rdf:Seq></csvw:column></rdf:Description></csvw:tableSchema>'))
+        scope = ("column", "depth")
+        self.assertEqual(md.get("local:note", scope), ["deep"])
+        self.assertEqual(md.get("qudt:hasUnit", scope), ["unit:M"])
+        self.assertEqual(md.get("dc:subject", scope), ["reef", "sound"])
+        self.assertEqual(md.prefixes["unit"], "http://qudt.org/vocab/unit/")
+        self.assertEqual(md.opaque, [])
+
+    def test_a_link_whose_prefix_nothing_declares_reads_as_its_address(self):
+        md = xmp.read_packet(self.packet(
+            '<csvw:tableSchema rdf:parseType="Resource"><csvw:column><rdf:Seq>'
+            '<rdf:li rdf:parseType="Resource"><csvw:name>a</csvw:name>'
+            '<local:see rdf:resource="http://example.org/terms#one"/></rdf:li>'
+            '</rdf:Seq></csvw:column></csvw:tableSchema>'))
+        self.assertEqual(md.get("local:see", ("column", "a")), ["http://example.org/terms#one"])
+
+    FOREIGN = [
+        # A column with a structure inside it.
+        '<csvw:tableSchema rdf:parseType="Resource"><csvw:column><rdf:Seq>'
+        '<rdf:li rdf:parseType="Resource"><csvw:name>a</csvw:name>'
+        '<csvw:datatype rdf:parseType="Resource"><csvw:base>string</csvw:base></csvw:datatype>'
+        '</rdf:li></rdf:Seq></csvw:column></csvw:tableSchema>',
+        # More in the schema than its columns.
+        '<csvw:tableSchema rdf:parseType="Resource"><csvw:primaryKey>a</csvw:primaryKey>'
+        '<csvw:column><rdf:Seq><rdf:li rdf:parseType="Resource"><csvw:name>a</csvw:name>'
+        '</rdf:li></rdf:Seq></csvw:column></csvw:tableSchema>',
+        # A column without a name, and one with two.
+        '<csvw:tableSchema rdf:parseType="Resource"><csvw:column><rdf:Seq>'
+        '<rdf:li rdf:parseType="Resource"><local:x>1</local:x></rdf:li>'
+        '</rdf:Seq></csvw:column></csvw:tableSchema>',
+        '<csvw:tableSchema rdf:parseType="Resource"><csvw:column><rdf:Seq>'
+        '<rdf:li rdf:parseType="Resource"><csvw:name><rdf:Bag><rdf:li>a</rdf:li>'
+        '<rdf:li>b</rdf:li></rdf:Bag></csvw:name></rdf:li>'
+        '</rdf:Seq></csvw:column></csvw:tableSchema>',
+        # Columns that are text, not structures.
+        '<csvw:tableSchema rdf:parseType="Resource"><csvw:column><rdf:Seq>'
+        '<rdf:li>a</rdf:li></rdf:Seq></csvw:column></csvw:tableSchema>',
+    ]
+
+    def test_a_schema_in_another_shape_is_kept_and_not_shown(self):
+        for body in self.FOREIGN:
+            with self.subTest(body=body[:90]):
+                packet = self.packet("<dc:source>the archive</dc:source>" + body)
+                md = xmp.read_packet(packet)
+                self.assertEqual(md.opaque, ["csvw:tableSchema"])
+                self.assertEqual([e.key for e in md.entries], ["dc:source"])
+                md.set("dc:title", ["Survey"])
+                md.set("local:reviewed", ["yes"], ("sheet", "Summary"))
+                again = xmp.update_packet(packet, md)
+                self.assertEqual(xmp.read_packet(again), md)
+                self.assertEqual(xmp.read_packet(again).opaque, ["csvw:tableSchema"])
+                kept = xmp.Packet.parse(packet).descriptions()[0][1]
+                self.assertEqual(element_shape(xmp.Packet.parse(again).descriptions()[0][0]),
+                                 element_shape(kept))
+
+    def test_columns_are_not_described_beside_a_schema_in_another_shape(self):
+        packet = self.packet(self.FOREIGN[0])
+        md = xmp.read_packet(packet)
+        md.set("qudt:hasUnit", ["unit:M"], ("column", "depth"))
+        with self.assertRaises(ImprintError) as caught:
+            xmp.update_packet(packet, md)
+        self.assertEqual(str(caught.exception), xmp.NOT_OUR_PARTS)
+
+    def test_taking_the_scoped_keys_away_leaves_nothing_of_them(self):
+        path = self.copy("sample.png")
+        md = self.described()
+        imprint.write(path, md)
+        for scope in (("column", "depth"), ("column", "temp ]"), ("sheet", "Summary")):
+            for entry in [e for e in md.entries if e.scope == scope]:
+                md.delete(entry.key, scope)
+        imprint.write(path, md)
+        stored = rb(path)
+        for gone in (b"csvw", b"urn:imprint:1.0/", b"hasUnit", b"partName"):
+            self.assertNotIn(gone, stored)
+        imprint.write(path, Metadata())
+        self.assertEqual(rb(path), rb(os.path.join(FIXTURES, "sample.png")))
+
+    def test_large_descriptions_go_to_extended_xmp_in_a_jpeg(self):
+        path = self.copy("sample.jpg")
+        md = self.described()
+        for number in range(40):
+            md.set("dc:description", ["column %d " % number * 400], ("column", "c%d" % number))
+        imprint.write(path, md)
+        self.assertEqual(imprint.read(path), md)
+        self.assertEqual(imprint.read(path).notes, [])
+
+    def exiftool(self, *args):
+        result = subprocess.run(["exiftool"] + list(args), capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.decode("utf-8")
+
+    def test_exiftool_finds_the_packet_valid_and_reads_the_structure(self):
+        if not shutil.which("exiftool"):
+            self.skipTest("exiftool not installed")
+        for name in ("sample.png", "sample.jpg", "sample.pdf", "sample.webp"):
+            with self.subTest(file=name):
+                path = self.copy(name)
+                imprint.write(path, self.described())
+                self.assertIn("Validate                        : OK",
+                              self.exiftool("-validate", "-warning", "-a", path))
+                read = json.loads(self.exiftool("-struct", "-j", "-G1", path))[0]
+                columns = read["XMP-csvw:TableSchema"]["Column"]
+                self.assertEqual([column["Name"] for column in columns], ["depth", "temp ]"])
+                self.assertEqual(columns[0]["HasUnit"], "http://qudt.org/vocab/unit/M")
+                self.assertEqual(columns[0]["Subject"],
+                                 ["reef", "http://qudt.org/vocab/unit/M", "https://example.org/b"])
+
+    def test_the_entries_survive_a_rewrite_by_exiftool(self):
+        if not shutil.which("exiftool"):
+            self.skipTest("exiftool not installed")
+        for name in ("sample.png", "sample.jpg", "sample.pdf"):
+            with self.subTest(file=name):
+                path = self.copy(name)
+                md = self.described()
+                imprint.write(path, md)
+                self.exiftool("-overwrite_original", "-XMP-dc:Creator=Someone Else", path)
+                md.set("dc:creator", ["Someone Else"])
+                self.assertEqual(imprint.read(path), md)
+                md.set("qudt:hasUnit", ["unit:FT"], ("column", "depth"))
+                imprint.write(path, md)
+                self.assertEqual(imprint.read(path), md)
+
+    @unittest.skipUnless(have("rdflib"), "rdflib not installed")
+    def test_an_rdf_reader_gets_statements_about_the_parts(self):
+        rdflib = importlib.import_module("rdflib")
+        packet = xmp.update_packet(None, self.described())
+        graph = rdflib.Graph()
+        graph.parse(data=ET.tostring(xmp.Packet.parse(packet).rdf), format="xml",
+                    publicID="http://example.org/file")
+        csvw = rdflib.Namespace("http://www.w3.org/ns/csvw#")
+        qudt = rdflib.Namespace("http://qudt.org/schema/qudt/")
+        column = next(graph.subjects(csvw["name"], rdflib.Literal("depth")))
+        self.assertEqual(list(graph.objects(column, qudt.hasUnit)),
+                         [rdflib.URIRef("http://qudt.org/vocab/unit/M")])
+        schema = next(graph.objects(rdflib.URIRef("http://example.org/file"), csvw.tableSchema))
+        container = next(graph.objects(schema, csvw.column))
+        self.assertIn((container, rdflib.RDF.type, rdflib.RDF.Seq), graph)
+        self.assertEqual(next(graph.objects(container, rdflib.RDF["_1"])), column)
 
 
 class JpegExtendedTests(Base):
@@ -1667,9 +1958,10 @@ class JpegExtendedTests(Base):
         data = rb(path)
         standard = self.standard(data)
         whole = b"".join(piece for _, _, _, piece in self.pieces(data))
-        self.assertIn(b"<dc:description>", whole)
-        self.assertNotIn(b"<dc:description>", standard)
-        for small in (b"<dc:title>", b"<local:project>", b"<dc:creator>", b"<imprint:scoped>"):
+        large = b"<dc:description>\n    <rdf:Alt>"      # the file's own, not a column's
+        self.assertIn(large, whole)
+        self.assertNotIn(large, standard)
+        for small in (b"<dc:title>", b"<local:project>", b"<dc:creator>", b"<csvw:tableSchema "):
             self.assertIn(small, standard)
             self.assertNotIn(small, whole)
 

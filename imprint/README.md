@@ -7,6 +7,7 @@ The application code. Standard library only.
 | `model.py` | The data model: entries, keys, scopes, prefixes, and the `key = value` text form |
 | `registry.py` | `Handler` base class, handler registration, format detection, safe atomic writes |
 | `xmp.py` | Reads, edits and writes XMP packets (used by the PNG, JPG and PDF handlers) |
+| `nested.py` | Scoped keys as descriptions of the parts of a file (`csvw:tableSchema` for columns, `imprint:part` for the rest), and which values are links: shared by the Turtle export and the XMP packets |
 | `export.py` | Converts metadata to Turtle and JSON |
 | `template.py` | Templates: the fields a file is expected to have, and their suggested values |
 | `config.py` | Configuration: the `imprint.conf` files (user, project, system), the template library folders and the behavior settings they hold |

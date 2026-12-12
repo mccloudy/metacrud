@@ -24,8 +24,22 @@ Mapping between the key-value model and XMP:
     dc:subject and other known list keys       rdf:Bag
     any other key, one value                   simple text property
     any other key, several values              rdf:Bag
-    scoped keys (column[x].key = v)            imprint:scoped, an rdf:Bag of "key = value" lines
+    scoped keys (column[x].key = v)            a description of each part (see below)
     prefix declarations                        xmlns declarations
+
+A scoped key is a statement about one part of the file, stored as `nested`
+lays down: a column is a structure in the rdf:Seq of csvw:column inside
+csvw:tableSchema, any other part a structure in the rdf:Bag of imprint:part.
+XMP is narrower than RDF in three ways, which is why a packet differs from
+what `imprint export` writes: it has no RDF lists, so the columns are an
+rdf:Seq; a structure holds a property once, so several values of one key are
+an rdf:Bag; and a link is written by its full address (rdf:resource), a
+prefixed name being text to XMP.  A value is written as a link only when
+reading the link gives the same value back.
+
+Earlier versions kept scoped keys as "key = value" lines in an rdf:Bag,
+imprint:scoped.  Those are still read, and still written for the rare entry
+whose key is the one that names its part (column[x].csvw:name).
 
 A packet too large for its place in a file (one JPEG segment) is divided by
 `partition` into a standard packet and an extended part, as the XMP
@@ -45,6 +59,10 @@ from .model import (
     Metadata, Entry, ImprintError, FM_NS, FM_PREFIX, LEGACY_NS, KNOWN_PREFIXES,
     format_line, parse_line, parse_key,
 )
+from .nested import (
+    CSVW_NS, CSVW_PREFIX, COLUMNS, PARTS, PART_NS, TABLE_SCHEMA,
+    Part, address_of, nests, part_from, parts_of, value_of,
+)
 
 RDF_NS = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
 X_NS = "adobe:ns:meta/"
@@ -62,6 +80,16 @@ BAG = {
     "dc:type", "xmpRights:Owner",
 }
 SCOPED_KEY = "%s:scoped" % FM_PREFIX
+# The properties that hold the descriptions of a file's parts.
+_SCHEMA_TAG = "{%s}%s" % (CSVW_NS, TABLE_SCHEMA.split(":")[1])
+_COLUMNS_TAG = "{%s}%s" % (CSVW_NS, COLUMNS.split(":")[1])
+_PARTS_TAG = "{%s}%s" % (PART_NS, PARTS.split(":")[1])
+_RESOURCE = "{%s}resource" % RDF_NS
+_PARSE_TYPE = "{%s}parseType" % RDF_NS
+_DESCRIPTION = "{%s}Description" % RDF_NS
+_ITEM = "{%s}li" % RDF_NS
+_ARRAYS = ("{%s}Bag" % RDF_NS, "{%s}Seq" % RDF_NS, "{%s}Alt" % RDF_NS)
+NOT_OUR_PARTS = "XMP describes parts of the file in a way that is not understood"
 # In a standard packet: the digest of the extended part that belongs to it.
 EXTENDED_TAG = "{%s}HasExtendedXMP" % NOTE_NS
 _DIGEST_PLACEHOLDER = "0" * 32
@@ -297,6 +325,90 @@ class Packet:
                 return [li.text or "" for li in items]
         return None
 
+    def _parts_in(self, el: ET.Element) -> Optional[List[Part]]:
+        """The parts a property describes, when it is the table schema or
+        the list of parts in the shape imprint writes; None for any other
+        property, and for those two in another shape."""
+        if el.tag == _SCHEMA_TAG:
+            fields = _structure(el)
+            if fields is None or [tag for tag, _ in fields] != [_COLUMNS_TAG]:
+                return None
+            return self._described(fields[0][1], column=True)
+        if el.tag == _PARTS_TAG:
+            return self._described(el, column=False)
+        return None
+
+    def _described(self, holder: object, column: bool) -> Optional[List[Part]]:
+        """The parts described by the structures in a property's array."""
+        items = _array_items(holder)
+        if items is None:
+            return None
+        parts = []
+        for item in items:
+            part = self._part(item, column)
+            if part is None:
+                return None
+            parts.append(part)
+        return parts
+
+    def _part(self, item: ET.Element, column: bool) -> Optional[Part]:
+        """The part one structure describes."""
+        fields = _structure(item)
+        if fields is None:
+            return None
+        found: Dict[str, List[str]] = {}
+        for tag, field in fields:
+            key = self._key_for(tag)
+            values = self._field_values(field)
+            if key is None or values is None:
+                return None
+            found.setdefault(key, []).extend(values)
+        return part_from(found, column)
+
+    def _field_values(self, field: object) -> Optional[List[str]]:
+        """The values of one field of a structure: text, a link, or an
+        array of those.  None for anything deeper."""
+        if isinstance(field, str):
+            return [field]
+        items = _array_items(field)
+        if items is None:
+            items = [field]
+        values = []
+        for item in items:
+            if len(item) or item.get(_PARSE_TYPE) is not None:
+                return None
+            link = item.get(_RESOURCE)
+            values.append((item.text or "") if link is None else self._value_of_link(link))
+        return values
+
+    def _value_of_link(self, address: str) -> str:
+        """The value a link stands for, its prefix declared when it is one
+        imprint knows and the packet did not declare."""
+        value, prefix = self._compacted(address)
+        if prefix:
+            self.nsmap[prefix] = KNOWN_PREFIXES[prefix]
+        return value
+
+    def _compacted(self, address: str) -> Tuple[str, str]:
+        """(the value a link stands for, the well-known prefix it needs
+        that the packet does not declare, '' when it needs none)."""
+        declared = _usual_prefixes(self.nsmap)
+        value = value_of(address, declared)
+        if value != address:
+            return value, ""
+        known = {prefix: uri for prefix, uri in KNOWN_PREFIXES.items() if prefix not in declared}
+        value = value_of(address, known)
+        return value, ("" if value == address else value.split(":", 1)[0])
+
+    def _link_for(self, value: str) -> Optional[str]:
+        """The address to write a value as a link to, None when it is to be
+        text: a value that names no term, or one a reader of the link would
+        give back differently."""
+        address = address_of(value, self.nsmap)
+        if address is None or self._compacted(address) != (value, ""):
+            return None
+        return address
+
     def to_metadata(self) -> Metadata:
         md = Metadata()
         for d in self.descriptions():
@@ -307,6 +419,10 @@ class Packet:
             for el in d:
                 key = self._key_for(el.tag)
                 if key is None:
+                    continue
+                parts = self._parts_in(el)
+                if parts is not None:
+                    md.entries.extend(entry for part in parts for entry in part.entries())
                     continue
                 values = self._values_of(el)
                 if values is None:
@@ -353,12 +469,76 @@ class Packet:
                     out.append((ns, local))
         return out
 
+    def _remove_parts(self) -> None:
+        """Take out the descriptions of parts that are in imprint's shape."""
+        for d in self.descriptions():
+            for el in list(d):
+                if self._parts_in(el) is not None:
+                    d.remove(el)
+
+    def _has_other_parts(self, tag: str) -> bool:
+        """Whether a property that describes parts is left, in another shape."""
+        return any(el.tag == tag for d in self.descriptions() for el in d)
+
+    def _add_parts(self, target: ET.Element, parts: List[Part]) -> None:
+        """Describe the parts: columns in the table schema, the others in
+        the list of parts."""
+        columns = [part for part in parts if part.is_column]
+        others = [part for part in parts if not part.is_column]
+        if (columns and self._has_other_parts(_SCHEMA_TAG)) or (
+                others and self._has_other_parts(_PARTS_TAG)):
+            raise ImprintError(NOT_OUR_PARTS)
+        if columns:
+            schema = ET.SubElement(target, _SCHEMA_TAG)
+            schema.set(_PARSE_TYPE, "Resource")
+            array = ET.SubElement(ET.SubElement(schema, _COLUMNS_TAG), _q(RDF_NS, "Seq"))
+            for part in columns:
+                self._add_part(array, part)
+        if others:
+            array = ET.SubElement(ET.SubElement(target, _PARTS_TAG), _q(RDF_NS, "Bag"))
+            for part in others:
+                self._add_part(array, part)
+
+    def _add_part(self, array: ET.Element, part: Part) -> None:
+        """One part as a structure: what names it, then what is said of it."""
+        item = ET.SubElement(array, _ITEM)
+        item.set(_PARSE_TYPE, "Resource")
+        for key, value in part.labels():
+            self._field(item, key).text = value
+        for key, values in part.fields.items():
+            field = self._field(item, key)
+            if len(values) == 1:
+                self._set_value(field, values[0])
+                continue
+            bag = ET.SubElement(field, _q(RDF_NS, "Bag"))
+            for value in values:
+                self._set_value(ET.SubElement(bag, _ITEM), value)
+
+    def _field(self, item: ET.Element, key: str) -> ET.Element:
+        prefix, local = key.split(":", 1)
+        return ET.SubElement(item, _q(self.nsmap[prefix], local))
+
+    def _set_value(self, el: ET.Element, value: str) -> None:
+        """Give an element a value: a link when the value names a term."""
+        link = self._link_for(value)
+        if link is None:
+            el.text = value
+        else:
+            el.set(_RESOURCE, link)
+
     def apply(self, md: Metadata) -> None:
         """Make the packet's editable properties equal to md, leaving structures alone."""
         prefixes = md.used_prefixes()
-        scoped = [e for e in md.entries if e.scope is not None]
-        if scoped:
-            prefixes.setdefault(FM_PREFIX, FM_NS)
+        parts = parts_of(e for e in md.entries if nests(e))
+        scoped = [e for e in md.entries if e.scope is not None and not nests(e)]
+        if any(part.is_column for part in parts):
+            prefixes.setdefault(CSVW_PREFIX, CSVW_NS)
+        # Declared last: a reader drops this prefix again when no key uses it,
+        # and a file written twice must come out the same.
+        if scoped or any(not part.is_column for part in parts):
+            prefixes.pop(FM_PREFIX, None)
+            prefixes[FM_PREFIX] = FM_NS
+        self._remove_parts()
         # Namespace table: structural ones, any still needed by opaque content, then md's.
         keep = {p: u for p, u in self.nsmap.items() if u in (RDF_NS, X_NS)}
         opaque_ns = set()
@@ -398,6 +578,7 @@ class Packet:
                     ET.SubElement(arr, _q(RDF_NS, "li")).text = v
             else:
                 el.text = values[0]
+        self._add_parts(target, parts)
         # Drop descriptions left empty.
         for d in self.descriptions():
             if d is not target and len(d) == 0 and not any(
@@ -428,6 +609,29 @@ class Packet:
         if not wrapper:
             return body.encode("utf-8")
         return ("%s\n%s\n%s" % (PACKET_BEGIN, body, PACKET_END)).encode("utf-8")
+
+
+def _structure(el: ET.Element) -> Optional[List[Tuple[str, object]]]:
+    """The fields of a structure as (tag, element or attribute text), None
+    for an element that is not one.  A structure is written with
+    rdf:parseType="Resource" or as an rdf:Description inside the element."""
+    if el.get(_PARSE_TYPE) == "Resource":
+        return [(child.tag, child) for child in el]
+    if len(el) != 1 or el[0].tag != _DESCRIPTION:
+        return None
+    inner = el[0]
+    fields: List[Tuple[str, object]] = [
+        (name, text) for name, text in inner.attrib.items()
+        if _split(name)[0] not in (RDF_NS, XML_NS)]
+    return fields + [(child.tag, child) for child in inner]
+
+
+def _array_items(holder: object) -> Optional[List[ET.Element]]:
+    """The items of the one array a property holds, None when it holds
+    anything else."""
+    if isinstance(holder, str) or len(holder) != 1 or holder[0].tag not in _ARRAYS:
+        return None
+    return holder[0].findall(_ITEM)
 
 
 def digest_of(extended: bytes) -> str:
