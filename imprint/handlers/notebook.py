@@ -126,7 +126,7 @@ def _authors(existing: List[Dict[str, Any]], names: List[str]) -> List[Dict[str,
 def _our_member(md: Metadata, form: str) -> Optional[Dict[str, Any]]:
     """The 'imprint' member for md, or None when there is nothing to put in it."""
     others = [entry for entry in md.entries if not _is_native(entry)]
-    return build_member(others, prefixes_beside_native(md, others, _NATIVE_PREFIX), form)
+    return build_member(others, prefixes_beside_native(md, others, (_NATIVE_PREFIX,)), form)
 
 
 def _updated(metadata: Dict[str, Any], md: Metadata, form: str) -> Dict[str, Any]:

@@ -12,7 +12,7 @@ how to change it without disturbing anything else.
 | `wav.py`, `avi.py` | WAV, AVI | XMP packet in a `_PMX` chunk after the other chunks |
 | `riff.py` | (no format) | The RIFF container that WebP, WAV and AVI share, and the handler for a `_PMX` chunk |
 | `mp3.py` | MP3 | XMP packet in a `PRIV` frame of the ID3v2 tag; a file with no tag gets one |
-| `flac.py` | FLAC | Vorbis comments: `TITLE`, `ARTIST` and `DESCRIPTION` for the title, creators and description, every other key in one `IMPRINT` comment |
+| `flac.py` | FLAC | Vorbis comments: `TITLE`, `ARTIST`, `DESCRIPTION`, `DATE`, `COPYRIGHT`, `ORGANIZATION` and `LICENSE` for the title, creators, description, date, rights, publisher and license, every other key in one `IMPRINT` comment |
 | `ogg.py` | Ogg Vorbis, Opus | The same comments, in the stream's comment packet; the header's pages are laid out again |
 | `vorbiscomment.py` | (no format) | Vorbis comments to and from entries, for FLAC and Ogg |
 | `mp4.py` | MP4 (`.mp4`, `.m4v`, `.m4a`) | XMP packet in a `uuid` box after everything else, so nothing the file's tables point at moves |

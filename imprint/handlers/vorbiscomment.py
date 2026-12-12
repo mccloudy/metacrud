@@ -17,20 +17,29 @@
 A comment header is a vendor string (the encoder's name) and a list of
 comments, each 'NAME=value' in UTF-8.  Names are not case-sensitive.
 
-Three keys have a name there that players show, and are kept under it, one
-comment for each value:
+Seven keys have a name there, one of those the Vorbis comment
+specification lists, and are kept under it, one comment for each value:
 
-    dc:title        TITLE
-    dc:creator      ARTIST
-    dc:description  DESCRIPTION
+    dc:title         TITLE
+    dc:creator       ARTIST
+    dc:description   DESCRIPTION
+    dc:date          DATE
+    dc:rights        COPYRIGHT
+    dc:publisher     ORGANIZATION
+    dcterms:license  LICENSE
 
 Every other key, scoped keys and prefix declarations are the lines of the
 text form, in one comment named IMPRINT:
 
-    IMPRINT=@prefix dcterms = http://purl.org/dc/terms/
-    dcterms:license = https://creativecommons.org/licenses/by/4.0/
+    IMPRINT=@prefix local = urn:imprint:local/
+    local:station = R-17
 
-Comments of any other name (ALBUM, DATE and so on) and the vendor string
+A key with a name of its own that is found among those lines (earlier
+versions kept the last four there) is read, unless the comment of that
+name already says the same or the key holds one value, and goes to its
+own comment on the next write.
+
+Comments of any other name (ALBUM, GENRE and so on) and the vendor string
 are kept where and as they are, and are not shown.
 """
 from __future__ import annotations
@@ -38,11 +47,15 @@ from __future__ import annotations
 import struct
 from typing import Dict, List, Optional, Tuple
 
-from ..model import Metadata, Entry, ImprintError, prefixes_beside_native
+from ..model import Metadata, Entry, ImprintError, SINGLE_VALUED, prefixes_beside_native
 
-NATIVE_NAMES = {"TITLE": "dc:title", "ARTIST": "dc:creator", "DESCRIPTION": "dc:description"}
+NATIVE_NAMES = {
+    "TITLE": "dc:title", "ARTIST": "dc:creator", "DESCRIPTION": "dc:description",
+    "DATE": "dc:date", "COPYRIGHT": "dc:rights", "ORGANIZATION": "dc:publisher",
+    "LICENSE": "dcterms:license",
+}
 _NATIVE_KEYS = {key: name for name, key in NATIVE_NAMES.items()}
-_NATIVE_PREFIX = "dc"
+_NATIVE_PREFIXES = ("dc", "dcterms")
 OURS = "IMPRINT"
 DAMAGED = "comment header is truncated or damaged"
 
@@ -99,15 +112,27 @@ def _value_of(comment: bytes) -> str:
 def read_comments(comments: List[bytes]) -> Metadata:
     """The entries these comments hold."""
     md = Metadata()
+    lines: List[Entry] = []
     for comment in comments:
         name = _name_of(comment)
         if name in NATIVE_NAMES:
             md.entries.append(Entry(None, NATIVE_NAMES[name], _value_of(comment)))
         elif name == OURS:
             ours = Metadata.from_lines(_value_of(comment).split("\n"))
-            md.entries.extend(ours.entries)
+            lines.extend(ours.entries)
             md.prefixes.update(ours.prefixes)
+    md.entries.extend(entry for entry in lines if not _said_already(entry, md.entries))
     return md
+
+
+def _said_already(entry: Entry, named: List[Entry]) -> bool:
+    """Whether an entry from our comment repeats what the comments with
+    names of the format's own say: the same value, or any value of a key
+    that holds one."""
+    if not _is_native(entry):
+        return False
+    values = [other.value for other in named if _is_native(other) and other.key == entry.key]
+    return entry.value in values or (entry.key in SINGLE_VALUED and bool(values))
 
 
 def _is_native(entry: Entry) -> bool:
@@ -122,7 +147,7 @@ def _our_comment(md: Metadata) -> Optional[bytes]:
     rest.entries = [entry for entry in md.entries if not _is_native(entry)]
     if not rest.entries:
         return None
-    rest.prefixes = prefixes_beside_native(md, rest.entries, _NATIVE_PREFIX)
+    rest.prefixes = prefixes_beside_native(md, rest.entries, _NATIVE_PREFIXES)
     return ("%s=%s" % (OURS, "\n".join(rest.lines()))).encode("utf-8")
 
 

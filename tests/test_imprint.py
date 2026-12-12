@@ -4142,7 +4142,7 @@ class Mp3Tests(Base):
 
 
 class VorbisCommentTests(unittest.TestCase):
-    """The comments FLAC and Ogg files share: three names of their own, the
+    """The comments FLAC and Ogg files share: seven names of their own, the
     rest in one IMPRINT comment."""
 
     def metadata(self):
@@ -4151,22 +4151,62 @@ class VorbisCommentTests(unittest.TestCase):
         md.set("dc:creator", ["Ann Lee", "Bo Chen"])
         md.set("dc:description", ["Line one\nLine two"])
         md.set("dcterms:license", ["https://creativecommons.org/licenses/by/4.0/"])
+        md.set("dcterms:source", ["https://example.org/archive"])
         md.set("qudt:hasUnit", ["unit:M"], ("column", "depth"))
         return md
 
-    def test_three_keys_have_names_of_their_own(self):
-        comments = vorbiscomment.updated([], self.metadata())
-        self.assertEqual(comments[:4], [b"TITLE=Reef survey", b"ARTIST=Ann Lee",
-                                        b"ARTIST=Bo Chen",
-                                        b"DESCRIPTION=Line one\nLine two"])
-        self.assertEqual(len(comments), 5)
-        lines = comments[4].decode("utf-8").split("\n")
+    def test_seven_keys_have_names_of_their_own(self):
+        md = self.metadata()
+        md.set("dc:date", ["2026-03-14", "2027"])
+        md.set("dc:rights", ["(c) 2026 Ann Lee"])
+        md.set("dc:publisher", ["Reef Lab"])
+        comments = vorbiscomment.updated([], md)
+        self.assertEqual(comments[:-1], [
+            b"TITLE=Reef survey", b"ARTIST=Ann Lee", b"ARTIST=Bo Chen",
+            b"DESCRIPTION=Line one\nLine two", b"DATE=2026-03-14", b"DATE=2027",
+            b"COPYRIGHT=(c) 2026 Ann Lee", b"ORGANIZATION=Reef Lab",
+            b"LICENSE=https://creativecommons.org/licenses/by/4.0/"])
+        lines = comments[-1].decode("utf-8").split("\n")
         self.assertEqual(lines[0][:16], "IMPRINT=@prefix ")
         self.assertEqual(lines[-2:], [
-            "dcterms:license = https://creativecommons.org/licenses/by/4.0/",
+            "dcterms:source = https://example.org/archive",
             "column[depth].qudt:hasUnit = unit:M"])
-        self.assertFalse(any(line.startswith("dc:") for line in lines))
-        self.assertEqual(vorbiscomment.read_comments(comments), self.metadata())
+        self.assertFalse(any(line.startswith(("dc:", "dcterms:license")) for line in lines))
+        self.assertEqual(sorted(vorbiscomment.read_comments(comments).lines()), sorted(md.lines()))
+
+    def test_a_prefix_only_named_keys_use_is_not_declared(self):
+        md = Metadata()
+        md.set("dcterms:license", ["https://creativecommons.org/licenses/by/4.0/"])
+        md.set("local:station", ["R-17"])
+        self.assertEqual(vorbiscomment.updated([], md), [
+            b"LICENSE=https://creativecommons.org/licenses/by/4.0/",
+            b"IMPRINT=@prefix local = urn:imprint:local/\nlocal:station = R-17"])
+
+    def test_keys_once_kept_in_our_comment_are_read_and_move(self):
+        older = [b"TITLE=Tone",
+                 b"IMPRINT=@prefix dc = http://purl.org/dc/elements/1.1/\n"
+                 b"@prefix dcterms = http://purl.org/dc/terms/\n"
+                 b"dc:date = 2026\ndc:rights = Ours\ndc:publisher = Reef Lab\n"
+                 b"dcterms:license = https://example.org/license"]
+        md = vorbiscomment.read_comments(older)
+        self.assertEqual([(entry.key, entry.value) for entry in md.entries], [
+            ("dc:title", "Tone"), ("dc:date", "2026"), ("dc:rights", "Ours"),
+            ("dc:publisher", "Reef Lab"), ("dcterms:license", "https://example.org/license")])
+        self.assertEqual(vorbiscomment.updated(older, md), [
+            b"TITLE=Tone", b"DATE=2026", b"COPYRIGHT=Ours", b"ORGANIZATION=Reef Lab",
+            b"LICENSE=https://example.org/license"])
+
+    def test_a_named_comment_wins_over_the_same_key_in_ours(self):
+        both = [b"DATE=2026", b"COPYRIGHT=Theirs", b"ORGANIZATION=Reef Lab",
+                b"IMPRINT=@prefix dc = http://purl.org/dc/elements/1.1/\n"
+                b"dc:date = 2026\ndc:date = 2027\ndc:rights = Ours\ndc:publisher = Other"]
+        md = vorbiscomment.read_comments(both)
+        self.assertEqual(md.get("dc:date"), ["2026", "2027"])
+        self.assertEqual(md.get("dc:rights"), ["Theirs"])
+        self.assertEqual(md.get("dc:publisher"), ["Reef Lab", "Other"])
+        self.assertEqual(vorbiscomment.updated(both, md), [
+            b"DATE=2026", b"COPYRIGHT=Theirs", b"ORGANIZATION=Reef Lab", b"DATE=2027",
+            b"ORGANIZATION=Other"])
 
     def test_no_comment_of_ours_without_other_keys(self):
         md = Metadata()
@@ -4186,7 +4226,8 @@ class VorbisCommentTests(unittest.TestCase):
         md = vorbiscomment.read_comments(theirs)
         self.assertEqual(md.get("dc:title"), ["Tone"])
         self.assertEqual(md.get("dc:creator"), ["One", "Two"])
-        self.assertEqual(len(md.entries), 3)
+        self.assertEqual(md.get("dc:date"), ["2026"])
+        self.assertEqual(len(md.entries), 4)
         self.assertEqual(vorbiscomment.updated(theirs, md), theirs)
         md.set("dc:creator", ["One", "Changed", "Third"])
         self.assertEqual(vorbiscomment.updated(theirs, md),
@@ -4264,12 +4305,12 @@ class FlacTests(Base):
         self.assertEqual(self.run_cli("clear", path), (0, "", ""))
         self.assertEqual(rb(path), original)
 
-    def test_tags_already_there_are_the_title_and_creator(self):
+    def test_tags_already_there_are_the_title_creator_and_date(self):
         path = self.copy("sample_tags.flac")
         original = rb(path)
         md = imprint.read(path)
         self.assertEqual([(entry.key, entry.value) for entry in md.entries],
-                         [("dc:title", "Tone"), ("dc:creator", "flac")])
+                         [("dc:title", "Tone"), ("dc:creator", "flac"), ("dc:date", "2026")])
         imprint.write(path, md)
         self.assertEqual(rb(path), original)
         md.set("local:station", ["R-17"])
@@ -4279,7 +4320,25 @@ class FlacTests(Base):
                          [b"TITLE=Reef survey", b"artist=flac", b"ALBUM=Samples", b"DATE=2026",
                           b"IMPRINT=@prefix local = urn:imprint:local/\nlocal:station = R-17"])
         imprint.write(path, Metadata())
-        self.assertEqual(self.comments(path)[1], [b"ALBUM=Samples", b"DATE=2026"])
+        self.assertEqual(self.comments(path)[1], [b"ALBUM=Samples"])
+
+    def test_metaflac_shows_the_names_of_its_own(self):
+        if not shutil.which("metaflac"):
+            self.skipTest("metaflac is not installed")
+        path = self.copy("sample.flac")
+        self.assertEqual(self.run_cli(
+            "set", path, "dc:date=2026-03-14", "dc:rights=(c) 2026 Ann Lee",
+            "dc:publisher=Reef Lab", "dcterms:license=https://example.org/license"), (0, "", ""))
+        shown = subprocess.run(["metaflac", "--export-tags-to=-", path], capture_output=True)
+        self.assertEqual(shown.returncode, 0, shown.stderr)
+        self.assertEqual(shown.stdout.decode("utf-8").splitlines(), [
+            "DATE=2026-03-14", "COPYRIGHT=(c) 2026 Ann Lee", "ORGANIZATION=Reef Lab",
+            "LICENSE=https://example.org/license"])
+        subprocess.run(["metaflac", "--set-tag=DATE=2027", "--set-tag=Copyright=Changed", path],
+                       check=True)
+        md = imprint.read(path)
+        self.assertEqual(md.get("dc:date"), ["2026-03-14", "2027"])
+        self.assertEqual(md.get("dc:rights"), ["(c) 2026 Ann Lee", "Changed"])
 
     def test_damaged_files_are_refused(self):
         whole = rb(os.path.join(FIXTURES, "sample.flac"))
