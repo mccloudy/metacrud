@@ -50,14 +50,13 @@ from __future__ import annotations
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from ..model import (Entry, ImprintError, FM_NS, FM_PREFIX, LOCAL_NS, LOCAL_PREFIX,
-                     format_key, format_line, parse_key, parse_line)
+                     STORED_FORMS, format_key, format_line, parse_key, parse_line)
 from ..nested import (CSVW_NS, CSVW_PREFIX, COLUMNS, PARTS, TABLE_SCHEMA, Part, address_of,
                       nests, part_from, parts_of)
 
 OURS = "imprint"
-JSON_LD, PLAIN = "json-ld", "plain"
 # The forms, the usual one first.
-FORMS = (JSON_LD, PLAIN)
+JSON_LD, PLAIN = STORED_FORMS["json"]
 
 ENTRIES, PREFIXES = "entries", "prefixes"
 CONTEXT, VOCAB, ID, LIST, PREFIX = "@context", "@vocab", "@id", "@list", "@prefix"
@@ -66,7 +65,6 @@ SCOPED_LINES = "%s:scoped" % FM_PREFIX
 # A JSON-LD term stands for a prefix by itself only when its address ends so.
 _PREFIX_ENDINGS = ":/?#[]@"
 UNREADABLE = "imprint member is not understood"
-UNKNOWN_FORM = "unknown JSON form %r"
 
 Prefixes = Dict[str, str]
 
@@ -80,14 +78,12 @@ def form_of(member: Any) -> str:
     raise ImprintError(UNREADABLE)
 
 
-def chosen_form(existing: Any, form: str, keep: bool) -> str:
-    """The form to write: the one the file has, when it has one and is to
-    keep it, else the form asked for."""
-    if form not in FORMS:
-        raise ImprintError(UNKNOWN_FORM % form)
-    if keep and existing is not None:
-        return form_of(existing)
-    return form
+def chosen_form(existing: Any, named: Optional[str]) -> str:
+    """The form to write: the one named, else the one the file has, else
+    the usual one."""
+    if named is not None:
+        return named
+    return JSON_LD if existing is None else form_of(existing)
 
 
 def read_member(member: Any) -> Tuple[List[Entry], Prefixes]:

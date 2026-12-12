@@ -33,7 +33,7 @@ from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 
 from ..model import Metadata, ImprintError
 from ..registry import Handler, register
-from .jsonmember import FORMS, JSON_LD, OURS, build_member, chosen_form, read_member
+from .jsonmember import OURS, build_member, chosen_form, form_of, read_member
 
 CONTEXT, VOCAB = "@context", "@vocab"
 _SPACE = re.compile(r"[ \t\r\n]*")
@@ -169,7 +169,7 @@ class JsonHandler(Handler):
     extensions = (".json", ".jsonld")
     storage = "an imprint member of the top-level object, as JSON-LD or plain"
     binary = False
-    forms = FORMS
+    form_kind = "json"
 
     def read_bytes(self, data: bytes) -> Metadata:
         text = decoded(data)[1]
@@ -177,22 +177,20 @@ class JsonHandler(Handler):
         _only_one(text)
         md = Metadata()
         if OURS in document:
+            md.form = form_of(document[OURS])
             entries, prefixes = read_member(document[OURS])
             md.entries.extend(entries)
             md.prefixes.update(prefixes)
         return md
 
     def write_bytes(self, data: bytes, md: Metadata) -> bytes:
-        return self.write_formed(data, md, JSON_LD, True)
-
-    def write_formed(self, data: bytes, md: Metadata, form: str, keep: bool) -> bytes:
         bom, text = decoded(data)
         document = _document(text)
         _only_one(text)
         existing: Optional[Any] = document.get(OURS)
         if existing is not None:
             read_member(existing)
-        member = build_member(md.entries, md.used_prefixes(), chosen_form(existing, form, keep))
+        member = build_member(md.entries, md.used_prefixes(), chosen_form(existing, md.form))
         if member == existing:
             return data
         if member is None:

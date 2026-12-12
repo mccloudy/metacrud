@@ -130,6 +130,7 @@ class GifHandler(Handler):
     extensions = (".gif",)
     storage = "XMP packet in an application extension"
     binary = True
+    form_kind = "xmp"
 
     @classmethod
     def sniff(cls, head: bytes) -> bool:

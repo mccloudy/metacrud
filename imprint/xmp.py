@@ -24,22 +24,35 @@ Mapping between the key-value model and XMP:
     dc:subject and other known list keys       rdf:Bag
     any other key, one value                   simple text property
     any other key, several values              rdf:Bag
-    scoped keys (column[x].key = v)            a description of each part (see below)
+    scoped keys (column[x].key = v)            in one of two forms (see below)
     prefix declarations                        xmlns declarations
 
-A scoped key is a statement about one part of the file, stored as `nested`
-lays down: a column is a structure in the rdf:Seq of csvw:column inside
-csvw:tableSchema, any other part a structure in the rdf:Bag of imprint:part.
-XMP is narrower than RDF in three ways, which is why a packet differs from
-what `imprint export` writes: it has no RDF lists, so the columns are an
-rdf:Seq; a structure holds a property once, so several values of one key are
-an rdf:Bag; and a link is written by its full address (rdf:resource), a
-prefixed name being text to XMP.  A value is written as a link only when
-reading the link gives the same value back.
+A packet keeps what differs between people and machines in one of two
+forms, and both are always read:
 
-Earlier versions kept scoped keys as "key = value" lines in an rdf:Bag,
-imprint:scoped.  Those are still read, and still written for the rare entry
-whose key is the one that names its part (column[x].csvw:name).
+    plain   For people and simple parsers.  A scoped key is a line,
+            "column[x].key = value", in the rdf:Bag imprint:scoped, and a
+            value that names a term (unit:M) is that text.
+    rdf     For RDF readers.  A scoped key is a statement about one part of
+            the file, stored as `nested` lays down: a column is a structure
+            in the rdf:Seq of csvw:column inside csvw:tableSchema, any other
+            part a structure in the rdf:Bag of imprint:part.  A value that
+            names a term is a link to it (rdf:resource), on a part and on the
+            file itself.
+
+The plain form can always be turned into the other, because the packet
+carries what that takes: a prefix that no element's name carries (one used
+only in values or in the lines) is listed, "prefix = address", in the
+rdf:Bag imprint:prefixes.  Other software that rewrites a packet drops the
+xmlns declaration of such a prefix and keeps that list.
+
+XMP is narrower than RDF in three ways, which is why the rdf form differs
+from what `imprint export` writes: it has no RDF lists, so the columns are an
+rdf:Seq; a structure holds a property once, so several values of one key are
+an rdf:Bag; and a link is written by its full address, a prefixed name being
+text to XMP.  A value is written as a link only when reading the link gives
+the same value back.  In the rdf form an entry whose key is the one that
+names its part (column[x].csvw:name) is still a line in imprint:scoped.
 
 A packet too large for its place in a file (one JPEG segment) is divided by
 `partition` into a standard packet and an extended part, as the XMP
@@ -56,7 +69,7 @@ import xml.etree.ElementTree as ET
 from typing import Dict, List, Optional, Tuple
 
 from .model import (
-    Metadata, Entry, ImprintError, FM_NS, FM_PREFIX, LEGACY_NS, KNOWN_PREFIXES,
+    Metadata, Entry, ImprintError, FM_NS, FM_PREFIX, LEGACY_NS, KNOWN_PREFIXES, STORED_FORMS,
     format_line, parse_line, parse_key,
 )
 from .nested import (
@@ -80,16 +93,25 @@ BAG = {
     "dc:type", "xmpRights:Owner",
 }
 SCOPED_KEY = "%s:scoped" % FM_PREFIX
+PREFIXES_KEY = "%s:prefixes" % FM_PREFIX
+# The properties of imprint's own that are lists of text lines.
+_LINE_LISTS = (SCOPED_KEY, PREFIXES_KEY)
+# The forms a packet keeps scoped keys and term values in, the usual first.
+PLAIN, RDF = FORMS = STORED_FORMS["xmp"]
 # The properties that hold the descriptions of a file's parts.
 _SCHEMA_TAG = "{%s}%s" % (CSVW_NS, TABLE_SCHEMA.split(":")[1])
 _COLUMNS_TAG = "{%s}%s" % (CSVW_NS, COLUMNS.split(":")[1])
 _PARTS_TAG = "{%s}%s" % (PART_NS, PARTS.split(":")[1])
+_SCOPED_TAGS = ("{%s}scoped" % FM_NS, "{%s}scoped" % LEGACY_NS)
+_PREFIXES_TAG = "{%s}prefixes" % FM_NS
+_PREFIX_LINE = "%s = %s"
 _RESOURCE = "{%s}resource" % RDF_NS
 _PARSE_TYPE = "{%s}parseType" % RDF_NS
 _DESCRIPTION = "{%s}Description" % RDF_NS
 _ITEM = "{%s}li" % RDF_NS
 _ARRAYS = ("{%s}Bag" % RDF_NS, "{%s}Seq" % RDF_NS, "{%s}Alt" % RDF_NS)
 NOT_OUR_PARTS = "XMP describes parts of the file in a way that is not understood"
+UNKNOWN_FORM = "unknown XMP form %r"
 # In a standard packet: the digest of the extended part that belongs to it.
 EXTENDED_TAG = "{%s}HasExtendedXMP" % NOTE_NS
 _DIGEST_PLACEHOLDER = "0" * 32
@@ -305,9 +327,9 @@ class Packet:
     # -- model <- packet ----------------------------------------------------
     def _values_of(self, el: ET.Element) -> Optional[List[str]]:
         """Values of a property element, or None if it is a structure we do not edit."""
-        res = el.get(_q(RDF_NS, "resource"))
+        res = el.get(_RESOURCE)
         if res is not None and len(el) == 0:
-            return [res]
+            return [self._value_of_link(res)]
         if len(el) == 0:
             return [el.text or ""]
         if len(el) == 1:
@@ -322,8 +344,49 @@ class Packet:
                         if li.get(_q(XML_NS, "lang")) == "x-default":
                             return [li.text or ""]
                     return [items[0].text or ""] if items else []
-                return [li.text or "" for li in items]
+                return [self._item_value(li) for li in items]
         return None
+
+    def _item_value(self, item: ET.Element) -> str:
+        """The value of an element that holds text or a link."""
+        link = item.get(_RESOURCE)
+        return (item.text or "") if link is None else self._value_of_link(link)
+
+    def _links_in(self, el: ET.Element) -> List[str]:
+        """The addresses a property links to: its own, or those of the
+        items of its array."""
+        if len(el) == 0:
+            holders = [el]
+        else:
+            holders = _array_items(el) or []
+        return [holder.get(_RESOURCE) for holder in holders
+                if holder.get(_RESOURCE) is not None]
+
+    def _names_a_term(self, el: ET.Element) -> bool:
+        """Whether a property links to something that has a prefixed name."""
+        return any(self._compacted(link)[0] != link for link in self._links_in(el))
+
+    def form(self) -> Optional[str]:
+        """The form the packet is in, None when nothing in it shows one
+        (a packet with neither scoped keys nor term values is the same in
+        both)."""
+        properties = [el for d in self.descriptions() for el in d]
+        if any(self._parts_in(el) is not None or self._names_a_term(el)
+               for el in properties):
+            return RDF
+        if any(el.tag in _SCOPED_TAGS or el.tag == _PREFIXES_TAG for el in properties):
+            return PLAIN
+        return None
+
+    def _take_listed_prefixes(self) -> None:
+        """Learn the prefixes the packet lists as lines, which it may no
+        longer declare.  A prefix it does declare keeps that address."""
+        for d in self.descriptions():
+            for el in d.findall(_PREFIXES_TAG):
+                for line in self._values_of(el) or []:
+                    prefix, equals, address = line.partition(" = ")
+                    if equals and prefix.strip() and address.strip():
+                        self.nsmap.setdefault(prefix.strip(), address.strip())
 
     def _parts_in(self, el: ET.Element) -> Optional[List[Part]]:
         """The parts a property describes, when it is the table schema or
@@ -377,8 +440,7 @@ class Packet:
         for item in items:
             if len(item) or item.get(_PARSE_TYPE) is not None:
                 return None
-            link = item.get(_RESOURCE)
-            values.append((item.text or "") if link is None else self._value_of_link(link))
+            values.append(self._item_value(item))
         return values
 
     def _value_of_link(self, address: str) -> str:
@@ -411,6 +473,8 @@ class Packet:
 
     def to_metadata(self) -> Metadata:
         md = Metadata()
+        self._take_listed_prefixes()
+        md.form = self.form()
         for d in self.descriptions():
             for attr, value in d.attrib.items():
                 key = self._key_for(attr)
@@ -428,7 +492,9 @@ class Packet:
                 if values is None:
                     md.opaque.append(key)
                     continue
-                if el.tag in (_q(FM_NS, "scoped"), _q(LEGACY_NS, "scoped")):
+                if el.tag == _PREFIXES_TAG:
+                    continue
+                if el.tag in _SCOPED_TAGS:
                     for line in values:
                         try:
                             k, v = parse_line(line)
@@ -508,34 +574,42 @@ class Packet:
         for key, values in part.fields.items():
             field = self._field(item, key)
             if len(values) == 1:
-                self._set_value(field, values[0])
+                self._set_value(field, values[0], True)
                 continue
             bag = ET.SubElement(field, _q(RDF_NS, "Bag"))
             for value in values:
-                self._set_value(ET.SubElement(bag, _ITEM), value)
+                self._set_value(ET.SubElement(bag, _ITEM), value, True)
 
     def _field(self, item: ET.Element, key: str) -> ET.Element:
         prefix, local = key.split(":", 1)
         return ET.SubElement(item, _q(self.nsmap[prefix], local))
 
-    def _set_value(self, el: ET.Element, value: str) -> None:
-        """Give an element a value: a link when the value names a term."""
-        link = self._link_for(value)
+    def _set_value(self, el: ET.Element, value: str, linking: bool) -> None:
+        """Give an element a value: when linking, a link if the value names
+        a term."""
+        link = self._link_for(value) if linking else None
         if link is None:
             el.text = value
         else:
             el.set(_RESOURCE, link)
 
     def apply(self, md: Metadata) -> None:
-        """Make the packet's editable properties equal to md, leaving structures alone."""
+        """Make the packet's editable properties equal to md, leaving
+        structures alone, in the form md names, else the one the packet is
+        in, else plain."""
+        form = md.form or self.form() or PLAIN
+        if form not in FORMS:
+            raise ImprintError(UNKNOWN_FORM % form)
         prefixes = md.used_prefixes()
-        parts = parts_of(e for e in md.entries if nests(e))
-        scoped = [e for e in md.entries if e.scope is not None and not nests(e)]
+        nesting = [e for e in md.entries if form == RDF and nests(e)]
+        parts = parts_of(nesting)
+        scoped = [e for e in md.entries if e.scope is not None and e not in nesting]
         if any(part.is_column for part in parts):
             prefixes.setdefault(CSVW_PREFIX, CSVW_NS)
+        listed = _carried_by_no_name(prefixes, md.entries, nesting)
         # Declared last: a reader drops this prefix again when no key uses it,
         # and a file written twice must come out the same.
-        if scoped or any(not part.is_column for part in parts):
+        if scoped or listed or any(not part.is_column for part in parts):
             prefixes.pop(FM_PREFIX, None)
             prefixes[FM_PREFIX] = FM_NS
         self._remove_parts()
@@ -564,7 +638,10 @@ class Packet:
                 grouped.setdefault(e.key, []).append(e.value)
         if scoped:
             grouped[SCOPED_KEY] = [format_line(e) for e in scoped]
+        if listed:
+            grouped[PREFIXES_KEY] = [_PREFIX_LINE % pair for pair in listed.items()]
         for key, values in grouped.items():
+            linking = form == RDF and key not in _LINE_LISTS
             prefix, local = key.split(":", 1)
             el = ET.SubElement(target, _q(self.nsmap[prefix], local))
             if key in LANG_ALT:
@@ -572,12 +649,12 @@ class Packet:
                 li = ET.SubElement(alt, _q(RDF_NS, "li"))
                 li.set(_q(XML_NS, "lang"), "x-default")
                 li.text = values[0]
-            elif key in SEQ or key in BAG or key == SCOPED_KEY or len(values) > 1:
+            elif key in SEQ or key in BAG or key in _LINE_LISTS or len(values) > 1:
                 arr = ET.SubElement(el, _q(RDF_NS, "Seq" if key in SEQ else "Bag"))
                 for v in values:
-                    ET.SubElement(arr, _q(RDF_NS, "li")).text = v
+                    self._set_value(ET.SubElement(arr, _ITEM), v, linking)
             else:
-                el.text = values[0]
+                self._set_value(el, values[0], linking)
         self._add_parts(target, parts)
         # Drop descriptions left empty.
         for d in self.descriptions():
@@ -624,6 +701,21 @@ def _structure(el: ET.Element) -> Optional[List[Tuple[str, object]]]:
         (name, text) for name, text in inner.attrib.items()
         if _split(name)[0] not in (RDF_NS, XML_NS)]
     return fields + [(child.tag, child) for child in inner]
+
+
+def _carried_by_no_name(prefixes: Dict[str, str], entries: List[Entry],
+                        nesting: List[Entry]) -> Dict[str, str]:
+    """The prefixes in use that no element of the packet will be named
+    with: those of values, and of the keys of entries stored as lines.
+    Imprint's own is never one: it names the list of them."""
+    named = {e.key.split(":", 1)[0] for e in entries if e.scope is None or e in nesting}
+    if nesting:
+        named.add(CSVW_PREFIX)
+    used = {e.value.split(":", 1)[0] for e in entries}
+    used.update(e.key.split(":", 1)[0] for e in entries
+                if e.scope is not None and e not in nesting)
+    return {prefix: address for prefix, address in prefixes.items()
+            if prefix in used and prefix not in named and prefix != FM_PREFIX}
 
 
 def _array_items(holder: object) -> Optional[List[ET.Element]]:

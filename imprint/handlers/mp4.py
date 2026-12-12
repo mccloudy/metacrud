@@ -153,6 +153,7 @@ class Mp4Handler(Handler):
     binary = True
     # QuickTime, HEIF and some camera raw files begin as MP4 does.
     shared_signature = True
+    form_kind = "xmp"
 
     @classmethod
     def sniff(cls, head: bytes) -> bool:

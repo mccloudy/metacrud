@@ -25,7 +25,7 @@ import shutil
 import tempfile
 from typing import Dict, List, Optional, Type
 
-from .model import Metadata, ImprintError
+from .model import Metadata, ImprintError, STORED_FORMS
 
 
 class Handler:
@@ -44,9 +44,10 @@ class Handler:
     # (camera raw files begin as a TIFF does): such a handler is used only
     # for a file with one of its own extensions.
     shared_signature = False
-    # The forms a format can keep its metadata in, the usual one first, for
-    # a format that has more than one (JSON: JSON-LD or plain).
-    forms: tuple = ()
+    # For a format that can keep its metadata in more than one form, which
+    # kind those are: "json" or "xmp" (`STORED_FORMS`).  A reader says in
+    # `Metadata.form` which a file has; a write is in the one named there.
+    form_kind = ""
 
     @classmethod
     def sniff(cls, head: bytes) -> bool:
@@ -67,11 +68,6 @@ class Handler:
     def write_compact(self, data: bytes, md: Metadata) -> bytes:
         """write_bytes, without what earlier writes left behind.  The same
         thing in a format whose writes leave nothing behind."""
-        return self.write_bytes(data, md)
-
-    def write_formed(self, data: bytes, md: Metadata, form: str, keep: bool) -> bytes:
-        """write_bytes in one of the format's forms: the one the file has
-        when it has one and keep is true, else the form named."""
         return self.write_bytes(data, md)
 
     def compact_bytes(self, data: bytes) -> bytes:
@@ -191,16 +187,17 @@ def read(path: str) -> Metadata:
 
 def write(path: str, md: Metadata, backup: bool = False, compact: bool = True,
           force: bool = False, json_form: str = "json-ld",
-          keep_form: bool = True) -> List[str]:
+          keep_form: bool = True, xmp_form: str = "plain") -> List[str]:
     """Rewrite path with md embedded.  Atomic: the original is replaced only on success.
 
     A format that keeps earlier metadata in the file (PDF) loses it here
     unless compact is false.  A write that would take away what the format
     says a file must have (the title of an EPUB) is refused unless force is
     true.  A JSON file or notebook that has no metadata yet gets it in
-    json_form, "json-ld" or "plain"; one that has some keeps the form it is
-    in unless keep_form is false, which converts it.  Returns what the user
-    is to be told about the write, usually nothing.
+    json_form, "json-ld" or "plain", and a file that keeps it as XMP in
+    xmp_form, "plain" or "rdf"; one that shows a form keeps it unless
+    keep_form is false, which converts it.  Returns what the user is to be
+    told about the write, usually nothing.
     """
     with open(path, "rb") as fh:
         data = fh.read()
@@ -210,9 +207,9 @@ def write(path: str, md: Metadata, backup: bool = False, compact: bool = True,
         objections = handler.objections(data, md)
         if objections and not force:
             raise ImprintError(objections[0])
-        if handler.forms:
-            new = handler.write_formed(data, md, json_form, keep_form)
-        elif compact:
+        wanted = {"json": json_form, "xmp": xmp_form}.get(handler.form_kind)
+        md.form = _form_to_write(handler, data, wanted, keep_form)
+        if compact:
             new = handler.write_compact(data, md)
         else:
             new = handler.write_bytes(data, md)
@@ -220,6 +217,19 @@ def write(path: str, md: Metadata, backup: bool = False, compact: bool = True,
         raise _naming(path, refusal) from refusal
     _replace(path, data, new, handler, md, backup)
     return objections + handler.write_notes(data, new)
+
+
+def _form_to_write(handler: Handler, data: bytes, wanted: Optional[str],
+                   keep: bool) -> Optional[str]:
+    """The form a write is to be in: the one the file shows, when it shows
+    one and is to keep it, else the form wanted.  None for a format that
+    has one form only."""
+    if not handler.form_kind:
+        return None
+    if wanted not in STORED_FORMS[handler.form_kind]:
+        raise ImprintError("unknown %s form %r" % (handler.form_kind.upper(), wanted))
+    held = handler.read(data).form if keep else None
+    return held or wanted
 
 
 def objections(path: str, md: Metadata) -> List[str]:

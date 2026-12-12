@@ -85,6 +85,7 @@ class PngHandler(Handler):
     extensions = (".png",)
     storage = "XMP packet in an iTXt chunk"
     binary = True
+    form_kind = "xmp"
 
     @classmethod
     def sniff(cls, head: bytes) -> bool:

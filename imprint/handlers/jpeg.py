@@ -177,6 +177,7 @@ class JpegHandler(Handler):
     extensions = (".jpg", ".jpeg", ".jpe")
     storage = "XMP packet in an APP1 segment (Extended XMP past 64 KB)"
     binary = True
+    form_kind = "xmp"
 
     @classmethod
     def sniff(cls, head: bytes) -> bool:

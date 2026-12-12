@@ -562,6 +562,7 @@ class PdfHandler(Handler):
     extensions = (".pdf",)
     storage = "XMP metadata stream, added by incremental update"
     binary = True
+    form_kind = "xmp"
 
     @classmethod
     def sniff(cls, head: bytes) -> bool:
