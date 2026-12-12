@@ -942,6 +942,7 @@ uses that place, so other programs see it too.
 | JSON and JSON-LD (`.json`, `.jsonld`) | A member named `imprint` of the file's top-level object, as JSON-LD or in a plain form |
 | EPUB books (`.epub`) | The book's own Dublin Core metadata, in its package file |
 | ZIP archives (`.zip`) | A short block of lines in the archive's comment |
+| tar archives (`.tar`) | The same block in a header at the start of the archive |
 | XML, XHTML | A short block in a processing instruction (`<?imprint ... ?>`) below the XML declaration |
 | Text, CSV, Markdown and other markup, source code | A short block of comment lines at the top of the file |
 
@@ -1013,6 +1014,14 @@ link by its full address, because XMP knows no prefixed names; any other
 value is text. Earlier versions kept these keys as lines of text in
 `imprint:scoped`; such a file is still read and is brought up to date the
 next time it is written. In every other kind of file they are lines.
+
+A tar archive can begin with a header about the whole archive (a "pax
+global header"), which every program that reads tar passes over when it
+does not know what is in it. imprint's block goes there, under the name
+`IMPRINT.block`. An archive made by `git archive` already has such a header,
+holding the commit; the block is added to it and the commit stays first.
+The files in the archive are not touched. A compressed archive (`.tar.gz`,
+`.tgz`) is not handled: label the `.tar` before compressing it.
 
 A HEIC or AVIF picture (`.heic`, `.heif`, `.avif`) lists what it holds in
 a table at its start, with the place of each thing in the file. Adding

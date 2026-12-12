@@ -25,6 +25,7 @@ how to change it without disturbing anything else.
 | `odf.py` | OpenDocument text, spreadsheet, presentation, drawing | `meta.xml` |
 | `epub.py` | EPUB books | The package file's `<metadata>`: Dublin Core elements, and `<meta>` elements for other keys; the identifier, title and language are not removed unless the write is forced |
 | `ziparchive.py` | ZIP archives | The archive comment: the same block of lines as in a text file, after any comment already there |
+| `tar.py` | tar archives (`.tar`) | A record `IMPRINT.block` in a pax global header at the start of the archive, added to the one an archive already has; compressed archives are not handled |
 | `notebook.py` | Jupyter notebooks | The notebook's `metadata` object: its own `title` and `authors`, and one `imprint` member in either form |
 | `jsonfile.py` | JSON, JSON-LD | An `imprint` member of the top-level object, added last and laid out as the file is; nothing else in the file is serialized again |
 | `jsonmember.py` | (no format) | The two forms of that member: JSON-LD (the default) and plain |

@@ -78,6 +78,38 @@ nb.cells = [v4.new_markdown_cell("# Sample notebook\n\nWith unicode: café ☃",
 nbformat.validate(nb)
 nbformat.write(nb, p("sample.ipynb"))
 
+# tar archives in the formats programs write, with fixed times and owners
+# so that they come out the same on every run.
+import io
+import tarfile
+
+
+def tar_member(name, text):
+    info = tarfile.TarInfo(name)
+    data = text.encode("utf-8")
+    info.size, info.mtime, info.mode = len(data), 1796083200, 0o644
+    info.uname, info.gname = "user", "group"
+    return info, io.BytesIO(data)
+
+
+TAR_SAMPLES = {
+    "sample.tar": (tarfile.GNU_FORMAT, {}),
+    "sample_ustar.tar": (tarfile.USTAR_FORMAT, {}),
+    "sample_pax.tar": (tarfile.PAX_FORMAT, {}),
+    # As "git archive" writes: a global header holding the commit.
+    "sample_git.tar": (tarfile.PAX_FORMAT,
+                       {"comment": "0123456789abcdef0123456789abcdef01234567"}),
+}
+for name, (layout, headers) in TAR_SAMPLES.items():
+    with tarfile.open(p(name), "w", format=layout, pax_headers=headers) as archive:
+        archive.addfile(*tar_member("notes/caf\u00e9.txt", "First line.\n"))
+        archive.addfile(*tar_member("data.csv", "x,y\n1,2\n"))
+with tarfile.open(p("sample_empty.tar"), "w"):
+    pass
+# sample_gnutar.tar is GNU tar's own work and is not made here:
+#   tar --format=gnu --mtime='2026-12-01 00:00:00Z' --owner=0 --group=0 \
+#       --numeric-owner -cf sample_gnutar.tar a.txt b.csv
+
 # JSON as different programs lay it out; written as bytes so nothing is translated.
 JSON_SAMPLES = {
     "sample.json": '{\n  "station": "A7",\n  "place": "caf\u00e9 \u2603",\n'

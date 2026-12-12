@@ -1169,6 +1169,9 @@ The book's own Dublin Core metadata, in its package file
 ZIP archives (\fB.zip\fR)
 A short block of lines in the archive's comment
 .TP
+tar archives (\fB.tar\fR)
+The same block in a header at the start of the archive
+.TP
 XML, XHTML
 A short block in a processing instruction (\fB<?imprint ... ?>\fR) below the XML declaration
 .TP
@@ -1250,6 +1253,14 @@ link by its full address, because XMP knows no prefixed names; any other
 value is text. Earlier versions kept these keys as lines of text in
 \fBimprint:scoped\fR; such a file is still read and is brought up to date the
 next time it is written. In every other kind of file they are lines.
+.PP
+A tar archive can begin with a header about the whole archive (a "pax
+global header"), which every program that reads tar passes over when it
+does not know what is in it. imprint's block goes there, under the name
+\fBIMPRINT.block\fR. An archive made by \fBgit archive\fR already has such a header,
+holding the commit; the block is added to it and the commit stays first.
+The files in the archive are not touched. A compressed archive (\fB.tar.gz\fR,
+\fB.tgz\fR) is not handled: label the \fB.tar\fR before compressing it.
 .PP
 A HEIC or AVIF picture (\fB.heic\fR, \fB.heif\fR, \fB.avif\fR) lists what it holds in
 a table at its start, with the place of each thing in the file. Adding
