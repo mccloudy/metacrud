@@ -38,6 +38,10 @@ img.convert("RGBA").rotate(30, expand=True).save(p("sample_lossless.webp"), loss
 img.save(p("sample_exif.webp"), quality=80, exif=exif)
 frames[0].save(p("sample_animated.webp"), save_all=True, append_images=frames[1:], duration=120, loop=0)
 
+img.save(p("sample.tif"))
+img.convert("I;16B").save(p("sample_be.tif"))
+img.save(p("sample_pages.tif"), save_all=True, append_images=[img.rotate(180)], compression="tiff_lzw")
+
 from reportlab.pdfgen import canvas
 c = canvas.Canvas(p("sample.pdf"), pageCompression=0)
 c.setTitle("Original title"); c.setAuthor("Original Author")
