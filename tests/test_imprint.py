@@ -179,6 +179,14 @@ class Base(unittest.TestCase):
         self.dir = tempfile.mkdtemp(prefix="imprint-test-")
         self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
 
+    def refusal(self, path, message):
+        """A format's refusal of a file as the API words it: the file first."""
+        return "%s: %s" % (path, message)
+
+    def printed(self, path, message):
+        """That refusal as the command line prints it."""
+        return "imprint: %s\n" % self.refusal(path, message)
+
     def copy(self, name, as_name=None):
         dst = os.path.join(self.dir, as_name or name)
         shutil.copyfile(os.path.join(FIXTURES, name), dst)
@@ -1871,7 +1879,7 @@ class JpegExtendedTests(Base):
 
     SIGNATURE = b"http://ns.adobe.com/xmp/extension/\x00"
     NOTE = "Extended XMP does not match the packet; not read"
-    REFUSAL = "imprint: JPEG has Extended XMP that does not match the packet\n"
+    REFUSAL = "JPEG has Extended XMP that does not match the packet"
     BIG = "dc:description"
 
     def large(self, name="sample.jpg"):
@@ -2079,7 +2087,8 @@ class JpegExtendedTests(Base):
         wb(path, b"".join([jpeg_mod.SOI] + kept + [rb(path)[rest:]]))
         md = imprint.read(path)
         self.assertEqual((md.entries, md.notes), ([], [self.NOTE]))
-        self.assertEqual(self.run_cli("set", path, "title=New")[2], self.REFUSAL)
+        self.assertEqual(self.run_cli("set", path, "title=New")[2],
+                         self.printed(path, self.REFUSAL))
 
     def test_a_file_with_such_segments_is_not_written_to(self):
         for wrong, content in self.unsound_files():
@@ -2089,7 +2098,7 @@ class JpegExtendedTests(Base):
                     wb(path, content)
                     code, out, err = self.run_cli(command[0], path, *command[1:])
                     self.assertNotEqual(code, 0)
-                    self.assertEqual((out, err), ("", self.REFUSAL))
+                    self.assertEqual((out, err), ("", self.printed(path, self.REFUSAL)))
                     self.assertEqual(rb(path), content)
                     self.assertEqual(os.listdir(self.dir).count("unsound.jpg"), 1)
         with self.assertRaises(ImprintError):
@@ -2443,7 +2452,7 @@ class WebpTests(Base):
                 code, out, err = self.run_cli("set", path, "dc:title=x")
                 self.assertNotEqual(code, 0)
                 self.assertEqual(out, "")
-                self.assertTrue(err.startswith("imprint: WebP "), err)
+                self.assertTrue(err.startswith("imprint: %s: WebP " % path), err)
                 self.assertEqual(rb(path), content)
 
     def test_other_riff_files_are_not_taken_for_webp(self):
@@ -2612,7 +2621,7 @@ class TiffTests(Base):
                 wb(path, content)
                 code, out, err = self.run_cli("set", path, "dc:title=x")
                 self.assertNotEqual(code, 0)
-                self.assertEqual((out, err), ("", "imprint: %s\n" % message))
+                self.assertEqual((out, err), ("", self.printed(path, message)))
                 self.assertEqual(rb(path), content)
 
 
@@ -2705,8 +2714,8 @@ class SvgTests(Base):
         self.assertEqual(imprint.read(path).entries, [])
         code, out, err = self.run_cli("set", path, "dc:title=x")
         self.assertNotEqual(code, 0)
-        self.assertEqual((out, err),
-                         ("", "imprint: SVG's encoding (ISO-8859-1) cannot hold this metadata\n"))
+        self.assertEqual((out, err), ("", self.printed(
+            path, "SVG's encoding (ISO-8859-1) cannot hold this metadata")))
         self.assertEqual(rb(path), content)
 
     def test_prefixed_outer_element_gets_a_prefixed_metadata_element(self):
@@ -2832,7 +2841,7 @@ class SvgTests(Base):
                 code, out, err = self.run_cli("set", path, "dc:title=x")
                 self.assertNotEqual(code, 0)
                 self.assertEqual(out, "")
-                self.assertTrue(err.startswith("imprint: " + message), err)
+                self.assertTrue(err.startswith("imprint: %s: %s" % (path, message)), err)
                 self.assertEqual(rb(path), content)
 
 
@@ -3021,7 +3030,7 @@ class NotebookTests(Base):
                 wb(path, content)
                 code, out, err = self.run_cli("set", path, "dc:subject=x")
                 self.assertNotEqual(code, 0)
-                self.assertEqual((out, err), ("", "imprint: %s\n" % message))
+                self.assertEqual((out, err), ("", self.printed(path, message)))
                 self.assertEqual(rb(path), content)
 
 
@@ -3116,7 +3125,8 @@ class XmlTests(Base):
         self.assertEqual(imprint.read(path).get("dc:title"), ["Entr\u00e9e"])
         code, out, err = self.run_cli("set", path, "dc:title=\u2603")
         self.assertNotEqual(code, 0)
-        self.assertEqual(err, "imprint: the file's encoding (ISO-8859-1) cannot hold this metadata\n")
+        self.assertEqual(err, self.printed(
+            path, "the file's encoding (ISO-8859-1) cannot hold this metadata"))
         self.assertEqual(rb(path), data)
         self.run_cli("clear", path)
         self.assertEqual(rb(path), content)
@@ -3173,7 +3183,7 @@ class XmlTests(Base):
                 code, out, err = self.run_cli("set", path, "dc:title=x")
                 self.assertNotEqual(code, 0)
                 self.assertEqual(out, "")
-                self.assertTrue(err.startswith("imprint: XML is not well-formed"), err)
+                self.assertTrue(err.startswith("imprint: %s: XML is not well-formed" % path), err)
                 self.assertEqual(rb(path), content)
 
 
@@ -3366,7 +3376,7 @@ class OdfTests(Base):
             with self.subTest(command=argv[0]):
                 code, out, err = self.run_cli(*argv)
                 self.assertNotEqual(code, 0)
-                self.assertEqual(err, "imprint: OpenDocument file is signed\n")
+                self.assertEqual(err, self.printed(path, "OpenDocument file is signed"))
                 self.assertEqual(out, "")
                 self.assertEqual(rb(path), before)
 
@@ -3375,10 +3385,11 @@ class OdfTests(Base):
         before = rb(path)
         with self.assertRaises(ImprintError) as caught:
             imprint.read(path)
-        self.assertEqual(str(caught.exception), "OpenDocument file is encrypted")
+        self.assertEqual(str(caught.exception),
+                         self.refusal(path, "OpenDocument file is encrypted"))
         code, out, err = self.run_cli("set", path, "dc:title=x")
         self.assertNotEqual(code, 0)
-        self.assertEqual((out, err), ("", "imprint: OpenDocument file is encrypted\n"))
+        self.assertEqual((out, err), ("", self.printed(path, "OpenDocument file is encrypted")))
         self.assertEqual(rb(path), before)
 
     def test_document_with_encrypted_parts_is_refused(self):
@@ -3394,10 +3405,11 @@ class OdfTests(Base):
         before = rb(path)
         with self.assertRaises(ImprintError) as caught:
             imprint.read(path)
-        self.assertEqual(str(caught.exception), "OpenDocument file is encrypted")
+        self.assertEqual(str(caught.exception),
+                         self.refusal(path, "OpenDocument file is encrypted"))
         code, _, err = self.run_cli("set", path, "dc:title=x")
         self.assertNotEqual(code, 0)
-        self.assertEqual(err, "imprint: OpenDocument file is encrypted\n")
+        self.assertEqual(err, self.printed(path, "OpenDocument file is encrypted"))
         self.assertEqual(rb(path), before)
 
     def test_other_packages_and_damaged_parts_are_refused(self):
@@ -3549,7 +3561,8 @@ class RiffMediaTests(Base):
         self.assertEqual(imprint.read(path).get("local:project"), ["Apollo"])
         code, out, err = self.run_cli("set", path, "title=x")
         self.assertEqual((code, out), (2, ""))
-        self.assertEqual(err, "imprint: AVI in more than one RIFF part cannot be changed\n")
+        self.assertEqual(err, self.printed(
+            path, "AVI in more than one RIFF part cannot be changed"))
         self.assertEqual(rb(path), data)
 
     def test_damaged_and_oversize_files_are_refused(self):
@@ -3672,7 +3685,8 @@ class Mp3Tests(Base):
         original = rb(path)
         self.assertEqual(imprint.read(path).entries, [])
         code, out, err = self.run_cli("set", path, "title=x")
-        self.assertEqual((code, out, err), (2, "", "imprint: ID3v2.2 tag cannot hold metadata\n"))
+        self.assertEqual((code, out, err),
+                         (2, "", self.printed(path, "ID3v2.2 tag cannot hold metadata")))
         self.assertEqual(rb(path), original)
 
     def test_tags_not_understood_and_damaged_files_are_refused(self):
@@ -3966,7 +3980,7 @@ class OggTests(Base):
                 for command in (("list", path), ("set", path, "title=x")):
                     code, out, err = self.run_cli(*command)
                     self.assertEqual((code, out), (2, ""))
-                    self.assertTrue(err.startswith("imprint: Ogg "), err)
+                    self.assertTrue(err.startswith("imprint: %s: Ogg " % path), err)
                 self.assertEqual(rb(path), content)
 
 
@@ -4065,16 +4079,16 @@ class Mp4Tests(Base):
 
     def test_files_not_handled_are_refused(self):
         whole = rb(os.path.join(FIXTURES, "sample.mp4"))
-        cases = {"cut in a box": (whole[:len(whole) - 100], "imprint: MP4 is truncated"),
-                 "bytes that are no box": (whole + b"\x00\x00\x00", "imprint: MP4 is truncated"),
+        cases = {"cut in a box": (whole[:len(whole) - 100], "MP4 is truncated"),
+                 "bytes that are no box": (whole + b"\x00\x00\x00", "MP4 is truncated"),
                  "length too small": (whole + struct.pack(">I4s", 4, b"free"),
-                                      "imprint: MP4 is truncated"),
+                                      "MP4 is truncated"),
                  "last box to the end": (whole + struct.pack(">I4s", 0, b"mdat") + b"sound",
-                                         "imprint: MP4 whose last box has no length"),
+                                         "MP4 whose last box has no length"),
                  "QuickTime": (rb(os.path.join(FIXTURES, "sample.mov")),
-                               "imprint: QuickTime and HEIF files are not supported"),
+                               "QuickTime and HEIF files are not supported"),
                  "HEIF": (whole[:8] + b"heic" + whole[12:],
-                          "imprint: QuickTime and HEIF files are not supported")}
+                          "QuickTime and HEIF files are not supported")}
         for what, (content, message) in cases.items():
             with self.subTest(what):
                 path = os.path.join(self.dir, "odd.mp4")
@@ -4082,7 +4096,7 @@ class Mp4Tests(Base):
                 for command in (("list", path), ("set", path, "title=x")):
                     code, out, err = self.run_cli(*command)
                     self.assertEqual((code, out), (2, ""))
-                    self.assertTrue(err.startswith(message), err)
+                    self.assertTrue(err.startswith("imprint: %s: %s" % (path, message)), err)
                 self.assertEqual(rb(path), content)
 
     def test_raw_names_are_not_supported(self):
@@ -4175,11 +4189,15 @@ class QuickTimeTests(Base):
                 self.assertEqual(imprint.read(path).entries, [])
                 with self.assertRaises(ImprintError) as caught:
                     imprint.write(path, wanted)
-                self.assertEqual(str(caught.exception), "movie data would have to move")
+                self.assertEqual(str(caught.exception),
+                                 self.refusal(path, quicktime_mod.WOULD_MOVE))
                 self.assertEqual(rb(path), original)
         path = self.copy("sample_faststart.mov")
         code, out, err = self.run_cli("set", path, "title=A title")
-        self.assertEqual((code, out, err), (2, "", "imprint: movie data would have to move\n"))
+        self.assertEqual((code, out, err),
+                         (2, "", self.printed(path, quicktime_mod.WOULD_MOVE)))
+        self.assertEqual(quicktime_mod.WOULD_MOVE,
+                         "no room for metadata without moving the movie data")
 
     def test_padding_that_is_used_up_exactly_is_removed(self):
         path = self.copy("sample_padded.mov")
@@ -4287,7 +4305,7 @@ class QuickTimeTests(Base):
                 for action in (imprint.read, self.fill):
                     with self.assertRaises(ImprintError) as caught:
                         action(path)
-                    self.assertEqual(str(caught.exception), message)
+                    self.assertEqual(str(caught.exception), self.refusal(path, message))
                 self.assertEqual(rb(path), content)
 
     def test_the_movie_plays_the_same(self):
@@ -4551,10 +4569,10 @@ class HeifTests(Base):
                 else:
                     with self.assertRaises(ImprintError) as caught:
                         imprint.read(path)
-                    self.assertEqual(str(caught.exception), on_read)
+                    self.assertEqual(str(caught.exception), self.refusal(path, on_read))
                 with self.assertRaises(ImprintError) as caught:
                     imprint.write(path, self.small())
-                self.assertEqual(str(caught.exception), on_write)
+                self.assertEqual(str(caught.exception), self.refusal(path, on_write))
                 self.assertEqual(rb(path), content)
 
     def test_the_other_extension(self):
@@ -4887,7 +4905,7 @@ class EpubTests(Base):
         original = rb(path)
         self.assertEqual(imprint.read(path).get("dc:language"), ["en"])
         code, out, err = self.run_cli("set", path, "title=x")
-        self.assertEqual((code, out, err), (2, "", "imprint: EPUB is signed\n"))
+        self.assertEqual((code, out, err), (2, "", self.printed(path, "EPUB is signed")))
         self.assertEqual(rb(path), original)
 
     def test_a_book_under_rights_management_is_refused(self):
@@ -4903,8 +4921,8 @@ class EpubTests(Base):
                 original = rb(path)
                 for command in (("list", path), ("set", path, "title=x")):
                     code, out, err = self.run_cli(*command)
-                    self.assertEqual((code, out, err),
-                                     (2, "", "imprint: EPUB is under rights management\n"))
+                    self.assertEqual((code, out, err), (2, "", self.printed(
+                        path, "EPUB is under rights management")))
                 self.assertEqual(rb(path), original)
         # A font tied to the book is encrypted too, and is no concern of ours.
         path = self.with_part("sample.epub", "META-INF/encryption.xml",
@@ -4936,7 +4954,8 @@ class EpubTests(Base):
         original = rb(path)
         code, out, err = self.run_cli("set", path, "title=x")
         self.assertEqual((code, out), (2, ""))
-        self.assertEqual(err, "imprint: EPUB package file is not laid out as expected\n")
+        self.assertEqual(err, self.printed(
+            path, "EPUB package file is not laid out as expected"))
         self.assertEqual(rb(path), original)
 
     def test_epub_handler_is_chosen_by_name_among_zip_packages(self):
@@ -5156,17 +5175,49 @@ class OleOfficeTests(Base):
                          self.streams(os.path.join(FIXTURES, "sample.doc"),
                                       but=(self.SUMMARY, self.DOCUMENT)))
 
-    def test_more_than_the_file_can_list_is_refused(self):
-        """The header lists 109 sectors of the table; a file that would
-        need more, and has nowhere to list them, is left as it is."""
+    def test_a_file_grows_past_what_its_header_can_list(self):
+        """The header names 109 sectors of the table; a file that needs
+        more gets a sector that continues the list."""
         path = self.copy("sample.doc")
-        original = rb(path)
+        ours = (self.SUMMARY, self.DOCUMENT)
+        before = self.streams(path, but=ours)
+        self.assertEqual(cfb_mod.CompoundFile(rb(path)).difat_count, 0)
         md = imprint.read(path)
         md.set("dc:description", ["x" * 8000000])
-        with self.assertRaises(ImprintError) as caught:
-            imprint.write(path, md)
-        self.assertEqual(str(caught.exception), cfb_mod.TOO_LARGE)
-        self.assertEqual(rb(path), original)
+        imprint.write(path, md)
+        self.assertEqual(imprint.read(path), md)
+        held = cfb_mod.CompoundFile(rb(path))
+        self.assertEqual(held.difat_count, 1)
+        self.assertGreater(held.fat_count, 109)
+        self.assertEqual(self.streams(path, but=ours), before)
+        md.set("dc:description", ["y" * 16400000])
+        md.set("dc:title", ["Reef"])
+        imprint.write(path, md)
+        self.assertEqual(imprint.read(path), md)
+        self.assertEqual(cfb_mod.CompoundFile(rb(path)).difat_count, 2)
+        self.assertEqual(self.streams(path, but=ours), before)
+        md.set("dc:description", ["short"])
+        imprint.write(path, md)
+        self.assertEqual(imprint.read(path), md)
+        self.assertEqual(self.streams(path, but=ours), before)
+
+    def test_libreoffice_opens_a_file_that_grew_past_its_header(self):
+        if not shutil.which("soffice"):
+            self.skipTest("LibreOffice not installed")
+        path = self.copy("sample.doc")
+        md = imprint.read(path)
+        md.set("dc:title", ["Reef"])
+        # Many values of moderate length: LibreOffice does not read one
+        # property of several megabytes, whatever the file is like.
+        for number in range(400):
+            md.set("local:note%d" % number, [("%d " % number) * 5000])
+        imprint.write(path, md)
+        self.assertEqual(cfb_mod.CompoundFile(rb(path)).difat_count, 1)
+        saved = imprint.read(self.converted(path, "docx"))
+        self.assertEqual(saved.get("dc:title"), ["Reef"])
+        for number in range(400):
+            self.assertEqual(saved.get("local:note%d" % number),
+                             md.get("local:note%d" % number))
 
     def test_files_not_handled_are_refused_and_left_alone(self):
         whole = rb(os.path.join(FIXTURES, "sample.doc"))
@@ -5193,7 +5244,7 @@ class OleOfficeTests(Base):
                 for action in (imprint.read, self.fill):
                     with self.assertRaises(ImprintError) as caught:
                         action(path)
-                    self.assertEqual(str(caught.exception), message)
+                    self.assertEqual(str(caught.exception), self.refusal(path, message))
                 self.assertEqual(rb(path), content)
 
     def test_a_signed_file_is_read_and_not_changed(self):
@@ -5204,7 +5255,7 @@ class OleOfficeTests(Base):
         md.set("dc:title", ["Changed"])
         with self.assertRaises(ImprintError) as caught:
             imprint.write(path, md)
-        self.assertEqual(str(caught.exception), ole_mod.SIGNED)
+        self.assertEqual(str(caught.exception), self.refusal(path, ole_mod.SIGNED))
         self.assertEqual(rb(path), original)
 
     def test_a_file_without_property_streams_is_read_and_not_changed(self):
@@ -5213,7 +5264,7 @@ class OleOfficeTests(Base):
         self.assertEqual(imprint.read(path).get("dc:creator"), [])
         with self.assertRaises(ImprintError) as caught:
             self.fill(path)
-        self.assertEqual(str(caught.exception), ole_mod.NO_PROPERTIES)
+        self.assertEqual(str(caught.exception), self.refusal(path, ole_mod.NO_PROPERTIES))
         self.assertEqual(rb(path), original)
 
     def test_other_compound_files_are_not_supported(self):
@@ -5428,7 +5479,7 @@ class TarTests(Base):
                 for action in (imprint.read, self.fill):
                     with self.assertRaises(ImprintError) as caught:
                         action(path)
-                    self.assertEqual(str(caught.exception), message)
+                    self.assertEqual(str(caught.exception), self.refusal(path, message))
                 self.assertEqual(rb(path), content)
 
     def test_compressed_archives_are_not_supported(self):
@@ -5449,7 +5500,7 @@ class TarTests(Base):
         self.assertEqual(imprint.write(path, Metadata()), [])
         with self.assertRaises(ImprintError) as caught:
             imprint.write(path, self.titled())
-        self.assertEqual(str(caught.exception), tar_mod.NO_MEMBERS)
+        self.assertEqual(str(caught.exception), self.refusal(path, tar_mod.NO_MEMBERS))
         self.assertEqual(rb(path), original)
 
 
@@ -5642,7 +5693,7 @@ class JsonTests(Base):
         path = self.copy("sample.json")
         with self.assertRaises(ImprintError) as caught:
             imprint.write(path, self.described(), json_form="yaml")
-        self.assertEqual(str(caught.exception), "unknown JSON form 'yaml'")
+        self.assertEqual(str(caught.exception), self.refusal(path, "unknown JSON form 'yaml'"))
 
     def test_a_bare_name_that_is_also_a_prefix_keeps_its_prefix(self):
         path = self.copy("sample.json")
@@ -5706,10 +5757,10 @@ class JsonTests(Base):
                 wb(path, data)
                 with self.assertRaises(ImprintError) as caught:
                     imprint.read(path)
-                self.assertEqual(str(caught.exception), message)
+                self.assertEqual(str(caught.exception), self.refusal(path, message))
                 with self.assertRaises(ImprintError) as caught:
                     imprint.write(path, self.described())
-                self.assertEqual(str(caught.exception), message)
+                self.assertEqual(str(caught.exception), self.refusal(path, message))
                 self.assertEqual(rb(path), data)
 
     def test_a_member_named_imprint_deeper_in_the_file_is_not_ours(self):
@@ -5853,7 +5904,7 @@ class ZipTests(Base):
                 wb(path, data)
                 code, _, err = self.run_cli("set", path, "title=x")
                 self.assertEqual(code, 2)
-                self.assertTrue(err.startswith("imprint: ZIP "), err)
+                self.assertTrue(err.startswith("imprint: %s: ZIP " % path), err)
                 self.assertEqual(rb(path), data)
 
     def test_office_and_opendocument_files_keep_their_own_handlers(self):

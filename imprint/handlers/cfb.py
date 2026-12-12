@@ -49,7 +49,6 @@ _MINI_SHIFT = 6
 MINI_CUTOFF = 4096
 NOT_COMPOUND = "not an Office file of the older kind"
 DAMAGED = "Office file is truncated or damaged"
-TOO_LARGE = "Office file cannot take more metadata"
 
 
 class _Entry:
@@ -122,9 +121,11 @@ class CompoundFile:
         """The sectors that hold the FAT, as the header and the sectors that
         continue its list name them."""
         listed = self._numbers(self.data[76:_HEADER])
+        self.list_sectors: List[int] = []
         sector = self.first_difat
         for _ in range(self.difat_count):
             numbers = self._numbers(self._sector(sector))
+            self.list_sectors.append(sector)
             listed.extend(numbers[:-1])
             sector = numbers[-1]
         found = [number for number in listed if number != _FREE]
@@ -230,6 +231,7 @@ class _Writer:
         self.data.extend(b"\x00" * (-len(self.data) % self.sector))
         self.fat = list(source.fat)
         self.fat_sectors = list(source.fat_sectors)
+        self.list_sectors = list(source.list_sectors)
 
     def _offset(self, sector: int) -> int:
         return (sector + 1) * self.sector
@@ -277,53 +279,66 @@ class _Writer:
         place = self._offset(self.fat_sectors[sector // per_sector]) + 4 * (sector % per_sector)
         self.data[place:place + 4] = struct.pack("<I", value)
 
+    def _count(self) -> int:
+        """How many sectors the file has."""
+        return len(self.data) // self.sector - 1
+
     def added(self, count: int) -> List[int]:
         """New sectors at the end of the file, which the FAT has entries for."""
         if count <= 0:
             return []
-        self._grow_fat(len(self.data) // self.sector - 1 + count)
-        first = len(self.data) // self.sector - 1
+        self._grow_fat(count)
+        first = self._count()
         self.data.extend(b"\x00" * (count * self.sector))
         return list(range(first, first + count))
 
-    def _grow_fat(self, sectors: int) -> None:
-        """Add sectors to the FAT until it has an entry for this many
-        sectors and for the ones added to it."""
-        per_sector = self.sector // 4
-        while len(self.fat) < sectors + self._fat_to_add(sectors):
-            number = len(self.data) // self.sector - 1
-            self.data.extend(struct.pack("<I", _FREE) * per_sector)
-            self._list_fat_sector(number)
-            self.fat_sectors.append(number)
-            self.fat.extend([_FREE] * per_sector)
-            self._set_fat(number, _FAT)
-            sectors += 1
+    def _grow_fat(self, wanted: int) -> None:
+        """Add sectors to the FAT until it has an entry for every sector of
+        the file and for this many more.  The sectors added are marked in
+        it once it is long enough to have their entries."""
+        marks: Dict[int, int] = {}
+        while len(self.fat) < self._count() + wanted:
+            if self._list_is_full():
+                marks[self._new_list_sector()] = _DIFAT
+            marks[self._new_fat_sector()] = _FAT
+        for sector, mark in marks.items():
+            self._set_fat(sector, mark)
 
-    def _fat_to_add(self, sectors: int) -> int:
-        """How many more FAT sectors a file of this many sectors needs."""
-        per_sector = self.sector // 4
-        missing = sectors - len(self.fat)
-        return 0 if missing <= 0 else -(-missing // (per_sector - 1))
+    def _list_is_full(self) -> bool:
+        """Whether there is nowhere left to name one more FAT sector: the
+        header names 109, and each sector that continues its list the rest
+        of a sector but one number, which names the next of them."""
+        beyond_header = len(self.fat_sectors) - _HEADER_SLOTS
+        return beyond_header >= len(self.list_sectors) * (self.sector // 4 - 1)
 
-    def _list_fat_sector(self, number: int) -> None:
-        """Name a new FAT sector in the header's list, or in the last of
-        the sectors that continue it."""
+    def _new_list_sector(self) -> int:
+        """Add a sector that continues the header's list of FAT sectors,
+        named by the header or by the one before it."""
+        number = self._count()
+        self.data.extend(struct.pack("<I", _FREE) * (self.sector // 4 - 1)
+                         + struct.pack("<I", _END))
+        if self.list_sectors:
+            place = self._offset(self.list_sectors[-1]) + self.sector - 4
+        else:
+            place = 68
+        self.data[place:place + 4] = struct.pack("<I", number)
+        self.list_sectors.append(number)
+        self.data[72:76] = struct.pack("<I", len(self.list_sectors))
+        return number
+
+    def _new_fat_sector(self) -> int:
+        """Add a sector to the FAT and name it in the list of them."""
+        number = self._count()
+        self.data.extend(struct.pack("<I", _FREE) * (self.sector // 4))
         count = len(self.fat_sectors)
         if count < _HEADER_SLOTS:
             place = 76 + 4 * count
         else:
-            place = self._free_difat_slot(count - _HEADER_SLOTS)
+            per_sector = self.sector // 4 - 1
+            holder = self.list_sectors[(count - _HEADER_SLOTS) // per_sector]
+            place = self._offset(holder) + 4 * ((count - _HEADER_SLOTS) % per_sector)
         self.data[place:place + 4] = struct.pack("<I", number)
         self.data[44:48] = struct.pack("<I", count + 1)
-
-    def _free_difat_slot(self, index: int) -> int:
-        """Where in the file the slot for one more FAT sector is, among the
-        sectors that continue the header's list."""
-        per_sector = self.sector // 4 - 1
-        if index // per_sector >= self.source.difat_count:
-            raise ImprintError(TOO_LARGE)
-        sector = self.source.first_difat
-        for _ in range(index // per_sector):
-            following = self._offset(sector) + 4 * per_sector
-            sector = struct.unpack("<I", self.data[following:following + 4])[0]
-        return self._offset(sector) + 4 * (index % per_sector)
+        self.fat_sectors.append(number)
+        self.fat.extend([_FREE] * (self.sector // 4))
+        return number
