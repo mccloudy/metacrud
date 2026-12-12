@@ -1,0 +1,9 @@
+#+TITLE: Sample document
+#+AUTHOR: Jane Doe
+
+* Heading
+Some /text/ with unicode: café ☃
+# an ordinary comment
+
+** Subheading
+More text.

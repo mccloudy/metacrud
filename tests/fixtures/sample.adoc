@@ -1,0 +1,10 @@
+= Sample document
+Jane Doe <jane@example.org>
+:toc:
+
+Some *text* with unicode: café ☃
+
+// an ordinary comment
+== Section
+
+More text.

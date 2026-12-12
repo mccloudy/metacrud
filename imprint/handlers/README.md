@@ -15,7 +15,7 @@ how to change it without disturbing anything else.
 | `ooxml.py` | Word, PowerPoint, Excel | `docProps/core.xml` and `docProps/custom.xml` |
 | `odf.py` | OpenDocument text, spreadsheet, presentation, drawing | `meta.xml` |
 | `notebook.py` | Jupyter notebooks | The notebook's `metadata` object: its own `title` and `authors`, and one `imprint` member |
-| `text.py` | TXT, CSV, source code, Markdown, HTML, CSS | Comment block at the top of the file |
+| `text.py` | TXT, CSV, source code, Markdown, MDX, reStructuredText, AsciiDoc, Org, HTML, CSS | Comment block at the top of the file |
 
 ## The contract
 
@@ -52,7 +52,7 @@ replacing the original safely are done once, in `registry.write`.
 ## Adding a format
 
 1. Add a module here (or, for a language with comments, a row in
-   `LINE_FAMILIES` or `BLOCK_FAMILIES` in `text.py`).
+   `LINE_FAMILIES`, `BLOCK_FAMILIES` or `CONTINUED_FAMILIES` in `text.py`).
 2. Import it in `__init__.py`.
 3. Add a sample file to `tests/fixtures/` and its name to `ALL` in
    `tests/test_imprint.py`.
@@ -96,8 +96,9 @@ Most formats fit one of three cases:
 - **The format has an XMP slot.** Find the packet, call `xmp.read_packet` and
   `xmp.update_packet`, and put the result back. `png.py` is the shortest
   example.
-- **Text with comments.** Add the extension to a row of `LINE_FAMILIES` or
-  `BLOCK_FAMILIES` in `text.py`, or add a row for a new comment syntax. If
+- **Text with comments.** Add the extension to a row of `LINE_FAMILIES`,
+  `BLOCK_FAMILIES` or `CONTINUED_FAMILIES` (a marker and indented lines
+  under it) in `text.py`, or add a row for a new comment syntax. If
   something must stay above the block (as `#!` lines do), add a rule to
   `_preamble_lines`.
 - **The format has its own name and value store.** Map it to and from
