@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="48" viewBox="0 0 64 48">
+  <title>Sample drawing</title>
+  <desc>A rectangle and a line, with a caf&#233; label &amp; a comment.</desc>
+  <!-- a comment with <metadata> in it, which is not an element -->
+  <rect width="64" height="48" fill="#1e5aa0"/>
+  <rect x="8" y="8" width="32" height="22" fill="#f0c828"/>
+  <line x1="0" y1="47" x2="63" y2="0" stroke="#ffffff"/>
+  <text x="4" y="44" font-size="6">a &gt; b</text>
+</svg>
