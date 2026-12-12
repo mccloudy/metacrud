@@ -89,7 +89,7 @@ TEXT_FAMILY = ["sample.py", "sample.sh", "sample_script", "sample.c", "sample.go
                "sample.rkt", "sample.bat", "sample.md", "sample_plain.md", "sample.html",
                "sample.css", "sample.ml", "sample.tex", "sample.f90", "sample.vb", "sample.ini",
                "Makefile", "sample.yaml", "sample.toml",
-               "sample.rst", "sample.mdx", "sample.adoc", "sample.org"]
+               "sample.rst", "sample.mdx", "sample.adoc", "sample.org", "sample_drawer.org"]
 ALL += TEXT_FAMILY
 
 TRICKY = [
@@ -530,6 +530,8 @@ class SourceAndMarkdownTests(Base):
         "sample.rkt": ["#lang racket"],
         "sample.md": ["---", "title: Front matter title", "tags: [a, b]", "---"],
         "sample.mdx": ["---", "title: Front matter title", "---"],
+        "sample_drawer.org": [":PROPERTIES:", ":ID:       1f3c9d2e-aaaa-bbbb-cccc-0123456789ab",
+                              ":CATEGORY: notes", ":END:"],
         "sample.html": ["<!DOCTYPE html>"],
         "sample.css": ['@charset "UTF-8";'],
     }
@@ -722,6 +724,52 @@ class SourceAndMarkdownTests(Base):
                 self.assertEqual(lines[0], marker + "---imprint 1.0---")
                 self.assertTrue(all(line.startswith(marker) for line in lines[1:end]))
                 self.assertEqual(lines[end + 1], "")
+
+    def test_org_drawer_under_comments_stays_above_the_block(self):
+        """Org allows comment lines, and nothing else, above the drawer of a whole file."""
+        drawer = b"# a note\n#\n:properties:\n:ID: abc\n:end:\n"
+        path = os.path.join(self.dir, "commented.org")
+        wb(path, drawer + b"#+TITLE: T\n")
+        self.fill(path)
+        self.assertTrue(rb(path).startswith(drawer + b"# ---imprint 1.0---\n"))
+        self.run_cli("clear", path)
+        self.assertEqual(rb(path), drawer + b"#+TITLE: T\n")
+        for label, content in (("not closed", b":PROPERTIES:\n:ID: abc\n* Heading\n"),
+                               ("under a heading", b"* Heading\n:PROPERTIES:\n:ID: abc\n:END:\n"),
+                               ("under an empty line", b"\n:PROPERTIES:\n:ID: abc\n:END:\n")):
+            with self.subTest(label):
+                wb(path, content)
+                self.fill(path)
+                self.assertTrue(rb(path).startswith(b"# ---imprint 1.0---\n"))
+
+    ORG_REPORT = """
+(require 'org)
+(require 'ox-html)
+(setq org-export-with-toc nil org-html-postamble nil)
+(with-current-buffer (find-file-noselect (car command-line-args-left))
+  (princ (format "%S %S %S\n" (org-entry-get (point-min) "ID")
+                 (org-entry-get (point-min) "CATEGORY")
+                 (org-collect-keywords '("TITLE" "AUTHOR"))))
+  (princ (org-export-as 'html nil nil t)))
+"""
+
+    def test_org_reads_and_exports_the_same_in_emacs(self):
+        if not shutil.which("emacs"):
+            self.skipTest("Emacs not installed")
+        script = os.path.join(self.dir, "report.el")
+        wb(script, self.ORG_REPORT.encode("utf-8"))
+        generated = re.compile(r"org[0-9a-f]{7}")
+        for name in ("sample.org", "sample_drawer.org"):
+            with self.subTest(file=name):
+                path = self.copy(name, "note.org")
+                before = self._run(["emacs", "--batch", "-Q", "-l", script, path], self.dir)
+                self.fill(path)
+                after = self._run(["emacs", "--batch", "-Q", "-l", script, path], self.dir)
+                self.assertEqual((before.returncode, after.returncode), (0, 0), after.stderr)
+                self.assertEqual(generated.sub("", after.stdout), generated.sub("", before.stdout))
+                self.assertNotIn("imprint", after.stdout)
+                self.assertIn("Heading", after.stdout)
+        self.assertIn('"1f3c9d2e-aaaa-bbbb-cccc-0123456789ab" "notes"', after.stdout)
 
     def test_script_without_extension_detected_by_shebang(self):
         path = self.copy("sample_script")

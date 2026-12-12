@@ -14,7 +14,7 @@ folders.
 | `ModelTests` | Key parsing, the text form, prefixes, Turtle export |
 | `CrudTests` | Create, read, update, delete on every sample file; idempotent writes; clearing restores the original bytes |
 | `PayloadIntegrityTests` | Image data, PDF bytes, Office parts and text bodies are unchanged; other software's metadata is kept |
-| `SourceAndMarkdownTests` | `#!`, `<?php`, front matter and similar stay first; tagged programs still run and compile; config files still parse; Markdown renders the same; reStructuredText (one comment of indented lines) renders the same with docutils and AsciiDoc with asciidoctor; a value cannot close the comment of an MDX block; AsciiDoc and Org blocks are their comment lines |
+| `SourceAndMarkdownTests` | `#!`, `<?php`, front matter and similar stay first; tagged programs still run and compile; config files still parse; Markdown renders the same; reStructuredText (one comment of indented lines) renders the same with docutils and AsciiDoc with asciidoctor; a value cannot close the comment of an MDX block; AsciiDoc and Org blocks are their comment lines; the property drawer of a whole Org file, and comment lines above it, stay above the block, and Emacs reads the same properties and exports the same page |
 | `LegacyNameTests` | Files tagged by the earlier `filemeta` versions still read and are upgraded on save |
 | `SafetyTests` | Encrypted, truncated, mislabeled and unsupported files are refused and left unchanged |
 | `PdfCompactTests` | A PDF does not grow with edits and a deleted value is gone from it; `imprint compact`; updates that changed more than metadata, and everything before them, are kept byte for byte, signed samples included; other software's metadata survives; `--compact`, `--no-compact` and the `[pdf] compact` setting on every command that writes and in the window's logic |
@@ -39,7 +39,7 @@ folders.
 | `IndependentParserTests` | Tagged files open in other libraries and show the values; JPEGs with more than 64 KB of metadata are read in full by exiftool, and one exiftool enlarged is read here; GIFs are read by exiftool, one exiftool wrote is read and changed, and Pillow shows the same frames; the same three checks for WebP and for TIFF, where exiftool finds nothing it did not find before; SVG files are read by exiftool and, parsed by the standard library, hold the same drawing; xmllint takes them, rsvg-convert draws them pixel for pixel as before, and a file Inkscape saves again keeps every value; tiffinfo reads the TIFFs without complaint; a notebook is valid to nbformat, which sees the title and authors and the same cells, and keeps every value when it saves the notebook again; OpenDocument files are read by odfpy, and keep every value when LibreOffice opens and saves them again; compacted PDFs pass `qpdf --check` and keep their pages; signed PDFs changed after signing still validate, with the same verdict whether or not updates were dropped |
 
 Some checks use other software when it is installed and are skipped when it is
-not: Pillow, pypdf, python-docx, python-pptx, openpyxl, odfpy, nbformat, docutils, asciidoctor, LibreOffice, Inkscape, xmllint, rsvg-convert, tiffinfo, PyYAML, markdown-it-py, rdflib,
+not: Pillow, pypdf, python-docx, python-pptx, openpyxl, odfpy, nbformat, docutils, asciidoctor, Emacs, LibreOffice, Inkscape, xmllint, rsvg-convert, tiffinfo, PyYAML, markdown-it-py, rdflib,
 pyHanko, qpdf, pdfsig (poppler-utils), exiftool, and the interpreters and compilers for the source samples (sh, node, php,
 ruby, perl, make, gcc, rustc, go, javac).
 
