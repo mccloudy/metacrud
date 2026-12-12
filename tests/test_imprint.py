@@ -66,6 +66,7 @@ from imprint.handlers import tiff as tiff_mod    # noqa: E402
 from imprint.handlers import notebook as notebook_mod    # noqa: E402
 from imprint.handlers import ziparchive as zip_mod    # noqa: E402
 from imprint.handlers import riff as riff_mod    # noqa: E402
+from imprint.handlers import mp3 as mp3_mod      # noqa: E402
 from imprint.model import KNOWN_PREFIXES         # noqa: E402
 from imprint import completion, keys, manpage     # noqa: E402
 from imprint import rdfterms, values              # noqa: E402
@@ -82,7 +83,8 @@ ALL = ["sample.txt", "sample.csv", "sample.png", "sample.jpg", "sample_exif.jpg"
        "sample.docx", "sample.pptx", "sample.xlsx",
        "sample.odt", "sample.ods", "sample.odp", "sample.ipynb",
        "sample.zip", "sample_comment.zip",
-       "sample.wav", "sample_8bit.wav", "sample_info.wav", "sample.avi"]
+       "sample.wav", "sample_8bit.wav", "sample_info.wav", "sample.avi",
+       "sample.mp3", "sample_id3v23.mp3", "sample_id3v24.mp3", "sample_padded.mp3"]
 
 # Signed with a certificate made for the purpose (tests/make_signed_fixtures.py):
 # as it was, and after two metadata updates that the signature therefore covers.
@@ -389,7 +391,9 @@ class CrudTests(Base):
                      "sample_exif.webp", "sample_animated.webp",
                      "sample.svg", "sample_inkscape.svg", "sample.ipynb",
                      "sample.zip", "sample_comment.zip",
-                     "sample.wav", "sample_info.wav", "sample.avi"] + TEXT_FAMILY:
+                     "sample.wav", "sample_info.wav", "sample.avi",
+                     "sample.mp3", "sample_id3v23.mp3", "sample_id3v24.mp3",
+                     "sample_padded.mp3"] + TEXT_FAMILY:
             with self.subTest(file=name):
                 path = self.copy(name)
                 original = sha(path)
@@ -3118,6 +3122,132 @@ class RiffMediaTests(Base):
             with self.subTest(file=name):
                 self.assertEqual(imprint.handler_for(self.copy(name)).name, handler)
                 self.assertEqual(imprint.handler_for(self.copy(name, "other.bin")).name, handler)
+
+
+class Mp3Tests(Base):
+    """MP3: the XMP packet in a 'PRIV' frame of the ID3v2 tag."""
+
+    TAGGED = ("sample_id3v23.mp3", "sample_id3v24.mp3", "sample_padded.mp3")
+    SAMPLES = ("sample.mp3",) + TAGGED
+
+    def parts(self, path):
+        return mp3_mod.split_file(rb(path))
+
+    def test_one_frame_is_added_after_the_others(self):
+        for name in self.TAGGED:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                tag, sound = self.parts(path)
+                self.fill(path)
+                after, sound_after = self.parts(path)
+                self.assertEqual(sound_after, sound)
+                self.assertEqual(after.frames[:-1], tag.frames)
+                self.assertEqual(after.padding, tag.padding)
+                self.assertEqual((after.version, after.revision), (tag.version, tag.revision))
+                name_of, raw = after.frames[-1]
+                self.assertEqual(name_of, b"PRIV")
+                self.assertEqual(raw[8:10], b"\x00\x00")
+                self.assertTrue(raw[10:].startswith(b"XMP\x00<?xpacket begin="))
+
+    def test_the_lengths_are_written_as_the_version_wants(self):
+        for name, version in (("sample_id3v23.mp3", 3), ("sample_id3v24.mp3", 4)):
+            with self.subTest(file=name):
+                path = self.copy(name)
+                self.fill(path)
+                data = rb(path)
+                tag, sound = self.parts(path)
+                self.assertEqual(tag.version, version)
+                size = data[6:10]
+                self.assertEqual((size[0] << 21) | (size[1] << 14) | (size[2] << 7) | size[3],
+                                 len(data) - len(sound) - 10)
+                self.assertFalse(any(byte & 0x80 for byte in size))
+                raw = tag.frames[-1][1]
+                content = len(raw) - 10
+                self.assertGreater(content, 5000)
+                if version == 3:
+                    self.assertEqual(struct.unpack(">I", raw[4:8])[0], content)
+                else:
+                    self.assertEqual([raw[4], raw[5], raw[6], raw[7]],
+                                     [content >> 21 & 0x7F, content >> 14 & 0x7F,
+                                      content >> 7 & 0x7F, content & 0x7F])
+
+    def test_a_file_with_no_tag_gets_one_and_loses_it_again(self):
+        path = self.copy("sample.mp3")
+        original = rb(path)
+        self.assertIsNone(self.parts(path)[0])
+        self.fill(path)
+        tag, sound = self.parts(path)
+        self.assertEqual(sound, original)
+        self.assertEqual((tag.version, tag.revision, tag.padding), (3, 0, b""))
+        self.assertEqual([name for name, _ in tag.frames], [b"PRIV"])
+        self.assertEqual(self.run_cli("clear", path), (0, "", ""))
+        self.assertEqual(rb(path), original)
+
+    def test_frame_is_replaced_where_it_is(self):
+        path = self.copy("sample_padded.mp3")
+        self.fill(path)
+        tag, sound = self.parts(path)
+        tag.frames = [tag.frames[-1]] + tag.frames[:-1]
+        wb(path, tag.to_bytes() + sound)
+        md = imprint.read(path)
+        md.set("dc:title", ["Changed"])
+        imprint.write(path, md)
+        after = self.parts(path)[0]
+        self.assertEqual([name for name, _ in after.frames], [name for name, _ in tag.frames])
+        self.assertEqual(after.frames[1:], tag.frames[1:])
+        self.assertEqual(imprint.read(path).get("dc:title"), ["Changed"])
+
+    def test_private_frames_of_others_are_left_alone(self):
+        path = self.copy("sample_id3v23.mp3")
+        tag, sound = self.parts(path)
+        theirs = tag.frame(b"com.example\x00secret")
+        tag.frames.append(theirs)
+        wb(path, tag.to_bytes() + sound)
+        original = rb(path)
+        self.assertEqual(imprint.read(path).entries, [])
+        self.fill(path)
+        self.assertIn(theirs, self.parts(path)[0].frames)
+        imprint.write(path, Metadata())
+        self.assertEqual(rb(path), original)
+
+    def test_an_old_tag_is_read_as_empty_and_not_written(self):
+        sound = rb(os.path.join(FIXTURES, "sample.mp3"))
+        body = b"TT2" + b"\x00\x00\x06" + b"\x00Tone\x00"
+        path = os.path.join(self.dir, "old.mp3")
+        wb(path, b"ID3\x02\x00\x00" + bytes([0, 0, 0, len(body)]) + body + sound)
+        original = rb(path)
+        self.assertEqual(imprint.read(path).entries, [])
+        code, out, err = self.run_cli("set", path, "title=x")
+        self.assertEqual((code, out, err), (2, "", "imprint: ID3v2.2 tag cannot hold metadata\n"))
+        self.assertEqual(rb(path), original)
+
+    def test_tags_not_understood_and_damaged_files_are_refused(self):
+        tagged = rb(os.path.join(FIXTURES, "sample_id3v23.mp3"))
+        cases = {"unsynchronized": tagged[:5] + b"\x80" + tagged[6:],
+                 "extended header": tagged[:5] + b"\x40" + tagged[6:],
+                 "a later version": tagged[:3] + b"\x05" + tagged[4:],
+                 "cut inside the tag": tagged[:40],
+                 "frame past the end": tagged[:14] + b"\x00\x0f\xff\xff" + tagged[18:],
+                 "length not seven bits": tagged[:6] + b"\x80" + tagged[7:],
+                 "not sound": b"\xff\xfeh\x00e\x00l\x00l\x00o\x00",
+                 "empty": b""}
+        for what, content in cases.items():
+            with self.subTest(what):
+                path = os.path.join(self.dir, "odd.mp3")
+                wb(path, content)
+                for command in (("list", path), ("set", path, "title=x")):
+                    code, out, err = self.run_cli(*command)
+                    self.assertEqual((code, out), (2, ""))
+                    self.assertTrue(err.startswith("imprint: "), err)
+                self.assertEqual(rb(path), content)
+
+    def test_other_files_beginning_with_an_id3_tag_are_not_taken_for_mp3(self):
+        path = self.copy("sample_id3v23.mp3", "sound.aac")
+        with self.assertRaises(ImprintError) as caught:
+            imprint.read(path)
+        self.assertIn("unsupported format", str(caught.exception))
+        self.assertEqual(imprint.handler_for(self.copy("sample.mp3")).name, "mp3")
+        self.assertEqual(imprint.handler_for(self.copy("sample_id3v23.mp3")).name, "mp3")
 
 
 class ZipTests(Base):
@@ -8874,6 +9004,51 @@ class IndependentParserTests(Base):
                 after = WAVE(path).info
                 self.assertEqual((after.length, after.sample_rate, after.channels),
                                  (before.length, before.sample_rate, before.channels))
+
+    def test_mp3_with_exiftool(self):
+        if not shutil.which("exiftool"):
+            self.skipTest("exiftool not installed")
+        for name in Mp3Tests.SAMPLES:
+            with self.subTest(name):
+                path = self.copy(name)
+                self.fill(path)
+                tags = json.loads(self.exiftool("-j", "-G1", "-XMP:all", "-validate",
+                                                "-warning", path))[0]
+                self.assertEqual(tags["XMP-dc:Title"], TRICKY[0][1][0])
+                self.assertEqual(tags["XMP-dc:Creator"], ["Jane Doe", "Bob Roe"])
+                self.assertEqual(tags["ExifTool:Validate"], "OK")
+
+    def test_mp3_decodes_the_same_with_ffmpeg(self):
+        ffmpeg = ffmpeg_program()
+        if not ffmpeg:
+            self.skipTest("ffmpeg not installed")
+        for name in Mp3Tests.SAMPLES:
+            with self.subTest(name):
+                path = self.copy(name)
+                before = self.decoded(ffmpeg, path)
+                self.assertIn(b"\n0, ", before)
+                self.fill(path)
+                self.assertEqual(self.decoded(ffmpeg, path), before)
+
+    def test_mp3_with_mutagen(self):
+        if not have("mutagen"):
+            self.skipTest("mutagen not installed")
+        from mutagen.mp3 import MP3
+        for name in Mp3Tests.SAMPLES:
+            with self.subTest(name):
+                path = self.copy(name)
+                before = MP3(path)
+                kept = {key: str(value) for key, value in (before.tags or {}).items()}
+                self.fill(path)
+                after = MP3(path)
+                self.assertEqual(after.info.length, before.info.length)
+                ours = [key for key in after.tags if key.startswith("PRIV:XMP:")]
+                self.assertEqual(len(ours), 1)
+                self.assertEqual({key: str(value) for key, value in after.tags.items()
+                                  if key not in ours}, kept)
+                # A tagger that saves the file again keeps the packet.
+                after.save()
+                self.assertEqual(imprint.read(path).get("imprint:project"), ["Apollo"])
 
     def test_zip_with_unzip_and_zip(self):
         if not shutil.which("unzip") or not shutil.which("zip"):
