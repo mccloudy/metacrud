@@ -29,6 +29,13 @@ Block-comment style (Markdown, HTML, CSS, OCaml):
     dc:title = Design notes
     ---end--- -->
 
+XML and XHTML, where a comment may not hold the "--" of the marker lines,
+so the block is a processing instruction:
+
+    <?imprint ---imprint 1.0---
+    dc:title = Design notes
+    ---end--- ?>
+
 Continued-comment style (reStructuredText), where a comment is a marker and
 the indented lines under it:
 
@@ -47,27 +54,18 @@ from __future__ import annotations
 
 import codecs
 import re
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Match, Optional, Tuple
+from xml.parsers import expat
 
 from ..model import Metadata, ImprintError, LEGACY_NAME
 from ..registry import Handler, register, register_handler
+from .encoding import bom_encoding, xml_encoding
 
 BLOCK_VERSION = "1.0"
 _START_RE = re.compile(r"^---(?:imprint|%s) [0-9][0-9.]*---\s*$" % LEGACY_NAME)
 _END = "---end---"
 _CODING_RE = re.compile(r"^[ \t\f]*#.*?coding[:=][ \t]*[-\w.]+")
 _MAX_SCAN = 4000  # lines examined when looking for front matter or an existing block
-
-
-def _detect(data: bytes) -> Tuple[bytes, str]:
-    """Return (bom, encoding).  UTF-8 unless a UTF-16 byte-order mark is present."""
-    if data.startswith(codecs.BOM_UTF8):
-        return codecs.BOM_UTF8, "utf-8"
-    if data.startswith(codecs.BOM_UTF16_LE):
-        return codecs.BOM_UTF16_LE, "utf-16-le"
-    if data.startswith(codecs.BOM_UTF16_BE):
-        return codecs.BOM_UTF16_BE, "utf-16-be"
-    return b"", "utf-8"
 
 
 class _Line:
@@ -135,6 +133,65 @@ def _strip_marker(text: str, marker: str) -> Optional[str]:
     return None
 
 
+class _BlockSyntax:
+    """A block-comment form: how the comment opens and closes, and the
+    characters that end it, which a value must not hold."""
+
+    def __init__(self, pair: Tuple[str, str], terminator: Optional[str] = None) -> None:
+        self.opener, self.closer = pair
+        self.terminator = terminator or self.closer.strip()
+        self._escaped = self.terminator[:-1] + "\\x%02x" % ord(self.terminator[-1])
+        self._end = re.compile(r"^%s\s*%s\s*$" % (re.escape(_END), re.escape(self.closer.strip())))
+        # A backslash in a value is written as two, which are stepped over
+        # together: the second is never the start of an escaped terminator.
+        self._written = re.compile(r"\\\\|" + re.escape(self._escaped))
+
+    def starts(self, text: str) -> bool:
+        """Whether a line is the first of a block in this form."""
+        opener = self.opener.strip()
+        return text.startswith(opener) and bool(_START_RE.match(text[len(opener):].strip()))
+
+    def ends(self, text: str) -> bool:
+        """Whether a line is the last of a block in this form."""
+        return bool(self._end.match(text))
+
+    def protect(self, line: str) -> str:
+        """Keep a value from closing the comment early."""
+        return line.replace(self.terminator, self._escaped)
+
+    def unprotect(self, line: str) -> str:
+        return self._written.sub(self._restored, line)
+
+    def _restored(self, found: Match) -> str:
+        return self.terminator if found.group() == self._escaped else found.group()
+
+
+def _block_lines(lines: List[_Line], k: int,
+                 syntax: _BlockSyntax) -> Tuple[Optional[int], List[str]]:
+    """The block comment that starts at line k: its last line (None when it
+    has no end) and its key = value lines."""
+    body: List[str] = []
+    for m in range(k + 1, len(lines)):
+        if syntax.ends(lines[m].text):
+            return m, body
+        body.append(syntax.unprotect(lines[m].text))
+    return None, body
+
+
+def _comment_lines(lines: List[_Line], k: int, marker: str) -> Tuple[Optional[int], List[str]]:
+    """The block of comment lines that starts at line k: its last line (None
+    when it has no end) and its key = value lines."""
+    body: List[str] = []
+    for m in range(k + 1, len(lines)):
+        inner = _strip_marker(lines[m].text, marker)
+        if inner is None:
+            break
+        if inner.strip() == _END:
+            return m, body
+        body.append(inner)
+    return None, body
+
+
 def _drawer_lines(lines: List[_Line]) -> int:
     """How many lines the property drawer of a whole Org file takes, with
     the comment lines Org allows above it; 0 when the file has none.  Org
@@ -164,6 +221,7 @@ class CommentBlockHandler(Handler):
     continuation: Optional[str] = None      # marker of the lines after the first, if another
     block: Optional[Tuple[str, str]] = None  # (open, close) for block style
     terminator: Optional[str] = None        # what ends a block comment, if not all of close
+    former: Optional[Tuple[str, str]] = None  # (open, close) of earlier versions, still read
     preamble: Tuple[str, ...] = ()          # things that must stay above the block
     search_lines = 1                        # how far down an existing block may sit
     blank_after = False                     # keep one empty line under the block
@@ -212,34 +270,40 @@ class CommentBlockHandler(Handler):
         return i
 
     # -- block syntax -------------------------------------------------------
-    def _is_start(self, text: str) -> bool:
-        if self.block:
-            opener = self.block[0].strip()
-            return text.startswith(opener) and bool(_START_RE.match(text[len(opener):].strip()))
-        body = _strip_marker(text, self.comment)
-        return body is not None and bool(_START_RE.match(body))
-
     def _inner_marker(self) -> str:
         """The marker of the block's lines after its first."""
         return self.comment if self.continuation is None else self.continuation
 
-    def _terminator(self) -> str:
-        """The characters that end a block comment."""
-        return self.terminator or self.block[1].strip()
+    def _syntax(self) -> "_BlockSyntax":
+        """The block-comment form a block is written in."""
+        return _BlockSyntax(self.block, self.terminator)
 
-    def _protect(self, line: str) -> str:
-        """Keep a value from closing the block comment early."""
-        close = self._terminator()
-        return line.replace(close, close[:-1] + "\\x%02x" % ord(close[-1]))
+    def _syntaxes(self) -> List["_BlockSyntax"]:
+        """The block-comment forms a block may be found in: the one written
+        now, then the one earlier versions wrote."""
+        return [self._syntax()] + ([_BlockSyntax(self.former)] if self.former else [])
 
-    def _unprotect(self, line: str) -> str:
-        close = self._terminator()
-        return line.replace(close[:-1] + "\\x%02x" % ord(close[-1]), close)
+    def _encoding(self, data: bytes) -> Tuple[bytes, str]:
+        """The byte-order mark and encoding of a file."""
+        return bom_encoding(data)
+
+    def _block_at(self, lines: List[_Line], k: int) -> Optional[Tuple[Optional[int], List[str]]]:
+        """The block that starts at line k as (its last line or None when it
+        has no end, its key = value lines); None when no block starts there."""
+        if not self.block:
+            start = _strip_marker(lines[k].text, self.comment)
+            if start is None or not _START_RE.match(start):
+                return None
+            return _comment_lines(lines, k, self._inner_marker())
+        for syntax in self._syntaxes():
+            if syntax.starts(lines[k].text):
+                return _block_lines(lines, k, syntax)
+        return None
 
     # -- locate -------------------------------------------------------------
     def _locate(self, data: bytes) -> _Located:
         loc = _Located()
-        loc.bom, loc.enc = _detect(data)
+        loc.bom, loc.enc = self._encoding(data)
         loc.rest = data[len(loc.bom):]
         lines = _iter_lines(loc.rest, loc.enc, _MAX_SCAN)
         crlf = sum(1 for ln in lines[:200] if len(ln.eol) > len("\n".encode(loc.enc)))
@@ -249,26 +313,10 @@ class CommentBlockHandler(Handler):
 
         last = min(len(lines), first + self.search_lines)
         for k in range(first, last):
-            if not self._is_start(lines[k].text):
+            found = self._block_at(lines, k)
+            if found is None:
                 continue
-            body: List[str] = []
-            end_k = None
-            for m in range(k + 1, len(lines)):
-                text = lines[m].text
-                if self.block:
-                    closer = self.block[1].strip()
-                    if re.match(r"^%s\s*%s\s*$" % (re.escape(_END), re.escape(closer)), text):
-                        end_k = m
-                        break
-                    body.append(self._unprotect(text))
-                else:
-                    inner = _strip_marker(text, self._inner_marker())
-                    if inner is None:
-                        break
-                    if inner.strip() == _END:
-                        end_k = m
-                        break
-                    body.append(inner)
+            end_k, body = found
             if end_k is None:
                 raise ImprintError("the metadata block in this file has no '%s' line" % _END)
             stop = lines[end_k].end
@@ -300,9 +348,9 @@ class CommentBlockHandler(Handler):
         nl = loc.newline
         start = "---imprint %s---" % BLOCK_VERSION
         if self.block:
-            opener, closer = self.block
-            out = [opener + start] + [self._protect(line) for line in md.lines()]
-            out.append(_END + closer)
+            syntax = self._syntax()
+            out = [syntax.opener + start] + [syntax.protect(line) for line in md.lines()]
+            out.append(_END + syntax.closer)
         else:
             inner = self._inner_marker()
             out = [self.comment + start] + [inner + line for line in md.lines() + [_END]]
@@ -311,7 +359,10 @@ class CommentBlockHandler(Handler):
             text += nl
         if head and not head.endswith("\n".encode(loc.enc)):
             text = nl + text
-        return loc.bom + head + text.encode(loc.enc) + tail
+        try:
+            return loc.bom + head + text.encode(loc.enc) + tail
+        except UnicodeEncodeError:
+            raise ImprintError("the file's encoding (%s) cannot hold this metadata" % loc.enc)
 
 
 @register
@@ -334,6 +385,49 @@ class CsvHandler(CommentBlockHandler):
         loc = self._locate(data)
         start = loc.block[1] if loc.block else loc.insert_at
         return _decode_start(loc.rest[start:start + limit], loc.enc)
+
+
+@register
+class XmlHandler(CommentBlockHandler):
+    """XML and XHTML.  A comment there may not hold "--", which the marker
+    lines do, so the block is a processing instruction.  Every '>' in it is
+    written escaped, so that software reading an XHTML file as HTML, where
+    such an instruction ends at the first '>', sees it end where it does."""
+
+    name = "xml"
+    description = "XML and XHTML"
+    extensions = (".xml", ".xhtml")
+    storage = "<?imprint ... ?> processing instruction at the top of the file"
+    block = ("<?imprint ", " ?>")
+    terminator = ">"
+    former = ("<!-- ", " -->")      # as .xhtml files were written, with the HTML ones
+    preamble = ("xmldecl", "doctype")
+    search_lines = 200
+    blank_after = True
+
+    def _encoding(self, data: bytes) -> Tuple[bytes, str]:
+        bom, encoding = xml_encoding(data)
+        try:
+            plain = "\n<?>".encode(encoding) == b"\n<?>"
+        except LookupError:
+            plain = False
+        if not bom and not plain:
+            raise ImprintError("XML in the encoding %s is not supported" % encoding)
+        return bom, encoding
+
+    def write_bytes(self, data: bytes, md: Metadata) -> bytes:
+        new = super().write_bytes(data, md)
+        if new != data:
+            _require_well_formed(new)
+        return new
+
+
+def _require_well_formed(data: bytes) -> None:
+    """Raise unless data is well-formed XML."""
+    try:
+        expat.ParserCreate().Parse(data, True)
+    except expat.ExpatError as exc:
+        raise ImprintError("XML is not well-formed (%s)" % exc)
 
 
 # name, description, comment marker, extensions, file names, preamble rules
@@ -370,7 +464,7 @@ LINE_FAMILIES = [
 BLOCK_FAMILIES = [
     ("markdown", "Markdown", ("<!-- ", " -->"), None, ".md .markdown", ("frontmatter",)),
     ("html", "HTML and HTML-based components", ("<!-- ", " -->"), None,
-     ".html .htm .xhtml .vue .svelte", ("frontmatter", "xmldecl", "doctype")),
+     ".html .htm .vue .svelte", ("frontmatter", "xmldecl", "doctype")),
     ("css", "CSS", ("/* ", " */"), None, ".css", ("charset",)),
     ("code-ml", "OCaml and Standard ML", ("(* ", " *)"), None, ".ml .mli .sml", ()),
     # A comment in MDX is a JavaScript comment in braces.
