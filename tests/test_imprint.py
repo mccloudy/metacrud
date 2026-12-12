@@ -21,6 +21,7 @@ openpyxl, qpdf) run automatically when those are installed and are skipped
 otherwise.
 """
 import contextlib
+import datetime
 import gzip
 import hashlib
 import importlib
@@ -61,6 +62,7 @@ from imprint.cli import build_parser              # noqa: E402
 from imprint.handlers import png as png_mod, jpeg as jpeg_mod  # noqa: E402
 from imprint.handlers import pdf as pdf_mod      # noqa: E402
 from imprint.handlers import odf as odf_mod      # noqa: E402
+from imprint.handlers import cfb as cfb_mod, oleoffice as ole_mod, oleprops    # noqa: E402
 from imprint.handlers import gif as gif_mod      # noqa: E402
 from imprint.handlers import webp as webp_mod    # noqa: E402
 from imprint.handlers import tiff as tiff_mod    # noqa: E402
@@ -91,6 +93,7 @@ ALL = ["sample.txt", "sample.csv", "sample.png", "sample.jpg", "sample_exif.jpg"
        "sample.svg", "sample_inkscape.svg",
        "sample.pdf", "sample_xrefstream.pdf", "sample_with_xmp.pdf",
        "sample.docx", "sample.pptx", "sample.xlsx",
+       "sample.doc", "sample.xls", "sample.ppt",
        "sample.odt", "sample.ods", "sample.odp", "sample.ipynb",
        "sample.json", "sample_compact.json", "sample_crlf.json", "sample_empty.json",
        "sample.jsonld", "sample_vocab.jsonld",
@@ -4938,6 +4941,356 @@ class EpubTests(Base):
 
     def test_epub_handler_is_chosen_by_name_among_zip_packages(self):
         self.assertEqual(imprint.handler_for(self.copy("sample.epub")).name, "epub")
+
+
+class OleOfficeTests(Base):
+    """Word, Excel and PowerPoint files of the older kind: the entries are
+    in the two property streams, and no other stream changes."""
+
+    SAMPLES = ("sample.doc", "sample.xls", "sample.ppt")
+    SUMMARY, DOCUMENT = ole_mod.SUMMARY, ole_mod.DOCUMENT
+
+    def streams(self, path, but=()):
+        """The content of every stream at the top level, by name."""
+        held = cfb_mod.CompoundFile(rb(path))
+        return {name: held.stream(name) for name in held.names() if name not in but}
+
+    def section(self, path, stream, format_id):
+        raw = cfb_mod.CompoundFile(rb(path)).stream(stream)
+        return oleprops.PropertyStream(raw).section(format_id)
+
+    def summary(self, path):
+        return self.section(path, self.SUMMARY, ole_mod.SUMMARY_ID)
+
+    def custom(self, path):
+        return self.section(path, self.DOCUMENT, ole_mod.CUSTOM_ID)
+
+    def in_code_page(self, name, code_page):
+        """A sample whose property sections say they are in another code
+        page, as Word writes them (its text is plain ASCII, so it stays valid)."""
+        path = self.copy(name)
+        data = rb(path)
+        for stream in (self.SUMMARY, self.DOCUMENT):
+            held = oleprops.PropertyStream(cfb_mod.CompoundFile(data).stream(stream))
+            for section in held.sections:
+                section.properties[oleprops.CODE_PAGE] = oleprops.code_page_value(code_page)
+            data = cfb_mod.CompoundFile(data).with_stream(
+                stream, held.serialized().ljust(4096, b"\x00"))
+        wb(path, data)
+        return path
+
+    def renamed(self, name, old, new):
+        """A sample with one of its streams given another name."""
+        path = self.copy(name)
+        data = bytearray(rb(path))
+        entry = cfb_mod.CompoundFile(bytes(data)).top[old]
+        encoded = (new + "\x00").encode("utf-16-le")
+        data[entry.offset:entry.offset + 66] = encoded.ljust(64, b"\x00") + struct.pack(
+            "<H", len(encoded))
+        wb(path, bytes(data))
+        return path
+
+    def patched(self, name, stream, position, value):
+        """A sample with bytes of one of its small streams changed."""
+        path = self.copy(name)
+        data = bytearray(rb(path))
+        held = cfb_mod.CompoundFile(bytes(data))
+        place = held._mini_places(held.top[stream])[position // 64] + position % 64
+        data[place:place + len(value)] = value
+        wb(path, bytes(data))
+        return path
+
+    def test_no_other_stream_changes(self):
+        ours = (self.SUMMARY, self.DOCUMENT)
+        for name in self.SAMPLES:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                before = self.streams(path, but=ours)
+                md = self.fill(path)
+                self.assertEqual(imprint.read(path), md)
+                self.assertEqual(self.streams(path, but=ours), before)
+                imprint.write(path, Metadata())
+                self.assertEqual(self.streams(path, but=ours), before)
+                self.assertEqual(imprint.read(path).entries, [])
+
+    def test_the_standard_fields(self):
+        path = self.copy("sample.doc")
+        md = Metadata()
+        md.set("dc:title", ["Survey \u2014 caf\u00e9"])
+        md.set("dc:creator", ["Ada", "Ben"])
+        md.set("dc:subject", ["reef", "sound"])
+        md.set("dc:description", ["Two lines\nof it"])
+        md.set("cp:lastModifiedBy", ["Cy"])
+        md.set("cp:revision", ["7"])
+        md.set("cp:category", ["Reports"])
+        md.set("dcterms:created", ["2026-12-01T08:30:00Z"])
+        md.set("dcterms:modified", ["2026-12-02T09:45:10.5Z"])
+        imprint.write(path, md)
+        self.assertEqual(imprint.read(path), md)
+        summary = self.summary(path)
+        self.assertEqual({number: summary.text(number) for number in (2, 4, 5, 6, 8, 9)},
+                         {2: "Survey \u2014 caf\u00e9", 4: "Ada; Ben", 5: "reef; sound",
+                          6: "Two lines\nof it", 8: "Cy", 9: "7"})
+        self.assertEqual(oleprops.time_of(summary.properties[12]),
+                         (datetime.datetime(2026, 12, 1, 8, 30) - datetime.datetime(1601, 1, 1))
+                         // datetime.timedelta(microseconds=1) * 10)
+        self.assertEqual(oleprops.time_of(summary.properties[13]) % 10_000_000, 5_000_000)
+        self.assertEqual(
+            self.section(path, self.DOCUMENT, ole_mod.DOCUMENT_ID).text(2), "Reports")
+        # What LibreOffice kept there and imprint has no key for is still there.
+        self.assertEqual(summary.text(7), "Normal.dotm")
+        self.assertEqual(self.custom(path).names()[2], "AppVersion")
+        self.assertEqual(imprint.read(path).opaque, ["AppVersion"])
+
+    def test_other_keys_are_named_properties(self):
+        path = self.copy("sample.xls")
+        md = imprint.read(path)
+        md.set("local:project", ["Alpha"])
+        md.set("dc:language", ["en", "fr"])
+        md.set("qudt:hasUnit", ["unit:M"], ("column", "depth"))
+        imprint.write(path, md)
+        self.assertEqual(imprint.read(path), md)
+        custom = self.custom(path)
+        named = {name: custom.text(number) for number, name in custom.names().items()}
+        self.assertEqual(named["AppVersion"], "3.1")
+        self.assertEqual(named["local:project"], "Alpha")
+        self.assertEqual((named["dc:language"], named["dc:language#2"]), ("en", "fr"))
+        self.assertEqual(named["column[depth].qudt:hasUnit"], "unit:M")
+        self.assertEqual(named["@prefix qudt"], "http://qudt.org/schema/qudt/")
+        self.assertEqual(imprint.read(path).opaque, ["AppVersion"])
+
+    def test_a_value_a_field_cannot_hold_exactly_is_a_named_property(self):
+        cases = {"dc:title": ["  padded  "], "dc:creator": ["Roe; Bob"],
+                 "dcterms:created": ["2026-12-01"], "dcterms:modified": ["last week"],
+                 "cp:revision": ["3", "4"]}
+        path = self.copy("sample.doc")
+        md = Metadata()
+        for key, values in cases.items():
+            md.set(key, values)
+        imprint.write(path, md)
+        self.assertEqual(imprint.read(path), md)
+        summary = self.summary(path)
+        for number in (2, 4, 9, 12, 13):
+            self.assertNotIn(number, summary.properties)
+        names = set(self.custom(path).names().values())
+        self.assertTrue({"dc:title", "dc:creator", "dcterms:created", "cp:revision",
+                         "cp:revision#2"} <= names)
+
+    def test_a_code_page_as_word_writes(self):
+        path = self.in_code_page("sample.doc", 1252)
+        self.assertEqual(imprint.read(path).get("dc:creator"), ["python-docx"])
+        md = imprint.read(path)
+        md.set("dc:title", ["Caf\u00e9"])
+        md.set("dc:description", ["Snow \u2603"])
+        md.set("local:project", ["Alpha"])
+        imprint.write(path, md)
+        self.assertEqual(imprint.read(path), md)
+        summary = self.summary(path)
+        self.assertEqual(summary.code_page, 1252)
+        self.assertIn(b"Caf\xe9\x00", summary.properties[2])
+        self.assertNotIn(6, summary.properties)
+        custom = self.custom(path)
+        self.assertEqual(custom.code_page, 65001)
+        named = {name: custom.text(number) for number, name in custom.names().items()}
+        self.assertEqual((named["dc:description"], named["AppVersion"], named["local:project"]),
+                         ("Snow \u2603", "14.0000", "Alpha"))
+
+    def test_named_properties_stay_in_their_code_page_when_it_holds_them(self):
+        path = self.in_code_page("sample.xls", 1252)
+        md = imprint.read(path)
+        md.set("local:project", ["Caf\u00e9"])
+        imprint.write(path, md)
+        self.assertEqual(imprint.read(path), md)
+        self.assertEqual(self.custom(path).code_page, 1252)
+
+    def test_a_second_write_does_not_make_the_file_longer(self):
+        for name in self.SAMPLES:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                md = self.fill(path)
+                length = len(rb(path))
+                md.set("dc:title", ["Changed"])
+                md.set("local:more", ["x" * 500])
+                imprint.write(path, md)
+                self.assertEqual(len(rb(path)), length)
+                self.assertEqual(imprint.read(path), md)
+
+    def test_a_stream_reuses_its_sectors_and_gets_more_at_the_end(self):
+        path = self.copy("sample.ppt")
+        original = rb(path)
+        self.assertGreater(len(self.streams(path)[self.SUMMARY]), 500000)
+        md = imprint.read(path)
+        md.set("dc:title", ["Reef"])
+        imprint.write(path, md)
+        self.assertLess(len(rb(path)) - len(original), 3 * 4096)
+        picture = self.summary(os.path.join(FIXTURES, "sample.ppt")).properties[17]
+        self.assertEqual(self.summary(path).properties[17], picture)
+        md.set("dc:description", ["x" * 100000])
+        imprint.write(path, md)
+        self.assertEqual(imprint.read(path), md)
+        self.assertEqual(self.summary(path).properties[17], picture)
+
+    def test_what_is_taken_away_is_gone_from_the_file(self):
+        path = self.copy("sample.doc")
+        self.assertIn(b"python-docx", rb(path))
+        md = imprint.read(path)
+        md.delete("dc:creator")
+        md.delete("dc:description")
+        md.set("local:secret", ["XYZZY-4711"])
+        imprint.write(path, md)
+        self.assertNotIn(b"python-docx", rb(path))
+        md.delete("local:secret")
+        imprint.write(path, md)
+        self.assertNotIn(b"XYZZY", rb(path))
+
+    def test_a_table_that_is_full_gets_another_sector(self):
+        path = self.copy("sample.doc")
+        md = imprint.read(path)
+        md.set("dc:description", ["x" * 200000])
+        imprint.write(path, md)
+        self.assertEqual(imprint.read(path), md)
+        held = cfb_mod.CompoundFile(rb(path))
+        self.assertGreater(held.fat_count, cfb_mod.CompoundFile(
+            rb(os.path.join(FIXTURES, "sample.doc"))).fat_count)
+        self.assertEqual(self.streams(path, but=(self.SUMMARY, self.DOCUMENT)),
+                         self.streams(os.path.join(FIXTURES, "sample.doc"),
+                                      but=(self.SUMMARY, self.DOCUMENT)))
+
+    def test_more_than_the_file_can_list_is_refused(self):
+        """The header lists 109 sectors of the table; a file that would
+        need more, and has nowhere to list them, is left as it is."""
+        path = self.copy("sample.doc")
+        original = rb(path)
+        md = imprint.read(path)
+        md.set("dc:description", ["x" * 8000000])
+        with self.assertRaises(ImprintError) as caught:
+            imprint.write(path, md)
+        self.assertEqual(str(caught.exception), cfb_mod.TOO_LARGE)
+        self.assertEqual(rb(path), original)
+
+    def test_files_not_handled_are_refused_and_left_alone(self):
+        whole = rb(os.path.join(FIXTURES, "sample.doc"))
+        cases = {
+            "another compound file": (rb(self.renamed("sample.doc", "WordDocument", "Other")),
+                                      ole_mod.NOT_OFFICE),
+            "cut short": (whole[:3000], cfb_mod.DAMAGED),
+            "a header that is wrong": (whole[:30] + b"\x0a\x00" + whole[32:], cfb_mod.DAMAGED),
+            "a document with a password": (
+                rb(self.patched("sample.doc", "WordDocument", 11, b"\x01")), ole_mod.PROTECTED),
+            "a workbook with a password": (
+                rb(self.patched("sample.xls", "Workbook", 20, b"\x2f\x00")), ole_mod.PROTECTED),
+            "slides with a password": (
+                rb(self.patched("sample.ppt", "Current User", 12, bytes.fromhex("DFC4D1F3"))),
+                ole_mod.PROTECTED),
+            "a newer document under a password": (
+                rb(self.renamed("sample.doc", "\x01Ole", "EncryptedPackage")),
+                ole_mod.PROTECTED),
+        }
+        for label, (content, message) in cases.items():
+            with self.subTest(label):
+                path = os.path.join(self.dir, "odd.doc")
+                wb(path, content)
+                for action in (imprint.read, self.fill):
+                    with self.assertRaises(ImprintError) as caught:
+                        action(path)
+                    self.assertEqual(str(caught.exception), message)
+                self.assertEqual(rb(path), content)
+
+    def test_a_signed_file_is_read_and_not_changed(self):
+        path = self.renamed("sample.doc", "\x01Ole", "_signatures")
+        original = rb(path)
+        md = imprint.read(path)
+        self.assertEqual(md.get("dc:creator"), ["python-docx"])
+        md.set("dc:title", ["Changed"])
+        with self.assertRaises(ImprintError) as caught:
+            imprint.write(path, md)
+        self.assertEqual(str(caught.exception), ole_mod.SIGNED)
+        self.assertEqual(rb(path), original)
+
+    def test_a_file_without_property_streams_is_read_and_not_changed(self):
+        path = self.renamed("sample.doc", self.SUMMARY, "Elsewhere")
+        original = rb(path)
+        self.assertEqual(imprint.read(path).get("dc:creator"), [])
+        with self.assertRaises(ImprintError) as caught:
+            self.fill(path)
+        self.assertEqual(str(caught.exception), ole_mod.NO_PROPERTIES)
+        self.assertEqual(rb(path), original)
+
+    def test_other_compound_files_are_not_supported(self):
+        for name in ("setup.msi", "mail.msg"):
+            with self.subTest(name):
+                path = self.copy("sample.doc", name)
+                with self.assertRaises(ImprintError) as caught:
+                    imprint.read(path)
+                self.assertIn("unsupported format", str(caught.exception))
+
+    def test_the_other_extensions(self):
+        for name, sample in (("letter.dot", "sample.doc"), ("book.xlt", "sample.xls"),
+                             ("show.pps", "sample.ppt"), ("deck.pot", "sample.ppt")):
+            with self.subTest(name):
+                path = self.copy(sample, name)
+                md = imprint.read(path)
+                md.set("dc:title", ["Reef"])
+                imprint.write(path, md)
+                self.assertEqual(imprint.read(path), md)
+
+    def converted(self, path, target):
+        """A file as LibreOffice saves it in another format."""
+        out = os.path.join(self.dir, "converted")
+        result = subprocess.run(
+            ["soffice", "-env:UserInstallation=file://" + os.path.join(self.dir, "profile"),
+             "--headless", "--convert-to", target, "--outdir", out, path], capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        made = os.listdir(out)
+        self.assertEqual(len(made), 1, result.stderr)
+        return os.path.join(out, made[0])
+
+    def test_libreoffice_opens_the_file_and_shows_the_values(self):
+        if not shutil.which("soffice"):
+            self.skipTest("LibreOffice not installed")
+        for name, target in (("sample.doc", "docx"), ("sample.xls", "xlsx"),
+                             ("sample.ppt", "pptx")):
+            with self.subTest(file=name):
+                path = self.copy(name)
+                md = imprint.read(path)
+                md.set("dc:title", ["Survey \u2014 caf\u00e9 \u2603"])
+                md.set("dc:creator", ["Ada", "Ben"])
+                md.set("dc:subject", ["reef"])
+                md.set("local:project", ["Alpha"])
+                md.set("qudt:hasUnit", ["unit:M"], ("column", "depth"))
+                imprint.write(path, md)
+                saved = imprint.read(self.converted(path, target))
+                for key in ("dc:title", "dc:creator", "dc:subject", "local:project"):
+                    self.assertEqual(saved.get(key), md.get(key))
+                self.assertEqual(saved.get("qudt:hasUnit", ("column", "depth")), ["unit:M"])
+                shutil.rmtree(os.path.join(self.dir, "converted"))
+
+    def windows_property(self, path, name):
+        """What Windows itself shows for a property of a file, as Explorer does."""
+        script = ("$folder = (New-Object -ComObject Shell.Application).Namespace('%s'); "
+                  "$item = $folder.ParseName('%s'); "
+                  "($item.ExtendedProperty('%s') -join '; ')"
+                  % (os.path.dirname(path), os.path.basename(path), name))
+        result = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                                 script], capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.decode("utf-8", "replace").strip()
+
+    @unittest.skipUnless(os.name == "nt", "needs Windows")
+    def test_windows_shows_the_title_and_authors(self):
+        """Windows reads these properties itself, with no Office installed;
+        this is what Explorer's Details pane shows, not what Word shows."""
+        path = self.copy("sample.doc")
+        if self.windows_property(path, "System.Author") != "python-docx":
+            self.skipTest("Windows shows no properties for .doc files here")
+        md = imprint.read(path)
+        md.set("dc:title", ["Survey"])
+        md.set("dc:creator", ["Ada", "Ben"])
+        md.set("dc:subject", ["reef"])
+        imprint.write(path, md)
+        self.assertEqual(self.windows_property(path, "System.Title"), "Survey")
+        self.assertEqual(self.windows_property(path, "System.Author"), "Ada; Ben")
+        self.assertEqual(self.windows_property(path, "System.Keywords"), "reef")
 
 
 class TarTests(Base):

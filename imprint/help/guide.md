@@ -937,6 +937,7 @@ uses that place, so other programs see it too.
 | FLAC and Ogg sound (`.flac`, `.ogg`, `.opus`) | Its tags: the title, creators and description as `TITLE`, `ARTIST` and `DESCRIPTION`, which players show, everything else in one tag named `IMPRINT` |
 | PDF | The document's XMP metadata, with title, author, subject and keywords also in the PDF's own fields |
 | Word, Excel, PowerPoint | The document properties, as shown under File > Info |
+| Older Word, Excel, PowerPoint (`.doc`, `.xls`, `.ppt`) | The document properties, as shown under File > Info |
 | OpenDocument (`.odt`, `.ods`, `.odp`), as LibreOffice saves | The document properties, as shown under File > Properties |
 | Jupyter notebooks (`.ipynb`) | The notebook's own metadata, the title and authors in its title and authors fields, the rest as in a JSON file |
 | JSON and JSON-LD (`.json`, `.jsonld`) | A member named `imprint` of the file's top-level object, as JSON-LD or in a plain form |
@@ -1131,6 +1132,15 @@ LibreOffice shows as "Created by" and the keywords are its Keywords; other
 keys are its custom properties. A document that has been signed is not
 changed, because any change would make its signature invalid, and one
 saved with a password cannot be read.
+
+A Word, Excel or PowerPoint file of the older kind (`.doc`, `.xls`, `.ppt`)
+keeps the title, authors, keywords, comments, category and dates in the
+fields Office has for them, and other keys as its custom properties, as the
+newer formats do. Only the document's properties are written again, at most
+a few thousand bytes more; the text, sheets and slides are not touched. A
+file that has been cleared holds no entries but is not byte for byte the one
+it was. A document saved with a password is not read, and a signed one is
+not changed.
 
 `imprint formats` lists every kind of file imprint can label.
 

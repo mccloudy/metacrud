@@ -22,6 +22,7 @@ how to change it without disturbing anything else.
 | `svg.py` | SVG | XMP packet in the `<metadata>` element of the outer `<svg>`, edited in the text |
 | `pdf.py` | PDF | XMP metadata stream, appended as an incremental update in place of the earlier metadata-only ones |
 | `ooxml.py` | Word, PowerPoint, Excel | `docProps/core.xml` and `docProps/custom.xml` |
+| `oleoffice.py` | Word, Excel, PowerPoint, older formats (`.doc`, `.xls`, `.ppt`) | The `SummaryInformation` and `DocumentSummaryInformation` property streams (`oleprops.py`) of the compound file (`cfb.py`); a changed stream keeps its sectors and gets more at the end of the file |
 | `odf.py` | OpenDocument text, spreadsheet, presentation, drawing | `meta.xml` |
 | `epub.py` | EPUB books | The package file's `<metadata>`: Dublin Core elements, and `<meta>` elements for other keys; the identifier, title and language are not removed unless the write is forced |
 | `ziparchive.py` | ZIP archives | The archive comment: the same block of lines as in a text file, after any comment already there |
