@@ -329,9 +329,14 @@ class MetadataEditor:
         return "  ".join(["Stored as: " + self.storage]
                          + ["Note: " + note for note in self.md.notes])
 
-    def save(self) -> None:
-        """Write the metadata to the open file. Raises ImprintError or OSError."""
-        write(self.path, self.md, compact=self.config.compact)
+    def save(self) -> List[str]:
+        """Write the metadata to the open file and return what the writer
+        had to say about it. Raises ImprintError or OSError."""
+        return write(self.path, self.md, compact=self.config.compact)
+
+    def saved_status(self, notes: List[str]) -> str:
+        """The status line for a file just saved, with what save returned."""
+        return "  ".join(["Saved."] + ["Note: " + note for note in notes])
 
     def add(self, raw_key: str, value: str) -> None:
         """Add a value under a key as the user typed it. Raises ImprintError."""

@@ -28,6 +28,11 @@ img.save(p("sample.jpg"), quality=90)
 exif = Image.Exif(); exif[0x010F] = "TestCam"; exif[0x0110] = "Model 1"
 img.save(p("sample_exif.jpg"), quality=90, exif=exif)
 
+img.save(p("sample.gif"), comment=b"sample comment")
+frames = [img, img.rotate(180), img.transpose(Image.FLIP_LEFT_RIGHT)]
+frames[0].save(p("sample_animated.gif"), save_all=True, append_images=frames[1:], duration=120, loop=0)
+img.convert("P").save(p("sample_87a.gif"))
+
 from reportlab.pdfgen import canvas
 c = canvas.Canvas(p("sample.pdf"), pageCompression=0)
 c.setTitle("Original title"); c.setAuthor("Original Author")

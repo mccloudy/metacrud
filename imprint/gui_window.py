@@ -744,14 +744,14 @@ class App(tk.Tk):
         self.status.set("Saving...")
         self.update_idletasks()
         try:
-            self.editor.save()
+            notes = self.editor.save()
         except (ImprintError, OSError) as exc:
             self.status.set("")
             messagebox.showerror(WINDOW_TITLE, str(exc), parent=self)
             return
         self.timer.log("saved")
         self.load(self.editor.path)
-        self.status.set("Saved.")
+        self.status.set(self.editor.saved_status(notes))
 
     def close(self):
         self.timer.log("close requested")

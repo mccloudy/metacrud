@@ -919,7 +919,7 @@ uses that place, so other programs see it too.
 
 | Kind of file | Where it is kept |
 |---|---|
-| Photos and images (`.jpg`, `.png`) | An XMP packet, the standard used by cameras and photo software |
+| Photos and images (`.jpg`, `.png`, `.gif`) | An XMP packet, the standard used by cameras and photo software |
 | PDF | The document's XMP metadata, with title, author, subject and keywords also in the PDF's own fields |
 | Word, Excel, PowerPoint | The document properties, as shown under File > Info |
 | OpenDocument (`.odt`, `.ods`, `.odp`), as LibreOffice saves | The document properties, as shown under File > Properties |

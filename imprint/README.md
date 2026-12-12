@@ -58,6 +58,7 @@ for entry in imprint.read("report.pdf").entries:
     print(entry.scope, entry.key, entry.value)
 
 imprint.write("report.pdf", md, compact=False)     # keep the PDF's earlier metadata updates
+notes = imprint.write("old.gif", md)               # what the user should be told, usually []
 imprint.compact("report.pdf")                      # drop them; True if the file changed
 ```
 

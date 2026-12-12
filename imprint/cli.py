@@ -161,9 +161,20 @@ def _print_listing(md: Metadata, stream, flat: bool = False) -> None:
 def _read(path: str) -> Metadata:
     """A file's metadata, with what its reader had to say about it on stderr."""
     md = read(path)
-    for note in md.notes:
-        print("imprint: %s: %s" % (path, note), file=sys.stderr)
+    _print_file_notes(path, md.notes)
     return md
+
+
+def _print_file_notes(path: str, notes: List[str]) -> None:
+    """Tell the user what reading or writing a file brought up.  Never stored."""
+    for note in notes:
+        print("imprint: %s: %s" % (path, note), file=sys.stderr)
+
+
+def _write(path: str, md: Metadata, args, config: Config) -> None:
+    """Write a file's metadata, with what its writer had to say about it on stderr."""
+    notes = write(path, md, backup=args.backup, compact=_compacting(args, config))
+    _print_file_notes(path, notes)
 
 
 def _read_to_change(path: str, config: Config) -> Metadata:
@@ -269,7 +280,7 @@ def cmd_set(args) -> int:
                 md.add(key, v, scope)
         else:
             md.set(key, values, scope)
-    write(args.file, md, backup=args.backup, compact=_compacting(args, config))
+    _write(args.file, md, args, config)
     _print_near_misses([key for key, _ in _pairs(args.pairs)], config, sys.stderr)
     values = [value for values in grouped.values() for value in values]
     notes = [value_note(value, config) for value in dict.fromkeys(values)]
@@ -338,7 +349,7 @@ def cmd_column(args) -> int:
         return 0
     notes = set_column_fields(md, args.name, _column_fields(args.fields), header,
                               column_fields(config), config)
-    write(args.file, md, backup=args.backup, compact=_compacting(args, config))
+    _write(args.file, md, args, config)
     _print_notes(notes, sys.stderr)
     return 0
 
@@ -403,14 +414,14 @@ def cmd_delete(args) -> int:
             print("imprint: %s: no such key %s" % (args.file, format_key(scope, key)),
                   file=sys.stderr)
             missing += 1
-    write(args.file, md, backup=args.backup, compact=_compacting(args, load_config(args.file)))
+    _write(args.file, md, args, load_config(args.file))
     return 1 if missing else 0
 
 
 def cmd_clear(args) -> int:
     md = read(args.file)
     md.clear()
-    write(args.file, md, backup=args.backup, compact=_compacting(args, load_config(args.file)))
+    _write(args.file, md, args, load_config(args.file))
     return 0
 
 
@@ -426,8 +437,7 @@ def cmd_prefix(args) -> int:
         md.prefixes.pop(name, None)
         changed = True
     if changed:
-        write(args.file, md, backup=args.backup,
-              compact=_compacting(args, load_config(args.file)))
+        _write(args.file, md, args, load_config(args.file))
     else:
         for name, iri in md.used_prefixes().items():
             print("%-14s %s" % (name, iri))
@@ -442,7 +452,7 @@ def cmd_apply(args) -> int:
         print("Nothing to apply: template %s suggests no value this file lacks."
               % template.name)
         return 0
-    write(args.file, md, backup=args.backup, compact=_compacting(args, load_config(args.file)))
+    _write(args.file, md, args, load_config(args.file))
     for field in applied:
         print("%s = %s" % (field.label(), _one_line(field.suggestion)))
     return 0
@@ -460,8 +470,7 @@ def cmd_copy(args) -> int:
             continue
         seen.add(ident)
         dst.set(e.key, src.get(e.key, e.scope), e.scope)
-    write(args.target, dst, backup=args.backup,
-          compact=_compacting(args, load_config(args.target)))
+    _write(args.target, dst, args, load_config(args.target))
     return 0
 
 

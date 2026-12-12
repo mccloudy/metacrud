@@ -7,6 +7,7 @@ how to change it without disturbing anything else.
 |---|---|---|
 | `png.py` | PNG | XMP packet in an `iTXt` chunk |
 | `jpeg.py` | JPG | XMP packet in an APP1 segment; past 64 KB, Extended XMP in further APP1 segments |
+| `gif.py` | GIF | XMP packet in an application extension; a GIF 87a file is marked as GIF 89a |
 | `pdf.py` | PDF | XMP metadata stream, appended as an incremental update in place of the earlier metadata-only ones |
 | `ooxml.py` | Word, PowerPoint, Excel | `docProps/core.xml` and `docProps/custom.xml` |
 | `odf.py` | OpenDocument text, spreadsheet, presentation, drawing | `meta.xml` |
