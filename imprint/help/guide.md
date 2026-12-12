@@ -1005,6 +1005,25 @@ imprint will not remove it unless the command is given `--force`. A page
 with no `<head>` of its own, such as a fragment or a component file, has
 everything in the block.
 
+A Markdown or MDX file that begins with front matter (YAML between `---`
+lines, or TOML between `+++` lines) keeps five keys there in the same way:
+
+| Key | Front matter |
+|---|---|
+| `dc:title` | `title` |
+| `dc:creator` | `author`, or `authors` when the file has that |
+| `dc:description` | `description` |
+| `dc:subject` | `keywords`, or `tags` when the file has that |
+| `dc:date` | `date` |
+
+A value is written the way the one before it was: quoted if that was
+quoted, a list under the key if that was one. imprint never adds front
+matter to a file that has none; there, everything is in the block. It
+reads only the plain shapes: a value on the key's own line, a list in
+brackets, a list of `- ` lines. A key whose value is in another shape (a
+block of text, a nested structure) is left exactly as it is, and what you
+set for it goes in the block.
+
 A picture keeps this information as XMP and nowhere else. What a camera or
 another program wrote elsewhere in the file (EXIF, IPTC, a PNG's text
 chunks) is left as it is; imprint does not show it and does not change it

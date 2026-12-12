@@ -35,9 +35,10 @@ text form, in one comment named IMPRINT:
     local:station = R-17
 
 A key with a name of its own that is found among those lines (earlier
-versions kept the last four there) is read, unless the comment of that
-name already says the same or the key holds one value, and goes to its
-own comment on the next write.
+versions kept the last four there) still reads as it did: for a key that
+holds one value it is the value, whatever the comment of that name says,
+and a value both have is read once.  It goes to its own comment on the
+next write.
 
 Comments of any other name (ALBUM, GENRE and so on) and the vendor string
 are kept where and as they are, and are not shown.
@@ -112,27 +113,33 @@ def _value_of(comment: bytes) -> str:
 def read_comments(comments: List[bytes]) -> Metadata:
     """The entries these comments hold."""
     md = Metadata()
+    named: List[Entry] = []
     lines: List[Entry] = []
     for comment in comments:
         name = _name_of(comment)
         if name in NATIVE_NAMES:
-            md.entries.append(Entry(None, NATIVE_NAMES[name], _value_of(comment)))
+            named.append(Entry(None, NATIVE_NAMES[name], _value_of(comment)))
         elif name == OURS:
             ours = Metadata.from_lines(_value_of(comment).split("\n"))
             lines.extend(ours.entries)
             md.prefixes.update(ours.prefixes)
+    md.entries = [entry for entry in named if not _overruled(entry, lines)]
     md.entries.extend(entry for entry in lines if not _said_already(entry, md.entries))
     return md
 
 
+def _overruled(entry: Entry, lines: List[Entry]) -> bool:
+    """Whether our comment has its own value for the key of a named
+    comment that holds one value."""
+    return entry.key in SINGLE_VALUED and any(
+        _is_native(line) and line.key == entry.key for line in lines)
+
+
 def _said_already(entry: Entry, named: List[Entry]) -> bool:
-    """Whether an entry from our comment repeats what the comments with
-    names of the format's own say: the same value, or any value of a key
-    that holds one."""
-    if not _is_native(entry):
-        return False
-    values = [other.value for other in named if _is_native(other) and other.key == entry.key]
-    return entry.value in values or (entry.key in SINGLE_VALUED and bool(values))
+    """Whether an entry from our comment repeats a value a comment with a
+    name of the format's own has."""
+    return _is_native(entry) and any(
+        other.key == entry.key and other.value == entry.value for other in named)
 
 
 def _is_native(entry: Entry) -> bool:

@@ -113,10 +113,10 @@ SIGNED_PDFS = ("sample_signed.pdf", "sample_signed_after_metadata.pdf")
 # One sample per comment style, plus the placement special cases.
 TEXT_FAMILY = ["sample.py", "sample.sh", "sample_script", "sample.c", "sample.go", "sample.js",
                "sample.php", "sample.rs", "Sample.java", "sample.rb", "sample.pl", "sample.sql",
-               "sample.rkt", "sample.bat", "sample.md", "sample_plain.md", "sample_fragment.html",
+               "sample.rkt", "sample.bat", "sample_plain.md", "sample_fragment.html",
                "sample.css", "sample.ml", "sample.tex", "sample.f90", "sample.vb", "sample.ini",
                "Makefile", "sample.yaml", "sample.toml",
-               "sample.rst", "sample.mdx", "sample.adoc", "sample.org", "sample_drawer.org",
+               "sample.rst", "sample_plain.mdx", "sample.adoc", "sample.org", "sample_drawer.org",
                "sample.xml"]
 ALL += TEXT_FAMILY
 
@@ -583,8 +583,6 @@ class SourceAndMarkdownTests(Base):
         "sample.pl": ["#!/usr/bin/perl"],
         "sample.php": ["<?php"],
         "sample.rkt": ["#lang racket"],
-        "sample.md": ["---", "title: Front matter title", "tags: [a, b]", "---"],
-        "sample.mdx": ["---", "title: Front matter title", "---"],
         "sample_drawer.org": [":PROPERTIES:", ":ID:       1f3c9d2e-aaaa-bbbb-cccc-0123456789ab",
                               ":CATEGORY: notes", ":END:"],
         "sample.html": ["<!DOCTYPE html>"],
@@ -689,7 +687,9 @@ class SourceAndMarkdownTests(Base):
             self.fill(path)
             text = rb(path).decode("utf-8")
             front = text.split("---\n")[1]
-            self.assertEqual(yaml.safe_load(front), {"title": "Front matter title", "tags": ["a", "b"]})
+            self.assertEqual(yaml.safe_load(front), {
+                "title": TRICKY[0][1][0], "tags": TRICKY[2][1], "author": TRICKY[1][1],
+                "description": TRICKY[3][1][0]})
 
     def test_markdown_renders_the_same(self):
         if not have("markdown_it"):
@@ -773,13 +773,13 @@ class SourceAndMarkdownTests(Base):
     def test_mdx_block_is_a_comment_in_braces_that_a_value_cannot_close(self):
         path = self.copy("sample.mdx")
         md = imprint.read(path)
-        md.set("dc:title", ["a */ b */} c {/* d } e"])
+        md.set("local:note", ["a */ b */} c {/* d } e"])
         imprint.write(path, md)
         lines = rb(path).decode("utf-8").split("\n")
         self.assertEqual(lines[3], "{/* ---imprint 1.0---")
         end = lines.index("---end--- */}")
         self.assertFalse([line for line in lines[4:end] if "*/" in line])
-        self.assertEqual(imprint.read(path).get("dc:title"), ["a */ b */} c {/* d } e"])
+        self.assertEqual(imprint.read(path).get("local:note"), ["a */ b */} c {/* d } e"])
         self.assertEqual(imprint.handler_for(path).name, "mdx")
 
     def test_asciidoc_and_org_use_their_comment_lines(self):
@@ -3597,12 +3597,13 @@ class HtmlFieldsTests(Base):
         block = ("<!-- ---imprint 1.0---\ndc:title = From the block\ndc:creator = Ann Lee\n"
                  "dc:creator = Bo Chen\ndc:description = A page\n---end--- -->\n\n")
         wb(path, text.replace("<html", block + "<html", 1).encode("utf-8"))
-        self.assertEqual(self.pairs(path), self.PAGE + [("dc:creator", "Bo Chen"),
-                                                        ("dc:description", "A page")])
+        self.assertEqual(self.pairs(path), self.PAGE[1:] + [
+            ("dc:title", "From the block"), ("dc:creator", "Bo Chen"),
+            ("dc:description", "A page")])
         self.assertEqual(self.run_cli("set", path, "local:station=R-17"), (0, "", ""))
         after = self.text(path)
         self.assertNotIn("dc:", after[after.index("imprint 1.0"):after.index("---end---")])
-        self.assertEqual(self.parsed(path), (["Reef & shore"], [
+        self.assertEqual(self.parsed(path), (["From the block"], [
             ("author", "Ann Lee"), ("author", "Bo Chen"), ("description", "A page"),
             ("keywords", "reef, shore")]))
 
@@ -3658,6 +3659,196 @@ class HtmlFieldsTests(Base):
         self.assertEqual(editor.objections(), [])
         editor.md.delete("dc:title")
         self.assertEqual(editor.objections(), ["an HTML page must keep dc:title"])
+
+
+class FrontMatterFieldsTests(Base):
+    """A Markdown or MDX file that begins with front matter keeps the title,
+    creators, description, subjects and date there, not in the block."""
+
+    POST = ("---\nlayout: post\ntitle: \"Old: title\"\nauthor: Ann Lee\ntags:\n  - reef\n"
+            "  - shore\ndate: 2026-03-14\nparams:\n  nested: true\n---\n# Heading\n")
+    HUGO = ('+++\ntitle = "Old"\ndate = 2026-03-14\ntags = ["a", "b"]\n\n[params]\n'
+            'title = "Not this"\n+++\n# Heading\n')
+
+    def write(self, name, text):
+        path = os.path.join(self.dir, name)
+        wb(path, text.encode("utf-8"))
+        return path
+
+    def text(self, path):
+        return rb(path).decode("utf-8")
+
+    def pairs(self, path):
+        return [(entry.key, entry.value) for entry in imprint.read(path).entries]
+
+    def test_front_matter_is_read_and_reading_changes_nothing(self):
+        for name, expected in (
+                ("sample.md", [("dc:title", "Front matter title"), ("dc:subject", "a"),
+                               ("dc:subject", "b")]),
+                ("sample.mdx", [("dc:title", "Front matter title")]),
+                ("sample_plain.md", [])):
+            with self.subTest(file=name):
+                path = self.copy(name)
+                original = rb(path)
+                self.assertEqual(self.pairs(path), expected)
+                imprint.write(path, imprint.read(path))
+                self.assertEqual(rb(path), original)
+        path = self.write("post.md", self.POST)
+        self.assertEqual(self.pairs(path), [
+            ("dc:title", "Old: title"), ("dc:creator", "Ann Lee"), ("dc:subject", "reef"),
+            ("dc:subject", "shore"), ("dc:date", "2026-03-14")])
+
+    def test_the_block_goes_below_the_front_matter_and_the_body_stays(self):
+        for name, marker in (("sample.md", "<!-- "), ("sample.mdx", "{/* ")):
+            with self.subTest(file=name):
+                path = self.copy(name)
+                original = self.text(path)
+                front, body = original.split("---\n", 2)[1:]
+                self.assertEqual(self.run_cli("set", path, "local:station=R-17"), (0, "", ""))
+                self.assertEqual(self.text(path), "---\n" + front + "---\n" + marker
+                                 + "---imprint 1.0---\n@prefix local = urn:imprint:local/\n"
+                                 "local:station = R-17\n---end---" + marker.strip()[::-1]
+                                 .replace("<", ">").replace("{", "}").replace("--!", " --")
+                                 .replace("*/", " */") + "\n\n" + body)
+                self.assertEqual(self.run_cli("delete", path, "local:station"), (0, "", ""))
+
+    def test_a_value_is_changed_as_it_was_written(self):
+        path = self.write("post.md", self.POST)
+        self.assertEqual(self.run_cli(
+            "set", path, "dc:title=New title", "dc:creator=Bo Chen", "dc:subject=tide",
+            "dc:subject=reef: north", "dc:date=2027-01-02"), (0, "", ""))
+        self.assertEqual(self.text(path), self.POST
+                         .replace('title: "Old: title"', 'title: "New title"')
+                         .replace("author: Ann Lee", "author: Bo Chen")
+                         .replace("  - reef\n  - shore\n", '  - tide\n  - "reef: north"\n')
+                         .replace("date: 2026-03-14", "date: 2027-01-02"))
+        self.assertEqual(self.run_cli("add", path, "dc:creator=Ann Lee"), (0, "", ""))
+        self.assertIn("author: [Bo Chen, Ann Lee]\n", self.text(path))
+        # What is no date as YAML writes one, or would read as something else, is quoted.
+        self.assertEqual(self.run_cli("set", path, "dc:date=next week", "dc:creator=true"),
+                         (0, "", ""))
+        self.assertIn('date: "next week"\n', self.text(path))
+        self.assertIn('author: ["true"]\n', self.text(path))
+        self.assertNotIn("imprint 1.0", self.text(path))
+
+    def test_a_new_key_goes_at_the_end_and_comes_out_again(self):
+        path = self.copy("sample.md")
+        original = self.text(path)
+        self.assertEqual(self.run_cli(
+            "set", path, "dc:creator=Ann Lee", "dc:description=It's here: a \"post\"\nin two lines",
+            "dc:date=2026-03-14"), (0, "", ""))
+        self.assertEqual(self.text(path), original.replace(
+            "tags: [a, b]\n", "tags: [a, b]\nauthor: Ann Lee\n"
+            'description: "It\'s here: a \\"post\\"\\nin two lines"\ndate: 2026-03-14\n'))
+        self.assertEqual(self.run_cli("delete", path, "dc:creator", "dc:description", "dc:date"),
+                         (0, "", ""))
+        self.assertEqual(self.text(path), original)
+        self.assertEqual(self.run_cli("set", path, "dc:subject=reef"), (0, "", ""))
+        self.assertIn("tags: [reef]\n", self.text(path))
+        self.assertEqual(self.run_cli("clear", path), (0, "", ""))
+        self.assertEqual(self.text(path), "---\n---\n# Heading\n\nBody paragraph.\n")
+
+    def test_front_matter_is_never_created(self):
+        path = self.copy("sample_plain.md")
+        original = rb(path)
+        self.assertEqual(self.run_cli("set", path, "dc:title=In the block"), (0, "", ""))
+        self.assertTrue(rb(path).startswith(b"<!-- ---imprint 1.0---\n"))
+        self.assertIn(b"dc:title = In the block", rb(path))
+        self.assertEqual(self.run_cli("clear", path), (0, "", ""))
+        self.assertEqual(rb(path), original)
+
+    def test_a_value_in_another_shape_is_left_alone_and_the_key_stays_in_the_block(self):
+        front = ("---\ntitle: |\n  Two\n  lines\nauthor:\n  name: Ann Lee\ndescription: &d Shared\n"
+                 "tags: [a, [b, c]]\ndate: 2026-03-14 # a comment\n---\n")
+        path = self.write("odd.md", front + "# Heading\n")
+        self.assertEqual(self.pairs(path), [])
+        self.assertEqual(self.run_cli(
+            "set", path, "dc:title=Ours", "dc:creator=Bo Chen", "dc:description=Ours too",
+            "dc:subject=reef", "dc:date=2027"), (0, "", ""))
+        text = self.text(path)
+        self.assertTrue(text.startswith(front + "<!-- ---imprint 1.0---\n"))
+        for line in ("dc:title = Ours", "dc:creator = Bo Chen", "dc:description = Ours too",
+                     "dc:subject = reef", "dc:date = 2027"):
+            self.assertIn(line + "\n", text)
+        self.assertEqual(self.run_cli("clear", path), (0, "", ""))
+        self.assertEqual(self.text(path), front + "# Heading\n")
+
+    def test_a_key_that_holds_one_value_goes_to_the_block_with_two(self):
+        path = self.write("post.md", self.POST)
+        self.assertEqual(self.run_cli("add", path, "dc:date=2027-01-02"), (0, "", ""))
+        text = self.text(path)
+        self.assertNotIn("\ndate:", text)
+        self.assertIn("dc:date = 2026-03-14\ndc:date = 2027-01-02\n", text)
+        self.assertEqual(imprint.read(path).get("dc:date"), ["2026-03-14", "2027-01-02"])
+        self.assertEqual(self.run_cli("set", path, "dc:date=2027-01-02"), (0, "", ""))
+        self.assertNotIn("dc:date", self.text(path))
+        self.assertIn("\ndate: 2027-01-02\n---\n", self.text(path))
+
+    def test_toml_front_matter(self):
+        path = self.write("hugo.md", self.HUGO)
+        self.assertEqual(self.pairs(path), [("dc:title", "Old"), ("dc:subject", "a"),
+                                            ("dc:subject", "b"), ("dc:date", "2026-03-14")])
+        self.assertEqual(self.run_cli(
+            "set", path, 'dc:title=Say "hi"', "dc:creator=Ann Lee", "dc:creator=Bo Chen",
+            "dc:subject=reef", "dc:date=2027-01-02", "dc:description=Café"), (0, "", ""))
+        self.assertEqual(self.text(path), self.HUGO
+                         .replace('title = "Old"', 'title = "Say \\"hi\\""')
+                         .replace("date = 2026-03-14", "date = 2027-01-02")
+                         .replace('tags = ["a", "b"]\n', 'tags = ["reef"]\n'
+                                  'author = ["Ann Lee", "Bo Chen"]\ndescription = "Café"\n'))
+        try:
+            import tomllib
+        except ImportError:
+            return
+        front = tomllib.loads(self.text(path).split("+++\n")[1])
+        self.assertEqual((front["title"], front["author"], front["tags"], str(front["date"]),
+                          front["description"], front["params"]),
+                         ('Say "hi"', ["Ann Lee", "Bo Chen"], ["reef"], "2027-01-02", "Café",
+                          {"title": "Not this"}))
+        self.assertEqual(self.run_cli("set", path, "dc:date=someday"), (0, "", ""))
+        self.assertEqual(tomllib.loads(self.text(path).split("+++\n")[1])["date"], "someday")
+
+    def test_yaml_reads_what_is_written(self):
+        if not have("yaml"):
+            self.skipTest("PyYAML not installed")
+        import yaml
+        values = {"dc:title": ["Q3: sales — café #1 \U0001F4C8"],
+                  "dc:creator": ["O'Neil, Ann", "null", "12", "- dash", "[x]"],
+                  "dc:description": ["  padded  \tand\nbroken \\ \"quoted\""],
+                  "dc:subject": ["north-west", "a, b", "yes", "{c}"],
+                  "dc:date": ["2026-03-14T09:30:00Z"]}
+        for name in ("sample.md", "sample_plain.md"):
+            with self.subTest(file=name):
+                path = self.copy(name)
+                md = imprint.read(path)
+                for key, wanted in values.items():
+                    md.set(key, wanted)
+                imprint.write(path, md)
+                self.assertEqual(imprint.read(path), md)
+        front = yaml.safe_load(self.text(self.copy("sample.md")).split("---\n")[1])
+        self.assertEqual(front, {"title": "Front matter title", "tags": ["a", "b"]})
+        path = self.copy("sample.md")
+        md = imprint.read(path)
+        for key, wanted in values.items():
+            md.set(key, wanted)
+        imprint.write(path, md)
+        front = yaml.safe_load(self.text(path).split("---\n")[1])
+        self.assertEqual(front["title"], values["dc:title"][0])
+        self.assertEqual(front["author"], values["dc:creator"])
+        self.assertEqual(front["description"], values["dc:description"][0])
+        self.assertEqual(front["tags"], values["dc:subject"])
+        self.assertEqual(front["date"].isoformat(), "2026-03-14T09:30:00+00:00")
+
+    def test_a_key_in_the_block_of_an_earlier_version_reads_as_it_did_and_moves(self):
+        path = self.copy("legacy_sample.md")
+        self.assertEqual(imprint.read(path).get("dc:title"), ["Legacy title"])
+        self.assertEqual(imprint.read(path).get("dc:subject"), ["a", "b"])
+        md = imprint.read(path)
+        imprint.write(path, md)
+        text = self.text(path)
+        self.assertTrue(text.startswith("---\ntitle: Legacy title\ntags: [a, b]\n---\n"))
+        self.assertNotIn("dc:title", text)
+        self.assertEqual(imprint.read(path), md)
 
 
 class XmlTests(Base):
@@ -4685,16 +4876,16 @@ class VorbisCommentTests(unittest.TestCase):
             b"TITLE=Tone", b"DATE=2026", b"COPYRIGHT=Ours", b"ORGANIZATION=Reef Lab",
             b"LICENSE=https://example.org/license"])
 
-    def test_a_named_comment_wins_over_the_same_key_in_ours(self):
+    def test_what_an_earlier_version_stored_reads_as_it_did(self):
         both = [b"DATE=2026", b"COPYRIGHT=Theirs", b"ORGANIZATION=Reef Lab",
                 b"IMPRINT=@prefix dc = http://purl.org/dc/elements/1.1/\n"
                 b"dc:date = 2026\ndc:date = 2027\ndc:rights = Ours\ndc:publisher = Other"]
         md = vorbiscomment.read_comments(both)
         self.assertEqual(md.get("dc:date"), ["2026", "2027"])
-        self.assertEqual(md.get("dc:rights"), ["Theirs"])
+        self.assertEqual(md.get("dc:rights"), ["Ours"])
         self.assertEqual(md.get("dc:publisher"), ["Reef Lab", "Other"])
         self.assertEqual(vorbiscomment.updated(both, md), [
-            b"DATE=2026", b"COPYRIGHT=Theirs", b"ORGANIZATION=Reef Lab", b"DATE=2027",
+            b"DATE=2026", b"COPYRIGHT=Ours", b"ORGANIZATION=Reef Lab", b"DATE=2027",
             b"ORGANIZATION=Other"])
 
     def test_no_comment_of_ours_without_other_keys(self):

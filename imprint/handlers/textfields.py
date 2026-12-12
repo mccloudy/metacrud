@@ -37,12 +37,27 @@ HTML and XHTML (HtmlFields), inside the 'head' element the page has:
     dc:subject      <meta name="keywords">, parted by commas
 
 A page with no 'head' start tag has no fields: everything is in the block.
+
+Markdown and MDX (FrontMatterFields), in the front matter a file begins
+with, YAML between '---' lines or TOML between '+++' lines:
+
+    dc:title        title
+    dc:creator      author, else authors
+    dc:description  description
+    dc:subject      keywords, else tags
+    dc:date         date
+
+Front matter is never created, and only its simplest shapes are read: a
+value on the key's own line (plain or quoted), a list in brackets on that
+line, and in YAML a list of '- ' lines under the key.  A key whose value
+is in any other shape is left alone and the entry stays in the block.
 """
 from __future__ import annotations
 
 import html
+import json
 import re
-from typing import Dict, List, NamedTuple, Optional, Tuple
+from typing import Dict, List, NamedTuple, Optional, Tuple, Union
 
 from ..model import Entry, Metadata, SINGLE_VALUED
 from .nativetags import Tags, clean
@@ -80,15 +95,19 @@ class Fields:
 
 def merged(block: Metadata, tags: Tags) -> Metadata:
     """The entries of a file: those its own fields hold, then the block's.
-    An entry of the block that repeats a field (a file written before the
-    field was used) is left out: the same value, or any value of a key
-    that holds one."""
+
+    A key in both is one a version before the fields were used wrote in
+    the block, beside a field it did not know.  What that version stored
+    still reads as it did: for a key that holds one value the block's is
+    the value, and a value both have is read once.
+    """
     md = Metadata()
     md.prefixes = dict(block.prefixes)
-    md.entries = [Entry(None, key, value) for key, values in tags.items() for value in values]
+    for key, values in tags.items():
+        if not (key in SINGLE_VALUED and block.get(key)):
+            md.entries.extend(Entry(None, key, value) for value in values)
     for entry in block.entries:
-        held = tags.get(entry.key, []) if entry.scope is None else []
-        if entry.value not in held and not (entry.key in SINGLE_VALUED and held):
+        if entry.scope is not None or entry.value not in tags.get(entry.key, []):
             md.entries.append(entry)
     return md
 
@@ -285,3 +304,269 @@ class HtmlFields(Fields):
         earlier = [element.end for other in self.ORDER[:self.ORDER.index(key)]
                    for element in found[other]]
         return max(earlier) if earlier else begins
+
+
+class _Item(NamedTuple):
+    """A key of the front matter: its name, where its lines are, its
+    values (None when they are in a shape not understood), whether it is
+    written as a list, what each line of a list under it begins with, and
+    whether its one value is written without quotes."""
+    name: str
+    start: int
+    end: int
+    values: Optional[List[str]]
+    listed: bool = False
+    lead: str = ""
+    bare: bool = False
+
+
+_DOUBLE_QUOTED = r'"(?:[^"\\]|\\.)*"'
+_SINGLE_QUOTED = r"'[^']*'"
+_LIST_TOKEN = re.compile("%s|%s|[,\\[\\]{}\"']" % (_DOUBLE_QUOTED, _SINGLE_QUOTED))
+_PLAIN = re.compile(r"[A-Za-z](?:[A-Za-z0-9 _.()/+-]*[A-Za-z0-9.)])?$")
+_NOT_TEXT = ("true", "false", "yes", "no", "on", "off", "null")
+_DATE = re.compile(r"\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})?)?$")
+_BARE = re.compile(r"[0-9A-Za-z:.+-]+$")
+_LIST_LINE = re.compile(r"([ \t]*-[ \t]+)(.*)$")
+
+
+def _double_quoted(raw: str) -> Optional[str]:
+    """The text of a double-quoted value written as JSON writes one, or None."""
+    try:
+        value = json.loads(raw)
+    except ValueError:
+        return None
+    return value if isinstance(value, str) else None
+
+
+def _single_quoted(raw: str, doubled: Optional[str]) -> Optional[str]:
+    """The text of a single-quoted value, in which `doubled` (if the
+    syntax has that) stands for one quote; None when it does not end where
+    the line does."""
+    inner = raw[1:-1]
+    if len(raw) < 2 or not raw.endswith("'") or "'" in (
+            inner.replace(doubled, "") if doubled else inner):
+        return None
+    return inner.replace(doubled, "'") if doubled else inner
+
+
+def _parts(inner: str) -> Optional[List[str]]:
+    """The items of a bracketed list, parted at the commas outside quotes;
+    None when the list holds another list or a quote that does not end."""
+    parts, at = [], 0
+    for found in _LIST_TOKEN.finditer(inner):
+        if found.group() == ",":
+            parts.append(inner[at:found.start()])
+            at = found.end()
+        elif len(found.group()) == 1:
+            return None
+    parts.append(inner[at:])
+    return [part.strip() for part in parts if part.strip()] if inner.strip() else []
+
+
+class _Yaml:
+    """Front matter in YAML."""
+
+    key = re.compile(r"([A-Za-z_][\w-]*)[ \t]*:(?:[ \t]+(.*))?$")
+    lists_below = True
+
+    def scalar(self, raw: str) -> Optional[str]:
+        """The text of a value on one line, or None when it is not plain
+        text or a quoted string."""
+        raw = raw.strip()
+        if raw.startswith('"'):
+            return _double_quoted(raw)
+        if raw.startswith("'"):
+            return _single_quoted(raw, "''")
+        if not raw or raw[0] in "[{&*!|>%@`#" or ": " in raw or " #" in raw or raw.endswith(":"):
+            return None
+        return raw
+
+    def text(self, value: str, date: bool, was_bare: bool) -> str:
+        """A value as it is written: plain when that reads back as the
+        same text and the value before it was not quoted, else quoted."""
+        plain = _DATE.match(value) if date else (
+            _PLAIN.match(value) and value.lower() not in _NOT_TEXT)
+        return value if plain and was_bare else json.dumps(value, ensure_ascii=False)
+
+    def line(self, name: str, value: str) -> str:
+        return "%s: %s" % (name, value)
+
+    def table_starts(self, line: str) -> bool:
+        return False
+
+
+class _Toml:
+    """Front matter in TOML."""
+
+    key = re.compile(r"([A-Za-z_][\w-]*)[ \t]*=[ \t]*(.*)$")
+    lists_below = False
+
+    def scalar(self, raw: str) -> Optional[str]:
+        """The text of a value on one line: a string, or a date, number or
+        word written bare; None for anything else."""
+        raw = raw.strip()
+        if raw.startswith('"'):
+            return _double_quoted(raw)
+        if raw.startswith("'"):
+            return _single_quoted(raw, None)
+        return raw if _BARE.match(raw) else None
+
+    def text(self, value: str, date: bool, was_bare: bool) -> str:
+        """A value as it is written: a string, or a date left bare when
+        the one before it was."""
+        if date and was_bare and _DATE.match(value):
+            return value
+        return json.dumps(value, ensure_ascii=False)
+
+    def line(self, name: str, value: str) -> str:
+        return "%s = %s" % (name, value)
+
+    def table_starts(self, line: str) -> bool:
+        return line.startswith("[")
+
+
+_Syntax = Union[_Yaml, _Toml]
+_SYNTAXES: Dict[str, _Syntax] = {"---": _Yaml(), "+++": _Toml()}
+
+
+class FrontMatterFields(Fields):
+    """The usual keys of the front matter a Markdown file begins with."""
+
+    NAMES = {
+        "dc:title": ("title",), "dc:creator": ("author", "authors"),
+        "dc:description": ("description",), "dc:subject": ("keywords", "tags"),
+        "dc:date": ("date",),
+    }
+    SEVERAL = ("dc:creator", "dc:subject")
+    ALWAYS_LISTED = ("dc:subject",)
+
+    # -- finding ------------------------------------------------------------
+    def _matter(self, text: str) -> Optional[Tuple[str, int, int]]:
+        """The fence of the front matter and where its lines begin and end,
+        or None for a text that does not begin with any."""
+        first = text.split("\n", 1)[0]
+        fence = first.rstrip()
+        if fence not in _SYNTAXES or "\n" not in text:
+            return None
+        closers = (fence, "...") if fence == "---" else (fence,)
+        at = len(first) + 1
+        for line in text[at:].splitlines(keepends=True):
+            if line.rstrip() in closers:
+                return fence, len(first) + 1, at
+            at += len(line)
+        return None
+
+    def _items(self, text: str) -> Optional[Tuple[_Syntax, Dict[str, _Item], int, int]]:
+        """The syntax of the front matter, its keys by name (the first of
+        a name), where a new key goes and where the front matter ends."""
+        matter = self._matter(text)
+        if matter is None:
+            return None
+        syntax = _SYNTAXES[matter[0]]
+        lines = text[matter[1]:matter[2]].splitlines(keepends=True)
+        starts = [matter[1]]
+        for line in lines:
+            starts.append(starts[-1] + len(line))
+        items: Dict[str, _Item] = {}
+        index, place = 0, matter[2]
+        while index < len(lines):
+            if syntax.table_starts(lines[index]):
+                while index and not lines[index - 1].strip():
+                    index -= 1
+                place = starts[index]
+                break
+            found = syntax.key.match(lines[index].rstrip("\r\n"))
+            after = index + 1
+            if found:
+                item, after = self._item(syntax, found, lines, index)
+                items.setdefault(found.group(1), item._replace(start=starts[index],
+                                                               end=starts[after]))
+            index = after
+        return syntax, items, place, matter[2]
+
+    def _item(self, syntax: _Syntax, found: "re.Match[str]", lines: List[str],
+              index: int) -> Tuple[_Item, int]:
+        """The key that begins on a line, and the line after its last."""
+        name, raw = found.group(1), (found.group(2) or "").strip()
+        after = index + 1
+        if raw.startswith("["):
+            parts = _parts(raw[1:-1]) if raw.endswith("]") else None
+            values = None if parts is None else [syntax.scalar(part) for part in parts]
+            return _Item(name, 0, 0, None if values is None or None in values else values,
+                         listed=True), after
+        if raw:
+            value = syntax.scalar(raw)
+            return _Item(name, 0, 0, None if value is None else [value],
+                         bare=raw[0] not in "\"'"), after
+        below = []
+        while syntax.lists_below and after < len(lines) and _LIST_LINE.match(lines[after]):
+            below.append(_LIST_LINE.match(lines[after].rstrip("\r\n")))
+            after += 1
+        if not below:
+            nested = after < len(lines) and lines[after][:1] in (" ", "\t")
+            return _Item(name, 0, 0, None if nested or not syntax.lists_below else []), after
+        values = [syntax.scalar(line.group(2)) for line in below]
+        return _Item(name, 0, 0, None if None in values else values, listed=True,
+                     lead=below[0].group(1)), after
+
+    def _held(self, items: Dict[str, _Item], key: str) -> Optional[_Item]:
+        """The front matter's key that holds one of ours, if it has one."""
+        for name in self.NAMES[key]:
+            if name in items:
+                return items[name]
+        return None
+
+    def _understood(self, key: str, item: _Item) -> bool:
+        """Whether a key's value is in a shape that is ours to read and write."""
+        return item.values is not None and (key in self.SEVERAL or len(item.values) <= 1)
+
+    def read(self, text: str) -> Tags:
+        """The values the front matter holds, by key."""
+        found = self._items(text)
+        tags: Tags = {}
+        for key in self.NAMES if found else ():
+            item = self._held(found[1], key)
+            if item is not None and self._understood(key, item) and item.values \
+                    and clean(item.values) == item.values:
+                tags[key] = item.values
+        return tags
+
+    # -- writing ------------------------------------------------------------
+    def _lines(self, syntax: _Syntax, key: str, values: List[str], item: Optional[_Item],
+               newline: str) -> str:
+        """The lines of a key holding these values, written as the key was."""
+        name = item.name if item else self.NAMES[key][0]
+        bare = item.bare if item and item.values and not item.listed else True
+        texts = [syntax.text(value, key == "dc:date", bare) for value in values]
+        listed = len(values) > 1 or (item.listed if item else key in self.ALWAYS_LISTED)
+        if not listed:
+            return syntax.line(name, texts[0]) + newline
+        if item is not None and item.lead:
+            return syntax.line(name, "").rstrip() + newline + "".join(
+                item.lead + text + newline for text in texts)
+        return syntax.line(name, "[%s]" % ", ".join(texts)) + newline
+
+    def apply(self, text: str, md: Metadata, newline: str) -> Tuple[str, List[str]]:
+        """The text with its front matter holding md's values, and the
+        keys now kept there."""
+        kept = []
+        for key in self.NAMES:
+            found = self._items(text)
+            if found is None:
+                return text, []
+            syntax, items, place, _ = found
+            item = self._held(items, key)
+            if item is not None and not self._understood(key, item):
+                continue
+            wanted = md.get(key)
+            if len(wanted) > 1 and key not in self.SEVERAL:
+                wanted = []
+            if wanted:
+                kept.append(key)
+            if wanted == (item.values if item else []):
+                continue
+            new = self._lines(syntax, key, wanted, item, newline) if wanted else ""
+            start, end = (item.start, item.end) if item else (place, place)
+            text = text[:start] + new + text[end:]
+        return text, kept
