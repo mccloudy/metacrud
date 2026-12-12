@@ -81,7 +81,7 @@ is stored as typed with a note (`dc:creater is not a dc term; did you mean
 dc:creator?`), and an unknown prefix is refused with the nearest known one.
 
 `set`, `add`, `delete`, `clear`, `column`, `prefix`, `apply` and `copy` accept `--backup`
-to keep the original as `FILE.bak`, and `--force` (or `-f`) to remove even what the
+to keep the original as `FILE.bak`, and `--force` to remove even what the
 format says a file must have (the identifier, title or language of an EPUB
 book), which is otherwise refused; in Python, `imprint.write(path, metadata,
 force=True)`, and `imprint.objections(path, metadata)` says beforehand what
