@@ -920,7 +920,7 @@ uses that place, so other programs see it too.
 | Kind of file | Where it is kept |
 |---|---|
 | Photos and images (`.jpg`, `.png`, `.gif`, `.webp`, `.tif`, `.svg`) | An XMP packet, the standard used by cameras and photo software |
-| Sound and video (`.mp3`, `.wav`, `.avi`) | An XMP packet; players show their own tags, not this |
+| Sound and video (`.mp3`, `.mp4`, `.m4a`, `.wav`, `.avi`) | An XMP packet; players show their own tags, not this |
 | FLAC and Ogg sound (`.flac`, `.ogg`, `.opus`) | Its tags: the title, creators and description as `TITLE`, `ARTIST` and `DESCRIPTION`, which players show, everything else in one tag named `IMPRINT` |
 | PDF | The document's XMP metadata, with title, author, subject and keywords also in the PDF's own fields |
 | Word, Excel, PowerPoint | The document properties, as shown under File > Info |
