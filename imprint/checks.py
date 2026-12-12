@@ -20,6 +20,7 @@
     error    a unit or quantity kind that is not a term at all
     error    a described column the header row does not have
     error    a template field that is not set
+    error    in a file that keeps its metadata as XMP, a value XMP does not allow
     warning  a key that is not a term of its vocabulary
     warning  a value that is not on its key's list
 
@@ -35,8 +36,9 @@ from .columns import COLUMN_SCOPE, column_names, describe_columns, is_table
 from .config import Config, load_config
 from .keys import closest_name, suggest_key
 from .model import Entry, Metadata, Scope, format_key, format_scope
-from .registry import read
+from .registry import handler_for, read
 from .template import Template, load_templates
+from .xmp import misfits
 from .values import KIND_KEY, UNIT_KEY, ValueChoice, term_prefix, unit_fits_kind, value_choices
 from .vocabulary import key_vocabularies
 
@@ -99,23 +101,27 @@ def check(path: str, templates: Sequence[str] = (), include_default: bool = True
     if include_default or templates:
         template = load_templates(templates, config, include_default)
     header = column_names(path) if is_table(path) else None
-    return find_problems(md, template, header, config)
+    return find_problems(md, template, header, config, handler_for(path).form_kind)
 
 
 def find_problems(md: Metadata, template: Optional[Template] = None,
                   header: Optional[Sequence[str]] = None,
-                  config: Optional[Config] = None) -> List[Finding]:
+                  config: Optional[Config] = None,
+                  form_kind: str = "") -> List[Finding]:
     """What looks like a slip in some metadata; an empty list when nothing does.
 
     `template` gives the fields that are expected to be set, and `header` the
     column headings of a table; without one or the other, that is not
     checked.  `config` is the configuration whose vocabularies are used;
-    without it the current folder's is read.
+    without it the current folder's is read.  `form_kind` is "xmp" for
+    metadata kept as XMP, whose values are held to what XMP allows.
     """
     config = config or load_config()
     findings = _unknown_keys(md, config)
     findings.extend(_off_list_values(md, config))
     findings.extend(_unit_kind_mismatches(md, config))
+    if form_kind == "xmp":
+        findings.extend(_xmp_misfits(md))
     if header is not None:
         findings.extend(_columns_not_in_header(md, header))
     if template is not None:
@@ -193,6 +199,12 @@ def _kinds_not_measured(unit: str, kinds: List[str], config: Config) -> List[str
     if any(fits for _, fits in verdicts):
         return []
     return [kind for kind, fits in verdicts if fits is False]
+
+
+def _xmp_misfits(md: Metadata) -> List[Finding]:
+    """Values that XMP's definition of their property does not allow."""
+    return [Finding(ERROR, None, misfit.key, misfit.message, misfit.value)
+            for misfit in misfits(md)]
 
 
 def _columns_not_in_header(md: Metadata, header: Sequence[str]) -> List[Finding]:

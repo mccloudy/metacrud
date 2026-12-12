@@ -859,9 +859,9 @@ def _add_form_options(sp) -> None:
 
 
 def _add_force_option(sp) -> None:
-    """Add the option that lets a write take away what a format requires."""
+    """Add the option that lets a write go against what a format requires."""
     sp.add_argument("--force", action="store_true",
-                    help="remove even what the format says a file must have")
+                    help="write even what the file's format does not allow")
 
 
 def _add_compact_options(sp) -> None:

@@ -66,7 +66,7 @@ import io
 import operator
 import re
 import xml.etree.ElementTree as ET
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, NamedTuple, Optional, Tuple
 
 from .model import (
     Metadata, Entry, ImprintError, FM_NS, FM_PREFIX, LEGACY_NS, KNOWN_PREFIXES, STORED_FORMS,
@@ -92,6 +92,17 @@ BAG = {
     "dc:subject", "dc:contributor", "dc:publisher", "dc:language", "dc:relation",
     "dc:type", "xmpRights:Owner",
 }
+# What the XMP specification says these properties hold: a date in one
+# of its forms (a year, a month, a day, or a day and time), and one value.
+DATES = {"dc:date", "xmp:CreateDate", "xmp:ModifyDate", "xmp:MetadataDate"}
+ONE_VALUE = {
+    "dc:identifier", "dc:format", "dc:source", "dc:coverage",
+    "xmp:CreateDate", "xmp:ModifyDate", "xmp:MetadataDate",
+}
+_DATE = re.compile(
+    r"\d{4}(-\d{2}(-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?)?)?$")
+NOT_A_DATE = "%r is not an XMP date"
+SEVERAL = "XMP holds one value here"
 SCOPED_KEY = "%s:scoped" % FM_PREFIX
 PREFIXES_KEY = "%s:prefixes" % FM_PREFIX
 # The properties of imprint's own that are lists of text lines.
@@ -115,6 +126,36 @@ UNKNOWN_FORM = "unknown XMP form %r"
 # In a standard packet: the digest of the extended part that belongs to it.
 EXTENDED_TAG = "{%s}HasExtendedXMP" % NOTE_NS
 _DIGEST_PLACEHOLDER = "0" * 32
+
+
+class Misfit(NamedTuple):
+    """A value XMP's definition of its property does not allow.  `value`
+    is empty when it is the number of values that is wrong."""
+    key: str
+    value: str
+    message: str
+
+    def sentence(self) -> str:
+        """The misfit as a refusal or a note words it."""
+        return "%s: %s" % (self.key, self.message)
+
+
+def misfits(md: Metadata) -> List[Misfit]:
+    """The whole-file values of md that a packet could hold only against
+    the XMP specification: a date in no form it allows, several values of
+    a property it gives one."""
+    found = []
+    counted: Dict[str, int] = {}
+    for entry in md.entries:
+        if entry.scope is not None:
+            continue
+        counted[entry.key] = counted.get(entry.key, 0) + 1
+        if entry.key in DATES and not _DATE.match(entry.value):
+            found.append(Misfit(entry.key, entry.value, NOT_A_DATE % entry.value))
+    for key, count in counted.items():
+        if key in ONE_VALUE and count > 1:
+            found.append(Misfit(key, "", SEVERAL))
+    return found
 
 
 def _q(ns: str, local: str) -> str:
