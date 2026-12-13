@@ -1104,8 +1104,8 @@ def stored_text(path):
 
 class FormerBareKeyTests(Base):
     """A key typed without a prefix used to be stored in imprint's own
-    namespace.  Such files, written by version 1.2.0 as it was then, must
-    keep working."""
+    namespace.  Such files, written by an earlier build, must keep
+    working."""
 
     OLD, NEW = b"imprint:project", b"local:project"
     FILES = ["former_sample.csv", "former_sample.md", "former_sample.py", "former_sample.xml",
@@ -11984,6 +11984,27 @@ class GuideTests(Base):
 
 # The characters bash splits words at unless a user has changed them.
 BASH_WORD_BREAKS = " \t\n\"'><=;|&(:"
+
+
+# PEP 440's pattern for a canonical public version (its appendix B).
+CANONICAL_VERSION = re.compile(
+    r"^([1-9][0-9]*!)?(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*))*((a|b|rc)(0|[1-9][0-9]*))?"
+    r"(\.post(0|[1-9][0-9]*))?(\.dev(0|[1-9][0-9]*))?$")
+
+
+class VersionTests(unittest.TestCase):
+    """The program's version number, which is not the stored format's."""
+
+    def test_the_version_is_canonical_and_before_the_first_release(self):
+        self.assertRegex(imprint.__version__, CANONICAL_VERSION)
+        self.assertEqual(imprint.__version__.split(".")[0], "0")
+
+    def test_the_version_option_prints_it(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as raised:
+            cli(["--version"])
+        self.assertEqual(raised.exception.code, 0)
+        self.assertEqual(out.getvalue(), "imprint %s\n" % imprint.__version__)
 
 
 class ManualPageTests(Base):
