@@ -35,8 +35,10 @@ forms, and both are always read:
             value that names a term (unit:M) is that text.
     rdf     For RDF readers.  A scoped key is a statement about one part of
             the file, stored as `nested` lays down: a column is a structure
-            in the rdf:Seq of csvw:column inside csvw:tableSchema, any other
-            part a structure in the rdf:Bag of imprint:part.  A value that
+            in the rdf:Seq of csvw:column inside csvw:tableSchema, a sheet
+            a structure in the rdf:Bag of csvw:table with a table schema
+            of its own, any other part a structure in the rdf:Bag of
+            imprint:part.  A value that
             names a term is a link to it (rdf:resource), on a part and on the
             file itself.
 
@@ -70,11 +72,13 @@ from typing import Dict, List, NamedTuple, Optional, Tuple
 
 from .model import (
     Metadata, Entry, ImprintError, FM_NS, FM_PREFIX, LEGACY_NS, KNOWN_PREFIXES, STORED_FORMS,
+    Scope,
     format_line, parse_line, parse_key,
 )
 from .nested import (
-    CSVW_NS, CSVW_PREFIX, COLUMNS, PARTS, PART_NS, TABLE_SCHEMA,
-    Part, address_of, nests, part_from, parts_of, value_of,
+    COLUMN, CSVW_NS, CSVW_PREFIX, COLUMNS, PARTS, PART_NS, RDFS_NS, RDFS_PREFIX, SHEET,
+    TABLE_SCHEMA, TABLES, Part, about_a_sheet, address_of, nests, part_from, part_tree,
+    value_of,
 )
 
 RDF_NS = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
@@ -113,6 +117,7 @@ PLAIN, RDF = FORMS = STORED_FORMS["xmp"]
 _SCHEMA_TAG = "{%s}%s" % (CSVW_NS, TABLE_SCHEMA.split(":")[1])
 _COLUMNS_TAG = "{%s}%s" % (CSVW_NS, COLUMNS.split(":")[1])
 _PARTS_TAG = "{%s}%s" % (PART_NS, PARTS.split(":")[1])
+_TABLES_TAG = "{%s}%s" % (CSVW_NS, TABLES.split(":")[1])
 _SCOPED_TAGS = ("{%s}scoped" % FM_NS, "{%s}scoped" % LEGACY_NS)
 _PREFIXES_TAG = "{%s}prefixes" % FM_NS
 _PREFIX_LINE = "%s = %s"
@@ -430,44 +435,63 @@ class Packet:
                         self.nsmap.setdefault(prefix.strip(), address.strip())
 
     def _parts_in(self, el: ET.Element) -> Optional[List[Part]]:
-        """The parts a property describes, when it is the table schema or
-        the list of parts in the shape imprint writes; None for any other
-        property, and for those two in another shape."""
+        """The parts a property describes, when it is the table schema,
+        the tables or the list of parts in the shape imprint writes; None
+        for any other property, and for those three in another shape."""
         if el.tag == _SCHEMA_TAG:
-            fields = _structure(el)
-            if fields is None or [tag for tag, _ in fields] != [_COLUMNS_TAG]:
-                return None
-            return self._described(fields[0][1], column=True)
+            return self._columns_in(el, None)
+        if el.tag == _TABLES_TAG:
+            return self._described(el, SHEET, None)
         if el.tag == _PARTS_TAG:
-            return self._described(el, column=False)
+            return self._described(el, None, None)
         return None
 
-    def _described(self, holder: object, column: bool) -> Optional[List[Part]]:
+    def _columns_in(self, schema: object, outer: Scope) -> Optional[List[Part]]:
+        """The columns a table schema describes, None when it is not one in
+        the shape imprint writes."""
+        fields = None if isinstance(schema, str) else _structure(schema)
+        if fields is None or [tag for tag, _ in fields] != [_COLUMNS_TAG]:
+            return None
+        return self._described(fields[0][1], COLUMN, outer)
+
+    def _described(self, holder: object, kind: Optional[str],
+                   outer: Scope) -> Optional[List[Part]]:
         """The parts described by the structures in a property's array."""
         items = _array_items(holder)
         if items is None:
             return None
         parts = []
         for item in items:
-            part = self._part(item, column)
+            part = self._part(item, kind, outer)
             if part is None:
                 return None
             parts.append(part)
         return parts
 
-    def _part(self, item: ET.Element, column: bool) -> Optional[Part]:
-        """The part one structure describes."""
+    def _part(self, item: ET.Element, kind: Optional[str], outer: Scope) -> Optional[Part]:
+        """The part one structure describes, a sheet with its columns."""
         fields = _structure(item)
         if fields is None:
             return None
+        schemas = [field for tag, field in fields if kind == SHEET and tag == _SCHEMA_TAG]
         found: Dict[str, List[str]] = {}
         for tag, field in fields:
+            if kind == SHEET and tag == _SCHEMA_TAG:
+                continue
             key = self._key_for(tag)
             values = self._field_values(field)
             if key is None or values is None:
                 return None
             found.setdefault(key, []).extend(values)
-        return part_from(found, column)
+        part = part_from(found, kind, outer)
+        if part is None or len(schemas) > 1:
+            return None
+        for schema in schemas:
+            columns = self._columns_in(schema, part.scope)
+            if columns is None:
+                return None
+            part.inner.extend(columns)
+        return part
 
     def _field_values(self, field: object) -> Optional[List[str]]:
         """The values of one field of a structure: text, a link, or an
@@ -527,7 +551,7 @@ class Packet:
                     continue
                 parts = self._parts_in(el)
                 if parts is not None:
-                    md.entries.extend(entry for part in parts for entry in part.entries())
+                    md.entries.extend(entry for part in parts for entry in part.described())
                     continue
                 values = self._values_of(el)
                 if values is None:
@@ -588,25 +612,32 @@ class Packet:
         return any(el.tag == tag for d in self.descriptions() for el in d)
 
     def _add_parts(self, target: ET.Element, parts: List[Part]) -> None:
-        """Describe the parts: columns in the table schema, the others in
-        the list of parts."""
+        """Describe the parts: columns in the table schema, sheets as
+        tables, the others in the list of parts."""
         columns = [part for part in parts if part.is_column]
-        others = [part for part in parts if not part.is_column]
-        if (columns and self._has_other_parts(_SCHEMA_TAG)) or (
-                others and self._has_other_parts(_PARTS_TAG)):
-            raise ImprintError(NOT_OUR_PARTS)
-        if columns:
-            schema = ET.SubElement(target, _SCHEMA_TAG)
-            schema.set(_PARSE_TYPE, "Resource")
-            array = ET.SubElement(ET.SubElement(schema, _COLUMNS_TAG), _q(RDF_NS, "Seq"))
-            for part in columns:
-                self._add_part(array, part)
-        if others:
-            array = ET.SubElement(ET.SubElement(target, _PARTS_TAG), _q(RDF_NS, "Bag"))
-            for part in others:
-                self._add_part(array, part)
+        tables = [part for part in parts if part.is_table]
+        others = [part for part in parts if not (part.is_column or part.is_table)]
+        for chosen, tag in ((columns, _SCHEMA_TAG), (tables, _TABLES_TAG), (others, _PARTS_TAG)):
+            if chosen and self._has_other_parts(tag):
+                raise ImprintError(NOT_OUR_PARTS)
+        self._add_schema(target, columns)
+        for chosen, tag in ((tables, _TABLES_TAG), (others, _PARTS_TAG)):
+            if chosen:
+                array = ET.SubElement(ET.SubElement(target, tag), _q(RDF_NS, "Bag"))
+                for part in chosen:
+                    self._add_schema(self._add_part(array, part), part.columns)
 
-    def _add_part(self, array: ET.Element, part: Part) -> None:
+    def _add_schema(self, target: ET.Element, columns: List[Part]) -> None:
+        """Describe the columns of the file, or of a sheet, in a table schema."""
+        if not columns:
+            return
+        schema = ET.SubElement(target, _SCHEMA_TAG)
+        schema.set(_PARSE_TYPE, "Resource")
+        array = ET.SubElement(ET.SubElement(schema, _COLUMNS_TAG), _q(RDF_NS, "Seq"))
+        for part in columns:
+            self._add_part(array, part)
+
+    def _add_part(self, array: ET.Element, part: Part) -> ET.Element:
         """One part as a structure: what names it, then what is said of it."""
         item = ET.SubElement(array, _ITEM)
         item.set(_PARSE_TYPE, "Resource")
@@ -620,6 +651,7 @@ class Packet:
             bag = ET.SubElement(field, _q(RDF_NS, "Bag"))
             for value in values:
                 self._set_value(ET.SubElement(bag, _ITEM), value, True)
+        return item
 
     def _field(self, item: ET.Element, key: str) -> ET.Element:
         prefix, local = key.split(":", 1)
@@ -643,14 +675,16 @@ class Packet:
             raise ImprintError(UNKNOWN_FORM % form)
         prefixes = md.used_prefixes()
         nesting = [e for e in md.entries if form == RDF and nests(e)]
-        parts = parts_of(nesting)
+        parts = part_tree(nesting)
         scoped = [e for e in md.entries if e.scope is not None and e not in nesting]
-        if any(part.is_column for part in parts):
+        if any(part.is_column or part.is_table for part in parts):
             prefixes.setdefault(CSVW_PREFIX, CSVW_NS)
+        if any(part.is_table for part in parts):
+            prefixes.setdefault(RDFS_PREFIX, RDFS_NS)
         listed = _carried_by_no_name(prefixes, md.entries, nesting)
         # Declared last: a reader drops this prefix again when no key uses it,
         # and a file written twice must come out the same.
-        if scoped or listed or any(not part.is_column for part in parts):
+        if scoped or listed or any(not (part.is_column or part.is_table) for part in parts):
             prefixes.pop(FM_PREFIX, None)
             prefixes[FM_PREFIX] = FM_NS
         self._remove_parts()
@@ -752,6 +786,8 @@ def _carried_by_no_name(prefixes: Dict[str, str], entries: List[Entry],
     named = {e.key.split(":", 1)[0] for e in entries if e.scope is None or e in nesting}
     if nesting:
         named.add(CSVW_PREFIX)
+    if any(about_a_sheet(e) for e in nesting):
+        named.add(RDFS_PREFIX)
     used = {e.value.split(":", 1)[0] for e in entries}
     used.update(e.key.split(":", 1)[0] for e in entries
                 if e.scope is not None and e not in nesting)

@@ -140,7 +140,8 @@ Most formats fit one of three cases:
   example. Set `form_kind = "xmp"` on the handler. Scoped keys need nothing
   more from it: `xmp.py` stores them in the form `Metadata.form` names, as
   lines (`imprint:scoped`, with `imprint:prefixes`) or as nested structures
-  (`csvw:tableSchema` for columns, `imprint:part` for other parts), as
+  (`csvw:tableSchema` for columns, `csvw:table` for sheets, `imprint:part` for
+  other parts), as
   `nested.py` lays down.
 - **Text with comments.** Add the extension to a row of `LINE_FAMILIES`,
   `BLOCK_FAMILIES` or `CONTINUED_FAMILIES` (a marker and indented lines

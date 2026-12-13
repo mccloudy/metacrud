@@ -49,10 +49,10 @@ from __future__ import annotations
 
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
-from ..model import (Entry, ImprintError, FM_NS, FM_PREFIX, LOCAL_NS, LOCAL_PREFIX,
+from ..model import (Entry, ImprintError, FM_NS, FM_PREFIX, LOCAL_NS, LOCAL_PREFIX, Scope,
                      STORED_FORMS, format_key, format_line, parse_key, parse_line)
-from ..nested import (CSVW_NS, CSVW_PREFIX, COLUMNS, PARTS, TABLE_SCHEMA, Part, address_of,
-                      nests, part_from, parts_of)
+from ..nested import (COLUMN, CSVW_NS, CSVW_PREFIX, COLUMNS, PARTS, RDFS_NS, RDFS_PREFIX, SHEET,
+                      TABLE_SCHEMA, TABLES, Part, address_of, nests, part_from, part_tree)
 
 OURS = "imprint"
 # The forms, the usual one first.
@@ -159,22 +159,31 @@ class _LinkedWriter:
         self.keeps_local = False
 
     def member(self, entries: List[Entry]) -> Dict[str, Any]:
-        parts = parts_of(entry for entry in entries if nests(entry))
+        parts = part_tree(entry for entry in entries if nests(entry))
         lines = [format_line(entry) for entry in entries
                  if entry.scope is not None and not nests(entry)]
-        columns = [self._description(part) for part in parts if part.is_column]
-        others = [self._description(part) for part in parts if not part.is_column]
+        columns = [part for part in parts if part.is_column]
+        tables = [self._description(part) for part in parts if part.is_table]
+        others = [self._description(part) for part in parts
+                  if not (part.is_column or part.is_table)]
         body = self._statements(entry for entry in entries if entry.scope is None)
         if columns:
-            self._place(body, TABLE_SCHEMA, {COLUMNS: {LIST: columns}})
+            self._place(body, TABLE_SCHEMA, self._schema(columns))
+        if tables:
+            self._place(body, TABLES, tables)
         if others:
             self._place(body, PARTS, others)
         if lines:
             self._place(body, SCOPED_LINES, lines)
         member: Dict[str, Any] = {
-            CONTEXT: self._context(bool(columns), bool(others or lines)), ID: ""}
+            CONTEXT: self._context(bool(columns or tables), bool(tables), bool(others or lines)),
+            ID: ""}
         member.update(body)
         return member
+
+    def _schema(self, columns: List[Part]) -> Dict[str, Any]:
+        """The table schema that describes some columns, in their order."""
+        return {COLUMNS: {LIST: [self._description(part) for part in columns]}}
 
     def _place(self, body: Dict[str, Any], name: str, value: Any) -> None:
         """Put a structure in the member under its own name."""
@@ -182,12 +191,14 @@ class _LinkedWriter:
             raise ImprintError("%s cannot be a key beside scoped keys in JSON-LD" % name)
         body[name] = value
 
-    def _context(self, columns: bool, ours: bool) -> Dict[str, Any]:
+    def _context(self, tabular: bool, tables: bool, ours: bool) -> Dict[str, Any]:
         prefixes = dict(self.prefixes)
         if self.bare and not self.keeps_local:
             prefixes.pop(LOCAL_PREFIX, None)
-        if columns:
+        if tabular:
             prefixes.setdefault(CSVW_PREFIX, CSVW_NS)
+        if tables:
+            prefixes.setdefault(RDFS_PREFIX, RDFS_NS)
         # Declared last: a reader drops this prefix again when no key uses
         # it, and a file written twice must come out the same.
         if ours and prefixes.get(FM_PREFIX, FM_NS) == FM_NS:
@@ -199,9 +210,12 @@ class _LinkedWriter:
         return context
 
     def _description(self, part: Part) -> Dict[str, Any]:
-        """A part's description: what names it, then what is said about it."""
+        """A part's description: what names it, then what is said about
+        it, then a sheet's columns."""
         description: Dict[str, Any] = dict(part.labels())
         description.update(self._statements(part.entries()))
+        if part.columns:
+            description[TABLE_SCHEMA] = self._schema(part.columns)
         return description
 
     def _statements(self, entries: Iterable[Entry]) -> Dict[str, Any]:
@@ -271,30 +285,39 @@ class _LinkedReader:
         if values is not None:
             return [Entry(None, self._key(name), text) for text in values]
         if name == TABLE_SCHEMA:
-            return self._described(_columns(value), column=True)
-        if name == PARTS:
-            return self._described(value if isinstance(value, list) else [value], column=False)
+            return self._described(_columns(value), COLUMN, None)
+        if name in (TABLES, PARTS):
+            return self._described(value if isinstance(value, list) else [value],
+                                   SHEET if name == TABLES else None, None)
         raise ImprintError(UNREADABLE)
 
-    def _described(self, descriptions: List[Any], column: bool) -> List[Entry]:
+    def _described(self, descriptions: List[Any], kind: Optional[str],
+                   outer: Scope) -> List[Entry]:
         entries: List[Entry] = []
         for description in descriptions:
-            entries.extend(self._part(description, column).entries())
+            entries.extend(self._part(description, kind, outer))
         return entries
 
-    def _part(self, description: Any, column: bool) -> Part:
+    def _part(self, description: Any, kind: Optional[str], outer: Scope) -> List[Entry]:
+        """The entries one part's description stands for, a sheet's with
+        those of its columns."""
         if not isinstance(description, dict):
             raise ImprintError(UNREADABLE)
         found: Dict[str, List[str]] = {}
         for name, value in description.items():
+            if kind == SHEET and name == TABLE_SCHEMA:
+                continue
             values = _values(value)
             if values is None:
                 raise ImprintError(UNREADABLE)
             found[self._key(name)] = values
-        part = part_from(found, column)
+        part = part_from(found, kind, outer)
         if part is None:
             raise ImprintError(UNREADABLE)
-        return part
+        if kind != SHEET or TABLE_SCHEMA not in description:
+            return part.entries()
+        return part.entries() + self._described(_columns(description[TABLE_SCHEMA]),
+                                                COLUMN, part.scope)
 
     def _key(self, name: str) -> str:
         """The key a member's name stands for; a bare name is a local key."""

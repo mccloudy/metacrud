@@ -586,9 +586,12 @@ in a key is not in the workbook.
 In the window the column views have a "Sheet" box beside "Short names" that
 chooses the sheet whose columns are shown.
 
-On export a sheet whose columns are described is a table of CSV on the Web's
-group of tables: `csvw:table`, named by `rdfs:label`, with its columns in
-its own `csvw:tableSchema`.
+As RDF, on export and in the RDF forms a file can store, a sheet is a table
+of CSV on the Web's group of tables: `csvw:table`, with its columns in its
+own `csvw:tableSchema`. CSV on the Web was written for CSV files and has no
+word for a workbook or a sheet, so this is imprint's use of it and not
+something it lays down; it also gives a table no property for a name, and
+the sheet's name is an `rdfs:label`.
 
 ## 8. Templates: the fields every file should have
 
@@ -1306,20 +1309,25 @@ csvw:tableSchema
   csvw:column            a sequence, one item for each column
     csvw:name            depth
     qudt:hasUnit         a link to http://qudt.org/vocab/unit/M
-imprint:part             one item for each other part
-  imprint:partType       sheet
-  imprint:partName       Summary
+csvw:table               one item for each sheet
+  rdfs:label             Summary
   local:reviewed         yes
+  csvw:tableSchema       the sheet's columns, as above
+imprint:part             one item for each other part
+  imprint:partType       page
+  imprint:partName       2
+  local:checked          yes
 ```
 
 Each part is a description of its own, which other software reads as it
 reads any XMP structure and an RDF tool as statements. Columns are in
-`csvw:tableSchema`, the term CSV on the Web has for them, and other parts in
-`imprint:part`. A value that names a term, or is a web address, is a link
-by its full address, on a part and on the file itself, so an RDF tool is
-given the unit and not the letters `unit:M`. A key about a part of a part,
-such as a column of a sheet, stays a line in `imprint:scoped` in this form
-too; `imprint export` writes it out in full.
+`csvw:tableSchema`, the term CSV on the Web has for them, sheets in
+`csvw:table`, each with its own columns, and other parts in `imprint:part`.
+A value that names a term, or is a web address, is a link by its full
+address, on a part and on the file itself, so an RDF tool is given the unit
+and not the letters `unit:M`. A key about any other part of a part stays a
+line in `imprint:scoped` in this form too; `imprint export` writes it out
+in full.
 
 Plain is the default because it can be read by eye and holds nothing other
 XMP software has not met: lists of text. Choose RDF when RDF tools read the
