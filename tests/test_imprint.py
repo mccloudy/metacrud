@@ -168,6 +168,12 @@ def ffmpeg_program():
     return importlib.import_module("imageio_ffmpeg").get_ffmpeg_exe()
 
 
+def unix_lines(output):
+    """A program's output with each Windows line end made a Unix one: a
+    program on Windows that writes text ends its lines with CR LF."""
+    return output.replace(b"\r\n", b"\n")
+
+
 def rb(path):
     with open(path, "rb") as fh:
         return fh.read()
@@ -881,9 +887,11 @@ class SourceAndMarkdownTests(Base):
         if not shutil.which("asciidoctor"):
             self.skipTest("asciidoctor not installed")
         path = self.copy("sample.adoc")
-        before = self._run(["asciidoctor", "-o", "-", path], self.dir)
+        # By its path: on Windows it is a script, and a bare name starts only an .exe.
+        asciidoctor = shutil.which("asciidoctor")
+        before = self._run([asciidoctor, "-o", "-", path], self.dir)
         self.fill(path, keep=FIELD_KEYS)
-        after = self._run(["asciidoctor", "-o", "-", path], self.dir)
+        after = self._run([asciidoctor, "-o", "-", path], self.dir)
         self.assertEqual((before.returncode, after.returncode, after.stderr), (0, 0, ""))
         stamp = re.compile(r"Last updated .*")
         self.assertEqual(stamp.sub("", after.stdout), stamp.sub("", before.stdout))
@@ -4055,7 +4063,9 @@ class LineFieldsTests(Base):
         self.run_cli("set", path, "dc:title=Reef survey", "dc:creator=Jane Doe",
                      "dc:creator=Bo Chen", "dc:description=About the reef", "dc:subject=reef",
                      "dc:subject=tide", "dc:date=2026-03-14", "local:x=1")
-        page = subprocess.run(["asciidoctor", "-o", "-", path], capture_output=True, text=True)
+        # By its path: on Windows it is a script, and a bare name starts only an .exe.
+        page = subprocess.run([shutil.which("asciidoctor"), "-o", "-", path],
+                              capture_output=True, text=True)
         self.assertEqual((page.returncode, page.stderr), (0, ""))
         for shown in ("<title>Reef survey</title>", '<meta name="description" content="About the reef">',
                       '<meta name="keywords" content="reef, tide">',
@@ -7026,9 +7036,10 @@ class OleOfficeTests(Base):
     def converted(self, path, target):
         """A file as LibreOffice saves it in another format."""
         out = os.path.join(self.dir, "converted")
+        profile = "-env:UserInstallation=" + pathlib.Path(self.dir, "profile").as_uri()
         result = subprocess.run(
-            ["soffice", "-env:UserInstallation=file://" + os.path.join(self.dir, "profile"),
-             "--headless", "--convert-to", target, "--outdir", out, path], capture_output=True)
+            ["soffice", profile, "--headless", "--convert-to", target, "--outdir", out, path],
+            capture_output=True, timeout=600)
         self.assertEqual(result.returncode, 0, result.stderr)
         made = os.listdir(out)
         self.assertEqual(len(made), 1, result.stderr)
@@ -7170,18 +7181,23 @@ class TarTests(Base):
             with self.subTest(file=name):
                 path = self.copy(name)
                 before = self.listed(path)
+                extracted = self.extracted(path, "before-" + name)
+                self.assertEqual(len(extracted), 2)
                 self.fill(path)
                 self.assertEqual(self.listed(path), before)
-                out = os.path.join(self.dir, "out-" + name)
-                os.mkdir(out)
-                result = subprocess.run(["tar", "-xf", path, "-C", out], capture_output=True)
-                self.assertEqual((result.returncode, result.stdout, result.stderr),
-                                 (0, b"", b""))
-                found = sorted(os.path.relpath(os.path.join(folder, each), out)
-                               for folder, _, files in os.walk(out) for each in files)
-                with tarfile.open(path, mode="r:") as archive:
-                    self.assertEqual(found, sorted(
-                        os.path.normpath(member.name) for member in archive.getmembers()))
+                self.assertEqual(self.extracted(path, "after-" + name), extracted)
+
+    def extracted(self, path, folder):
+        """The files tar takes out of an archive, as (name, content) pairs.
+        The names are compared with tar's own and not with tarfile's: from a
+        plain archive Windows' tar reads a name in the Windows code page."""
+        out = os.path.join(self.dir, folder)
+        os.mkdir(out)
+        result = subprocess.run(["tar", "-xf", path, "-C", out], capture_output=True)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"", b""))
+        return sorted((os.path.relpath(os.path.join(where, each), out),
+                       rb(os.path.join(where, each)))
+                      for where, _, files in os.walk(out) for each in files)
 
     def listed(self, path):
         result = subprocess.run(["tar", "-tvf", path], capture_output=True)
@@ -8514,11 +8530,13 @@ class NetcdfTests(Base):
         self.assertEqual((md.get("qudt:hasUnit", depth), md.get("dc:description", depth)),
                          (["unit:M"], ["Below datum"]))
         self.assertEqual(self.run_cli("set", path, "column[depth].qudt:hasUnit=unit:FT")[0], 0)
-        dataset = self.dataset(path)
-        self.assertEqual(dataset.variables["depth"].ncattrs(), ["units", "long_name"])
-        self.assertEqual((dataset.getncattr("column[depth].qudt:hasUnit"),
-                          dataset.getncattr("column[depth].dc:description")),
-                         ("unit:FT", "Below datum"))
+        import netCDF4
+        # Closed before the next write: Windows does not replace a file that is open.
+        with netCDF4.Dataset(path) as dataset:
+            self.assertEqual(dataset.variables["depth"].ncattrs(), ["units", "long_name"])
+            self.assertEqual((dataset.getncattr("column[depth].qudt:hasUnit"),
+                              dataset.getncattr("column[depth].dc:description")),
+                             ("unit:FT", "Below datum"))
         self.assertEqual(self.run_cli("clear", path)[0], 0)
         self.assertEqual(rb(path), rb(os.path.join(FIXTURES, "sample.nc")))
 
@@ -14646,9 +14664,10 @@ class IndependentParserTests(Base):
         self.fill(path)
         after = subprocess.run(["xmllint", "--c14n", path], capture_output=True)
         self.assertEqual((before.returncode, after.returncode, after.stderr), (0, 0, b""))
-        added = re.findall(rb"<\?imprint .*?\?>\n", after.stdout, flags=re.S)
+        added = re.findall(rb"<\?imprint .*?\?>\n", unix_lines(after.stdout), flags=re.S)
         self.assertEqual(len(added), 1)
-        self.assertEqual(after.stdout.replace(added[0], b""), before.stdout)
+        self.assertEqual(unix_lines(after.stdout).replace(added[0], b""),
+                         unix_lines(before.stdout))
 
     def test_wav_and_avi_with_exiftool(self):
         if not shutil.which("exiftool"):
@@ -14950,9 +14969,11 @@ class IndependentParserTests(Base):
         for name in EpubTests.SAMPLES:
             with self.subTest(name):
                 path = self.copy(name)
-                before = subprocess.run(["epubcheck", "--quiet", path], capture_output=True)
+                # By its path: on Windows it may be a script, which a bare name does not start.
+                epubcheck = shutil.which("epubcheck")
+                before = subprocess.run([epubcheck, "--quiet", path], capture_output=True)
                 EpubTests.fill_book(self, path)
-                after = subprocess.run(["epubcheck", "--quiet", path], capture_output=True)
+                after = subprocess.run([epubcheck, "--quiet", path], capture_output=True)
                 self.assertEqual(after.returncode, before.returncode, after.stderr)
 
     def test_zip_with_unzip_and_zip(self):
@@ -14966,7 +14987,7 @@ class IndependentParserTests(Base):
                 md.set("dc:title", ["Reef survey"])
                 imprint.write(path, md)
                 shown = subprocess.run(["unzip", "-z", path], capture_output=True)
-                self.assertIn(b"dc:title = Reef survey\n", shown.stdout)
+                self.assertIn(b"dc:title = Reef survey\n", unix_lines(shown.stdout))
                 tested = subprocess.run(["zip", "-T", path], capture_output=True)
                 self.assertEqual(tested.returncode, 0, tested.stdout)
                 again = subprocess.run(["unzip", "-Z1", path], capture_output=True).stdout
