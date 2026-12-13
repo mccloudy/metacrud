@@ -15108,12 +15108,13 @@ class IndependentParserTests(Base):
             with self.subTest(name):
                 path = self.copy(name)
                 before = subprocess.run(["h5dump", path], capture_output=True)
-                self.assertEqual(self.run_cli("set", path, "title=Reef survey",
+                # A title no sample holds yet, so that it is written under its own name.
+                self.assertEqual(self.run_cli("set", path, "title=Coral survey",
                                               "local:station=R-17")[0], 0)
                 after = subprocess.run(["h5dump", path], capture_output=True)
                 self.assertEqual((before.returncode, after.returncode, after.stderr), (0, 0, b""))
                 shown = unix_lines(after.stdout)
-                for attribute in (b'ATTRIBUTE "dc:title"', b'"Reef survey"',
+                for attribute in (b'ATTRIBUTE "dc:title"', b'"Coral survey"',
                                   b'ATTRIBUTE "local:station"', b'"R-17"'):
                     self.assertIn(attribute, shown)
 
