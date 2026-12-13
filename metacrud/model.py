@@ -690,9 +690,9 @@ class Metadata:
         """The entries grouped by the part of the file they describe.
 
         Returns:
-            Pairs of a scope and its entries: the whole file first (scope
-            None), then each part in the order it first appears.  A group is
-            never empty.
+            Pairs of a scope and its entries, the whole file first (scope
+            None) and then each part in the order it first appears.  A group
+            is never empty.
 
         Example:
             >>> md = metacrud.Metadata()

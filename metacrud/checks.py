@@ -104,7 +104,8 @@ class Finding:
             path: The file the finding is about.
 
         Returns:
-            One line: the file, the subject, the severity and the message.
+            One line holding the file, the subject, the severity and the
+            message.
 
         Example:
             >>> finding = metacrud.Finding("warning", None, "dc:titel", "not a term of dc")

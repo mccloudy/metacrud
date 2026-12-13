@@ -173,9 +173,9 @@ class Template:
         """The fields under the heading of the part that lists them first.
 
         Returns:
-            A pair for each part that brings a field of its own: the part's
-            title, then those fields.  One pair for a template that was not
-            combined.
+            A pair for each part that brings a field of its own, holding the
+            part's title and then those fields.  One pair for a template
+            that was not combined.
 
         Example:
             >>> basic = metacrud.Template.from_lines("basic", ["dc:title", "dc:creator"])

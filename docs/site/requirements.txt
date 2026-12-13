@@ -1,0 +1,5 @@
+# What building the documentation site needs.  metacrud itself needs none
+# of these: it runs on Python's standard library alone.
+sphinx
+sphinx-rtd-theme
+myst-parser

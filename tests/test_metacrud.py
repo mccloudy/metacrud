@@ -12355,8 +12355,11 @@ class DocstringFormTests(unittest.TestCase):
                 described = section(documented.__doc__, "Returns:")
                 if returned in (None, "None"):
                     self.assertIsNone(described, "Returns: for something that returns nothing")
-                else:
-                    self.assertTrue(described, "no Returns: section")
+                    continue
+                self.assertTrue(described, "no Returns: section")
+                # What is before a colon in its first line is taken for a type
+                # by the documentation's reference; a link to a name is not one.
+                self.assertNotIn(":", re.sub(r":[a-z]+:`[^`]*`", "", described[0]))
 
     def test_the_fields_of_each_class_are_described(self):
         classes = [exported for exported in (getattr(metacrud, name) for name in metacrud.__all__)
@@ -12430,6 +12433,73 @@ class DocstringExampleTests(Base):
         # Nothing with an example was passed over by the finder.
         self.assertEqual(sorted(set(name for name, _, _ in documented_callables())
                                 - set(ran)), [])
+
+
+class DocumentationSiteTests(Base):
+    """The documentation site in docs/site/, which tools/build_docs.py builds
+    with Sphinx."""
+
+    SITE = os.path.join(ROOT, "docs", "site")
+
+    def page(self, name):
+        with open(os.path.join(self.SITE, name), encoding="utf-8") as handle:
+            return handle.read()
+
+    def test_the_guide_and_examples_are_the_help_files_themselves(self):
+        for page, source in [("guide.md", "guide.md"), ("examples.md", "examples.md")]:
+            with self.subTest(page=page):
+                self.assertEqual(
+                    self.page(page),
+                    "```{include} ../../metacrud/help/%s\n```\n" % source)
+                self.assertTrue(os.path.exists(os.path.join(ROOT, "metacrud", "help", source)))
+
+    def test_the_reference_has_everything_the_package_exports(self):
+        described = re.findall(r"^\.\. auto(?:function|class|exception|data):: (\w+)$",
+                               self.page("api.md"), re.M)
+        self.assertEqual(sorted(described),
+                         sorted(name for name in metacrud.__all__ if name != "__version__"))
+
+    def test_the_formats_page_lists_what_the_command_lists(self):
+        code, listed, _ = self.run_cli("formats")
+        self.assertEqual(code, 0)
+        self.assertIn("```text\n%s```\n" % listed, self.page("formats.md"))
+
+    def test_the_sections_taken_from_the_readme_are_there(self):
+        with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as handle:
+            readme = handle.read()
+        for page in ("principles.md", "license.md"):
+            for mark in re.findall(r'^:(?:start-after|end-before): "(.+)"$',
+                                   self.page(page), re.M):
+                with self.subTest(page=page, mark=mark):
+                    self.assertEqual(readme.count("\n%s\n" % mark), 1)
+
+    def test_every_page_is_in_the_contents(self):
+        pages = sorted(name[:-3] for name in os.listdir(self.SITE)
+                       if name.endswith(".md") and name != "index.md")
+        listed = [line for line in self.page("index.md").splitlines() if line in pages]
+        self.assertEqual(sorted(listed), pages)
+
+    def test_the_site_builds_without_warnings(self):
+        builder = importlib.import_module("tools.build_docs")
+        if builder.missing_modules():
+            self.skipTest("Sphinx, MyST or the theme is not installed")
+        result = builder.build(os.path.join(self.dir, "html"))
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        with open(os.path.join(self.dir, "html", "api.html"), encoding="utf-8") as handle:
+            reference = handle.read()
+        for name in metacrud.__all__:
+            if name != "__version__":
+                with self.subTest(name=name):
+                    self.assertIn('id="metacrud.%s"' % name, reference)
+        with open(os.path.join(self.dir, "html", "guide.html"), encoding="utf-8") as handle:
+            self.assertIn("The metacrud guide", handle.read())
+
+    def test_the_build_tool_says_what_is_not_installed(self):
+        builder = importlib.import_module("tools.build_docs")
+        with mock.patch.object(builder, "REQUIRED_MODULES", ("sphinx_that_is_not_there",)):
+            with contextlib.redirect_stderr(io.StringIO()) as said:
+                self.assertEqual(builder.main([]), 1)
+        self.assertEqual(said.getvalue(), "build_docs: not installed: sphinx_that_is_not_there\n")
 
 
 class VersionTests(unittest.TestCase):
@@ -14998,12 +15068,13 @@ limitations under the License.
 class SourceNoticeTests(unittest.TestCase):
     """Every source file begins with the copyright and license notice."""
 
-    FOLDERS = ("metacrud", "integration", "tests", "tools", ".github")
+    FOLDERS = ("metacrud", "integration", "tests", "tools", ".github",
+               os.path.join("docs", "site"))
     SUFFIXES = (".py", ".sh", ".ps1", ".bash", ".yml")
     # Files that are source whatever their name: the zsh completion script.
     NAMES = ("_metacrud",)
     # Folders of sample files, which are data, and of compiled files.
-    NOT_SOURCE = ("fixtures", "__pycache__")
+    NOT_SOURCE = ("fixtures", "__pycache__", "_build")
     # A first line the system reads, which the notice has to come after.
     FIRST_LINES = ("#!", "#compdef")
 
