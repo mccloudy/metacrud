@@ -71,6 +71,10 @@ RESERVED = {
 _NATIVE_PREFIX = "dc"
 REQUIRED = ("dc:identifier", "dc:title", "dc:language")
 REQUIRED_FROM_3 = ("dcterms:modified",)
+# EPUB 3 allows no Dublin Core or <meta> element whose text is empty, or
+# nothing but XML's white space.
+XML_SPACE = " \t\r\n"
+BLANK = "EPUB 3 does not allow %s to be empty"
 SCOPED = "%s:scoped" % FM_PREFIX
 # The prefix that property is under, which the package file has to declare.
 SCOPED_PREFIX = (FM_PREFIX, FM_NS)
@@ -291,6 +295,17 @@ class _Package:
                 wanted.append((SCOPED_LINE, format_key(entry.scope, entry.key), entry.value))
         return wanted
 
+    def blank(self, md: Metadata) -> List[str]:
+        """The keys md would store in an element left with no text, which
+        EPUB 3 does not allow; none in EPUB 2, which does."""
+        if not self.version3:
+            return []
+        keys = []
+        for kind, name, value in self._wanted(md):
+            if kind in (ELEMENT, PROPERTY) and not value.strip(XML_SPACE) and name not in keys:
+                keys.append(name)
+        return keys
+
     def _render(self, child: Optional[_Child], kind: str, group: str, value: str) -> str:
         """The element holding this, with the attributes child had if it is given."""
         if kind == NAMED:
@@ -433,5 +448,7 @@ class EpubHandler(Handler):
         package = _Package(_Book(data).text)
         required = REQUIRED + (REQUIRED_FROM_3 if package.version3 else ())
         held = package.metadata()
-        return ["an EPUB must keep %s" % key for key in required
-                if held.get(key) and not md.get(key)]
+        removed = ["an EPUB must keep %s" % key for key in required
+                   if held.get(key) and not md.get(key)]
+        already = package.blank(held)
+        return removed + [BLANK % key for key in package.blank(md) if key not in already]
