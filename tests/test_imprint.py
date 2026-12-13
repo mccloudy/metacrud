@@ -70,6 +70,7 @@ from imprint.handlers import notebook as notebook_mod    # noqa: E402
 from imprint.handlers import ziparchive as zip_mod    # noqa: E402
 from imprint.handlers import tar as tar_mod      # noqa: E402
 from imprint.handlers import netcdf as netcdf_mod    # noqa: E402
+from imprint.handlers import parquet as parquet_mod, thriftcompact    # noqa: E402
 from imprint.handlers import jsonfile as json_mod, jsonmember    # noqa: E402
 from imprint.handlers import riff as riff_mod    # noqa: E402
 from imprint.handlers import mp3 as mp3_mod      # noqa: E402
@@ -107,7 +108,7 @@ ALL = ["sample.txt", "sample.csv", "sample.png", "sample.jpg", "sample_exif.jpg"
        "sample.flac", "sample_bare.flac", "sample.ogg", "sample.opus",
        "sample_fragmented.mp4", "sample.mov", "sample_padded.mov",
        "sample.heic", "sample.avif", "sample_exif.avif",
-       "sample.nc", "sample_cdf5.nc"]
+       "sample.nc", "sample_cdf5.nc", "sample.parquet", "sample_bare.parquet"]
 
 # Signed with a certificate made for the purpose (tests/make_signed_fixtures.py):
 # as it was, and after two metadata updates that the signature therefore covers.
@@ -435,7 +436,8 @@ class CrudTests(Base):
                      "sample.json", "sample_compact.json", "sample_crlf.json",
                      "sample_empty.json", "sample.jsonld", "sample_vocab.jsonld",
                      "sample.tar", "sample_ustar.tar", "sample_pax.tar", "sample_git.tar",
-                     "sample_gnutar.tar", "sample.nc", "sample_cdf5.nc"] + TEXT_FAMILY:
+                     "sample_gnutar.tar", "sample.nc", "sample_cdf5.nc",
+                     "sample.parquet", "sample_bare.parquet"] + TEXT_FAMILY:
             with self.subTest(file=name):
                 path = self.copy(name)
                 original = sha(path)
@@ -8304,6 +8306,218 @@ class NetcdfTests(Base):
         with self.assertRaises(ImprintError) as caught:
             imprint.read(path)
         self.assertEqual(str(caught.exception), self.refusal(path, netcdf_mod.DAMAGED))
+
+
+class ParquetTests(Base):
+    """Parquet files: entries as key-value pairs of the footer."""
+
+    SAMPLES = ("sample.parquet", "sample_bare.parquet", "sample_meta.parquet")
+
+    def pairs(self, path):
+        """The footer's key-value pairs as pyarrow reads them."""
+        import pyarrow.parquet
+        found = pyarrow.parquet.read_metadata(path).metadata or {}
+        return {key.decode("utf-8"): value.decode("utf-8") for key, value in found.items()}
+
+    def table(self, path):
+        import pyarrow.parquet
+        return pyarrow.parquet.read_table(path)
+
+    def with_pairs(self, name, pairs):
+        """A copy of a sample whose footer holds these pairs, each as its bytes."""
+        path = self.copy(name, "made.parquet")
+        data = rb(path)
+        footer = parquet_mod._Footer(data)
+        made = [parquet_mod._Pair(None, None, raw) for raw in pairs]
+        new = footer.with_pairs(footer.pairs + made)
+        wb(path, data[:footer.start] + new + struct.pack("<I", len(new)) + b"PAR1")
+        return path
+
+    def test_samples_are_read(self):
+        self.assertEqual(imprint.read(self.copy("sample.parquet")).opaque, ["ARROW:schema"])
+        md = imprint.read(self.copy("sample_bare.parquet"))
+        self.assertEqual((md.entries, md.opaque), ([], []))
+        md = imprint.read(self.copy("sample_meta.parquet"))
+        self.assertEqual((md.entries, sorted(md.opaque)),
+                         ([], ["ARROW:schema", "owner", "pandas"]))
+        self.assertEqual([handler.name for handler in imprint.supported_formats()
+                          if ".parquet" in handler.extensions], ["parquet"])
+
+    def test_only_the_footer_changes(self):
+        for name in self.SAMPLES:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                original = rb(path)
+                start = parquet_mod._Footer(original).start
+                filled = self.fill(path)
+                self.assertEqual(imprint.read(path), filled)
+                data = rb(path)
+                self.assertEqual(data[:start], original[:start])
+                self.assertEqual(struct.unpack("<I", data[-8:-4])[0], len(data) - 8 - start)
+                self.assertEqual(self.run_cli("clear", path), (0, "", ""))
+                self.assertEqual(rb(path), original)
+                self.assertEqual(imprint.write(path, imprint.read(path)), [])
+                self.assertEqual(rb(path), original)
+
+    @unittest.skipUnless(have("pyarrow"), "pyarrow is not installed")
+    def test_pyarrow_reads_the_pairs_and_the_same_table(self):
+        for name in self.SAMPLES:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                before = self.table(path)
+                theirs = self.pairs(path)
+                self.assertEqual(self.run_cli(
+                    "set", path, "title=Reef survey", "creator=Ann Lee", "creator=Bo \\ Chen",
+                    "description=Line one\nLine two", "project=Apollo",
+                    "column[depth].qudt:hasUnit=unit:M"), (0, "", ""))
+                found = self.pairs(path)
+                self.assertEqual({key: found[key] for key in theirs}, theirs)
+                self.assertEqual({key: value for key, value in found.items()
+                                  if key not in theirs}, {
+                    "dc:title": "Reef survey",
+                    "dc:creator": "Ann Lee\nBo \\\\ Chen",
+                    "dc:description": "Line one\\nLine two",
+                    "local:project": "Apollo",
+                    "column[depth].qudt:hasUnit": "unit:M",
+                    "imprint:prefixes": "dc = http://purl.org/dc/elements/1.1/\n"
+                                        "local = urn:imprint:local/\n"
+                                        "qudt = http://qudt.org/schema/qudt/\n"
+                                        "unit = http://qudt.org/vocab/unit/"})
+                self.assertTrue(self.table(path).equals(before))
+                import pyarrow.parquet
+                was = pyarrow.parquet.read_metadata(os.path.join(FIXTURES, name))
+                now = pyarrow.parquet.read_metadata(path)
+                self.assertEqual((now.num_rows, now.num_row_groups, now.created_by,
+                                  now.format_version, now.schema.to_arrow_schema()),
+                                 (was.num_rows, was.num_row_groups, was.created_by,
+                                  was.format_version, was.schema.to_arrow_schema()))
+                self.assertEqual(now.row_group(0).to_dict(), was.row_group(0).to_dict())
+
+    @unittest.skipUnless(have("pyarrow"), "pyarrow is not installed")
+    def test_a_file_pyarrow_writes_with_our_keys_is_read(self):
+        import pyarrow
+        import pyarrow.parquet
+        path = os.path.join(self.dir, "theirs.parquet")
+        table = pyarrow.table({"depth": [1.0, 2.0]}).replace_schema_metadata({
+            "dc:title": "Written by Arrow", "dc:subject": "reef\nshore", "lab:probe": "P-7",
+            "imprint:prefixes": "dc = http://purl.org/dc/elements/1.1/"})
+        pyarrow.parquet.write_table(table, path)
+        md = imprint.read(path)
+        self.assertEqual((md.get("dc:title"), md.get("dc:subject")),
+                         (["Written by Arrow"], ["reef", "shore"]))
+        # lab is not a prefix the file declares: that pair is someone else's.
+        self.assertEqual(sorted(md.opaque), ["ARROW:schema", "lab:probe"])
+        before = rb(path)
+        self.assertEqual(self.run_cli("set", path, "lab:site=Reef", "--prefix",
+                                      "lab=http://lab.example/ns#"),
+                         (2, "", self.printed(path, parquet_mod.THEIR_OWN % "lab:probe")))
+        self.assertEqual(rb(path), before)
+        self.assertEqual(self.run_cli("set", path, "title=Changed"), (0, "", ""))
+        self.assertEqual(self.pairs(path)["dc:title"], "Changed")
+        self.assertEqual(self.pairs(path)["lab:probe"], "P-7")
+
+    def test_pairs_in_other_shapes_stay(self):
+        # A pair with no value, one whose key is not text, and one with a
+        # field no version of the format has.
+        odd = [b"\x18\x05owner\x00", b"\x18\x02\xff\xfe\x18\x01x\x00",
+               b"\x18\x03k:v\x18\x01x\x15\x02\x00"]
+        path = self.with_pairs("sample_bare.parquet", odd)
+        original = rb(path)
+        md = imprint.read(path)
+        self.assertEqual(md.entries, [])
+        self.assertEqual(md.opaque, ["owner", "(a key that is not text)", "k:v"])
+        self.fill(path)
+        footer = parquet_mod._Footer(rb(path))
+        self.assertEqual([pair.raw for pair in footer.pairs[:3]], odd)
+        self.assertEqual(self.run_cli("clear", path), (0, "", ""))
+        self.assertEqual(rb(path), original)
+
+    def test_many_pairs_and_long_values(self):
+        path = self.copy("sample.parquet")
+        md = imprint.read(path)
+        for number in range(40):
+            md.set("local:k%d" % number, ["v" * (number + 1) * 50])
+        imprint.write(path, md)
+        back = imprint.read(path)
+        self.assertEqual(back.get("local:k39"), ["v" * 2000])
+        self.assertEqual(len(back.entries), 40)
+        if have("pyarrow"):
+            self.assertEqual(len(self.pairs(path)), 42)
+
+    def test_damaged_and_encrypted_files_are_refused(self):
+        whole = rb(os.path.join(FIXTURES, "sample.parquet"))
+        start = parquet_mod._Footer(whole).start
+        path = os.path.join(self.dir, "odd.parquet")
+        for data, message in (
+                (whole[:-4] + b"PARE", parquet_mod.ENCRYPTED),
+                (whole[:-4] + b"PARX", parquet_mod.DAMAGED),
+                (whole[:-8] + struct.pack("<I", len(whole)) + b"PAR1", parquet_mod.DAMAGED),
+                (whole[:start] + b"\xff" * 20 + struct.pack("<I", 20) + b"PAR1",
+                 parquet_mod.DAMAGED),
+                (whole[:start + 30] + struct.pack("<I", 30) + b"PAR1", parquet_mod.DAMAGED),
+                (whole[:8], parquet_mod.NOT_PARQUET)):
+            with self.subTest(message=message, length=len(data)):
+                wb(path, data)
+                with self.assertRaises(ImprintError) as caught:
+                    imprint.read(path)
+                self.assertEqual(str(caught.exception), self.refusal(path, message))
+                with self.assertRaises(ImprintError):
+                    imprint.write(path, self.titled())
+                self.assertEqual(rb(path), data)
+
+    def titled(self):
+        md = Metadata()
+        md.set("dc:title", ["A title"])
+        return md
+
+
+class ThriftCompactTests(unittest.TestCase):
+    """The compact protocol: finding the fields of a structure and writing them back."""
+
+    def test_fields_of_every_type_are_stepped_over(self):
+        data = bytes([
+            0x11,                           # field 1: true
+            0x12,                           # field 2: false
+            0x13, 0x7F,                     # field 3: a byte
+            0x15, 0xAC, 0x02,               # field 4: a number, two bytes long
+            0x17, 0, 0, 0, 0, 0, 0, 0xF0, 0x3F,     # field 5: a double
+            0x18, 0x03, 0x61, 0x62, 0x63,   # field 6: a string
+            0x19, 0x25, 0x02, 0x04,         # field 7: a list of two numbers
+            0x19, 0x21, 0x01, 0x02,         # field 8: a list of two booleans
+            0x1B, 0x01, 0x58, 0x02, 0x01, 0x61,     # field 9: a map of one number to a string
+            0x1C, 0x15, 0x02, 0x00,         # field 10: a structure with one field
+            0x06, 0xC8, 0x01, 0x02,         # field 100, its number written out
+            0x00])
+        fields = thriftcompact.Reader(data).fields()
+        self.assertEqual([(field.number, field.kind, len(field.value)) for field in fields], [
+            (1, 1, 0), (2, 2, 0), (3, 3, 1), (4, 5, 2), (5, 7, 8), (6, 8, 4), (7, 9, 3),
+            (8, 9, 3), (9, 11, 5), (10, 12, 3), (100, 6, 1)])
+        self.assertEqual(thriftcompact.structure(fields), data)
+        # Without the field before it, a field's header is written again.
+        self.assertEqual(thriftcompact.structure(fields[:5] + fields[6:]),
+                         data[:16] + bytes([0x29]) + data[22:])
+        self.assertEqual(thriftcompact.Reader(fields[5].value).binary(), b"abc")
+        self.assertEqual(thriftcompact.Reader(fields[6].value).list_header(), (2, 5))
+
+    def test_numbers_strings_and_headers_are_written(self):
+        self.assertEqual(thriftcompact.varint(0), b"\x00")
+        self.assertEqual(thriftcompact.varint(300), b"\xac\x02")
+        self.assertEqual(thriftcompact.Reader(b"\xac\x02").varint(), 300)
+        self.assertEqual(thriftcompact.binary(b"abc"), b"\x03abc")
+        self.assertEqual(thriftcompact.list_header(2, 12), b"\x2c")
+        self.assertEqual(thriftcompact.list_header(15, 12), b"\xfc\x0f")
+        self.assertEqual(thriftcompact.Reader(b"\xfc\x0f").list_header(), (15, 12))
+        self.assertEqual(thriftcompact.field_header(5, 9, 4), b"\x19")
+        self.assertEqual(thriftcompact.field_header(5, 9, 0), b"\x59")
+        self.assertEqual(thriftcompact.field_header(100, 6, 5), b"\x06\xc8\x01")
+
+    def test_damage_is_an_error(self):
+        for data in (b"", b"\x18", b"\x18\x05ab", b"\x1f\x00", b"\x19\xfc",
+                     b"\x15" + b"\xff" * 11, b"\x1c" * 80):
+            with self.subTest(data=data):
+                with self.assertRaises(ImprintError) as caught:
+                    thriftcompact.Reader(data).fields()
+                self.assertEqual(str(caught.exception), thriftcompact.DAMAGED)
 
 
 class WorkbookColumnTests(Base):

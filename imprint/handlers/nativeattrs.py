@@ -28,7 +28,7 @@ A line break or a backslash inside a value is written as in the text form
 """
 from __future__ import annotations
 
-from typing import Dict, Iterable, List, Mapping, Optional, Tuple
+from typing import Container, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from ..model import (FM_PREFIX, KNOWN_PREFIXES, Entry, ImprintError, Scope, escape_value,
                      format_key, parse_key, unescape_value)
@@ -85,3 +85,38 @@ def prefixes_in(text: str) -> Dict[str, str]:
         if equals and prefix.strip() and address.strip():
             found[prefix.strip()] = address.strip()
     return found
+
+
+def placed(present: Sequence[Tuple[str, Optional[str]]], ours: Container[str],
+           wanted: Mapping[str, str]) -> List[Tuple[Optional[int], str, Optional[str]]]:
+    """What a store is to hold, in order, given what it holds now (each name
+    with its text, None for a value that is not text), which of those names
+    are imprint's, and the text wanted under each name.
+
+    Each item is (where it is now, a name, the text to write).  One that
+    stays as it is has its place and no text; one to write has no place.
+    What is not imprint's stays; what is imprint's stays where it is while
+    it is wanted; anything new goes last.
+    """
+    left = dict(wanted)
+    out: List[Tuple[Optional[int], str, Optional[str]]] = []
+    for index, (name, text) in enumerate(present):
+        if name not in ours:
+            out.append((index, name, None))
+        elif name in left:
+            new = left.pop(name)
+            out.append((index, name, None) if new == text else (None, name, new))
+    out.extend((None, name, text) for name, text in left.items())
+    return out
+
+
+def newly_read(present: Sequence[Tuple[str, Optional[str]]], was: Mapping[str, str],
+               now: Mapping[str, str]) -> Optional[str]:
+    """The first name someone else wrote that would be read as an entry
+    once the file declares the prefixes `now` in place of `was`; None when
+    there is none."""
+    for name, text in present:
+        if text is not None and key_named(name, was) is None \
+                and key_named(name, now) is not None:
+            return name
+    return None

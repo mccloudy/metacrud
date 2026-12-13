@@ -1002,6 +1002,7 @@ uses that place, so other programs see it too.
 | ZIP archives (`.zip`) | A short block of lines in the archive's comment |
 | tar archives (`.tar`) | The same block in a header at the start of the archive |
 | NetCDF classic data files (`.nc`) | The file's global attributes, and the attributes of its variables for keys about them |
+| Parquet data files (`.parquet`) | The key-value metadata in the file's footer |
 | XML, XHTML | A short block in a processing instruction (`<?imprint ... ?>`) below the XML declaration |
 | HTML and XHTML pages | The page's own `<title>` and `<meta>` elements for the title, creators, description and subjects; everything else in the block |
 | Text, CSV, Markdown and other markup, source code | A short block of comment lines at the top of the file |
@@ -1188,6 +1189,25 @@ imprint: cast.nc: the data was moved and the variables' offsets rewritten
 
 Only the classic formats are handled. A NetCDF-4 file is an HDF5 file
 under the same extension and is refused.
+
+A Parquet file (`.parquet`) ends with a footer that describes it, and the
+footer has a list of named values for whoever writes the file to use.
+Each key is one of those, under its own name, with the prefixes in
+`imprint:prefixes`:
+
+```text
+dc:title                      Reef survey
+column[depth].qudt:hasUnit    unit:M
+imprint:prefixes              dc = http://purl.org/dc/elements/1.1/ ...
+```
+
+A key about a column is in the same list under its full name, because
+Parquet has no place of its own for what is said about one column. Only
+the footer is written again; the data before it is copied as it is and
+nothing moves. What other software keeps in the list (`pandas`,
+`ARROW:schema`) stays and is listed as present. In Python,
+`pyarrow.parquet.read_metadata(FILE).metadata` shows the values. A file
+whose footer is encrypted is refused.
 
 A HEIC or AVIF picture (`.heic`, `.heif`, `.avif`) lists what it holds in
 a table at its start, with the place of each thing in the file. Adding
