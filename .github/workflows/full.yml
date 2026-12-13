@@ -109,11 +109,12 @@ jobs:
 
   compressed-tar:
     # Compressed archives with imprint's header as a first member of their
-    # own (issue 98), read by each system's tar programs and 7-Zip. A trial:
+    # own (issue 98), read by each system's tar programs and 7-Zip, and on
+    # Linux by libraries that may stop after the first member. A trial:
     # imprint does not handle compressed archives.
     name: Compressed tar trial, ${{ matrix.system }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -129,8 +130,32 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
-      - name: Install bsdtar
+      - name: Install bsdtar and p7zip
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libarchive-tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libarchive-tools p7zip-full
       - name: Read the archives
         run: python tools/try_compressed_tar.py ${{ matrix.readers }}
+      - name: Install the libraries to try
+        if: runner.os == 'Linux'
+        run: |
+          jars="$RUNNER_TEMP/commons-compress"
+          mkdir -p "$jars"
+          for jar in \
+              org/apache/commons/commons-compress/1.28.0/commons-compress-1.28.0.jar \
+              commons-io/commons-io/2.22.0/commons-io-2.22.0.jar \
+              org/apache/commons/commons-lang3/3.22.0/commons-lang3-3.22.0.jar \
+              commons-codec/commons-codec/1.23.0/commons-codec-1.23.0.jar \
+              org/tukaani/xz/1.13/xz-1.13.jar; do
+            curl -fsSL -o "$jars/${jar##*/}" "https://repo1.maven.org/maven2/$jar"
+          done
+          echo "COMMONS_COMPRESS_JARS=$jars" >> "$GITHUB_ENV"
+          npm install --global --no-audit --no-fund tar
+      - name: Read the archives with p7zip and libraries
+        if: runner.os == 'Linux'
+        # The finding is which of these stop after the first compressed
+        # member, so their failures do not fail the run.
+        continue-on-error: true
+        run: >-
+          python tools/try_compressed_tar.py /usr/lib/p7zip/7z
+          commons-compress commons-compress-concatenated rust rust-multi
+          node-tar go dotnet
