@@ -886,6 +886,7 @@ one file to read in place of the three, and `IMPRINT_TEMPLATES` and
 [window]
 short names = yes
 view = all entries
+sections = collapsed
 
 [values]
 split = ;
@@ -907,7 +908,10 @@ type =
 `short names` says whether the window's column views start with "Short
 names" checked. `view` names the view the window opens with: `sectioned`
 unless you say otherwise, `all entries`, `column outline` or `column form`. A
-file that is not a table opens sectioned when a column view is named. `split`
+file that is not a table opens sectioned when a column view is named.
+`sections` says how the sections of the sectioned view start: `expanded`
+unless you say otherwise, or `collapsed`, with only the headings showing.
+`split`
 gives `set` and `add` a separator to split values at, as if `--split ;` were
 typed each time; `--no-split` stores one value whole. `compact` says whether
 a change to a PDF drops the earlier ones (section 9); it is `yes` unless you

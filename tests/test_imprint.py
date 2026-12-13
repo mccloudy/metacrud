@@ -9407,6 +9407,7 @@ class ConfigTests(Base):
         self.assertEqual(config.default_templates, ())
         self.assertFalse(config.short_names)
         self.assertEqual(config.view, "sectioned")
+        self.assertEqual(config.sections, "expanded")
         self.assertIsNone(config.split)
         self.assertEqual([file.level for file in config.files], ["user", "project", "system"])
         self.assertEqual([file.found for file in config.files], [False, False, False])
@@ -9428,6 +9429,13 @@ class ConfigTests(Base):
         self.assertEqual(config.files[1].path, nearer)
         # The nearest file is the project's; one further up is not read as well.
         self.assertFalse(config.short_names)
+
+    def test_how_the_sections_start_is_a_setting(self):
+        for written, expected in [("collapsed", "collapsed"), ("Expanded", "expanded")]:
+            with self.subTest(written=written):
+                self.project_file("[window]\nsections = %s\n" % written)
+                config = imprint.load_config(self.data_file(), self.environ())
+                self.assertEqual(config.sections, expected)
 
     def test_the_view_the_window_opens_with_is_a_setting(self):
         for written, expected in [("all entries", "all entries"), ("Column  Outline", "column outline"),
@@ -9517,6 +9525,8 @@ class ConfigTests(Base):
             ("[window]\nshort names = perhaps\n", "write yes or no"),
             ("[window]\nview = grid\n", "view in [window] is 'grid'; write one of: sectioned, "
                                         "all entries, column outline, column form"),
+            ("[window]\nsections = folded\n", "sections in [window] is 'folded'; write one of: "
+                                              "expanded, collapsed"),
             ("default = x\n", "configuration file"),
             ("[DEFAULT]\ndefault = x\n", "[DEFAULT]"),
         ]:
@@ -9675,6 +9685,7 @@ class ConfigTests(Base):
             "  default templates   dublin-core",
             "  short names         no",
             "  view                sectioned",
+            "  sections            expanded",
             "  split values at     ';'",
             "  compact PDFs        yes",
             "  JSON form           json-ld",
@@ -13065,8 +13076,16 @@ class WindowLogicTests(Base):
         self.assertEqual(app.title(), "sample.csv - File metadata")
         self.assertEqual(imprint.read(path).get("dc:creator"), ["Bob Roe"])
 
+    def table_rows(self, app):
+        """Every row of the table of entries in order, each heading before its section's rows."""
+        rows = []
+        for row in app.tree.get_children():
+            rows.append(row)
+            rows.extend(app.tree.get_children(row))
+        return rows
+
     def stored_rows(self, app):
-        return [row for row in app.tree.get_children() if row.isdigit()]
+        return [row for row in self.table_rows(app) if row.isdigit()]
 
     def by_key(self, editor, rows):
         """Rows as the window orders them: whole-file keys first, then by key, any case."""
@@ -13261,7 +13280,7 @@ class WindowLogicTests(Base):
         self.assertEqual(self.outline_lines(editor, "air_temp")[-1],
                          ("5", "dcterms:source", "Sensor 6"))
 
-    def open_window(self, path, view="sectioned"):
+    def open_window(self, path, view="sectioned", config=None):
         """The window on a file, or a skipped test where there is no Tkinter or display."""
         try:
             from imprint import gui_window
@@ -13269,12 +13288,62 @@ class WindowLogicTests(Base):
         except ImportError:
             self.skipTest("Tkinter is not installed")
         try:
-            app = gui_window.App(path, gui.StepTimer(False), load_template(), view=view)
+            app = gui_window.App(path, gui.StepTimer(False), load_template(), view=view,
+                                 config=config)
         except tkinter.TclError as exc:
             self.skipTest("no display: %s" % exc)
         self.addCleanup(app.destroy)
         app.update()
         return app
+
+    def sections_open(self, app):
+        """Whether each section of the table of entries is open, by its heading."""
+        return {app.tree.item(row, "values")[0]: bool(app.tree.item(row, "open"))
+                for row in app.tree.get_children() if row.startswith(gui.HEADING_ROW)}
+
+    def test_sections_fold_and_stay_as_they_were_left(self):
+        path, _ = self.open()
+        app = self.open_window(path)
+        headings = [row for row in app.tree.get_children()]
+        self.assertTrue(headings)
+        self.assertTrue(all(row.startswith(gui.HEADING_ROW) for row in headings))
+        # Every row is under its section's heading, and the sections start open.
+        self.assertEqual(sorted(row for heading in headings
+                                for row in app.tree.get_children(heading)),
+                         sorted(row for _, rows in app.editor.sections() for row in rows))
+        titles = list(self.sections_open(app))
+        self.assertEqual(self.sections_open(app), dict.fromkeys(titles, True))
+        # A folded section stays folded when the table is filled again, and a new one is open.
+        app.tree.item(headings[0], open=False)
+        app.editor.add("project", "Apollo")
+        app._refresh()
+        opened = self.sections_open(app)
+        self.assertEqual(opened.pop(titles[0]), False)
+        self.assertIn("Your own keys", opened)
+        self.assertEqual(set(opened.values()), {True})
+        # The flat view has no sections; coming back finds them as they were.
+        self.choose_view(app, "entries")
+        self.assertEqual(self.sections_open(app), {})
+        self.assertEqual(len(app.tree.get_children()), len(app.editor.md.entries))
+        self.choose_view(app, "sectioned")
+        self.assertEqual(self.sections_open(app)[titles[0]], False)
+        app.tree.item(app.tree.get_children()[0], open=True)
+        app._refresh()
+        self.assertEqual(set(self.sections_open(app).values()), {True})
+
+    def test_sections_start_collapsed_when_the_configuration_says(self):
+        path, _ = self.open()
+        app = self.open_window(path, config=imprint.Config(sections="collapsed"))
+        self.assertTrue(self.sections_open(app))
+        self.assertEqual(set(self.sections_open(app).values()), {False})
+        # The rows are there, under the headings.
+        self.assertEqual(len(self.stored_rows(app)), len(app.editor.md.entries))
+        app.tree.item(app.tree.get_children()[0], open=True)
+        app._refresh()
+        self.assertEqual(list(self.sections_open(app).values())[0], True)
+        self.assertEqual(set(list(self.sections_open(app).values())[1:]), {False})
+        app = self.open_window(path, config=imprint.Config(sections="expanded"))
+        self.assertEqual(set(self.sections_open(app).values()), {True})
 
     def choose_view(self, app, name):
         app.view.set(name)
@@ -13316,7 +13385,7 @@ class WindowLogicTests(Base):
     def test_window_shows_the_entries_sectioned_or_alone(self):
         path, _ = self.open()
         app = self.open_window(path)
-        sectioned = app.tree.get_children()
+        sectioned = self.table_rows(app)
         self.assertTrue(any(row.startswith(gui.HEADING_ROW) for row in sectioned))
         self.assertTrue(any(row.startswith(gui.MISSING_ROW) for row in sectioned))
         self.choose_view(app, "entries")
@@ -13764,7 +13833,7 @@ class WindowLogicTests(Base):
         self.assertTrue(form.boxes[0].entry.instate(["disabled"]))
 
     def missing_rows(self, app):
-        return [row for row in app.tree.get_children() if row.startswith("missing:")]
+        return [row for row in self.table_rows(app) if row.startswith("missing:")]
 
     def team_template(self):
         return Template.from_lines("team", [
@@ -13970,7 +14039,7 @@ class WindowLogicTests(Base):
         headings = [row for row in app.tree.get_children() if row.startswith("heading:")]
         self.assertEqual([app.tree.item(row, "values")[0] for row in headings],
                          ["Template dublin-core", "Template Weather team", "Your own keys"])
-        shown = [row for row in app.tree.get_children() if not row.startswith("heading:")]
+        shown = [row for row in self.table_rows(app) if not row.startswith("heading:")]
         self.assertEqual(sorted(shown),
                          sorted(row for _, rows in app.editor.sections() for row in rows))
         # A heading is not an entry: nothing is selected for Edit or Delete, and it says nothing.

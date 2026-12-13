@@ -339,6 +339,8 @@ type =
 - `short names`: whether the window's column views start with "Short names" checked.
 - `view`: the view the window opens with: `sectioned` (the default), `all entries`,
   `column outline` or `column form`.
+- `sections`: how the sections of the sectioned view start: `expanded` (the
+  default) or `collapsed`.
 - `split`: a separator `set` and `add` split values at, as if `--split` were
   typed each time; `--no-split` turns it off for one command.
 - `compact`: whether a write to a PDF drops the earlier metadata updates

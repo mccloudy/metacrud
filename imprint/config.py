@@ -39,6 +39,7 @@ A file is in INI form:
     [window]
     short names = yes
     view = all entries
+    sections = collapsed
 
     [values]
     split = ;
@@ -90,7 +91,7 @@ LEVEL_NAMED = CONFIG_VARIABLE
 _SETTINGS: Dict[str, Tuple[str, ...]] = {
     "templates": ("library", "default"),
     "vocabularies": ("library",),
-    "window": ("short names", "view"),
+    "window": ("short names", "view", "sections"),
     "values": ("split",),
     "pdf": ("compact",),
     "json": ("form",),
@@ -105,6 +106,9 @@ XMP_FORMS = STORED_FORMS["xmp"]
 # The views the window can open with, as its buttons name them; the first
 # is the one it opens with when nothing is said.
 WINDOW_VIEWS = ("sectioned", "all entries", "column outline", "column form")
+
+# How the sections of the sectioned view start; the first when nothing is said.
+WINDOW_SECTIONS = ("expanded", "collapsed")
 
 # The section whose names are the user's own: a short name for a column's
 # field, then the key it is stored under.  A blank key takes the name away.
@@ -147,6 +151,7 @@ class Config:
     default_template_file: Optional[str] = None
     short_names: bool = False
     view: str = WINDOW_VIEWS[0]
+    sections: str = WINDOW_SECTIONS[0]
     split: Optional[str] = None
     compact: bool = True
     json_form: str = JSON_FORMS[0]
@@ -245,7 +250,8 @@ class _Merged:
             default_templates=tuple(setting_lines(self.single.get(("templates", "default"), ""))),
             default_template_file=self.origin.get(("templates", "default")),
             short_names=self._switch(("window", "short names")),
-            view=self._view(),
+            view=self._named(("window", "view"), WINDOW_VIEWS),
+            sections=self._named(("window", "sections"), WINDOW_SECTIONS),
             split=_unquoted(self.single.get(("values", "split"), "")) or None,
             compact=self._switch(("pdf", "compact"), True),
             json_form=self._form("json"),
@@ -263,12 +269,13 @@ class _Merged:
                                % (self.origin[(kind, "form")], kind, text, ", ".join(forms)))
         return text
 
-    def _view(self) -> str:
-        text = " ".join(self.single.get(("window", "view"), WINDOW_VIEWS[0]).lower().split())
-        if text not in WINDOW_VIEWS:
-            raise ImprintError("%s: view in [window] is %r; write one of: %s"
-                               % (self.origin[("window", "view")], text,
-                                  ", ".join(WINDOW_VIEWS)))
+    def _named(self, setting: Tuple[str, str], choices: Tuple[str, ...]) -> str:
+        """A setting that takes one of some words: the first where no file sets it."""
+        text = " ".join(self.single.get(setting, choices[0]).lower().split())
+        if text not in choices:
+            raise ImprintError("%s: %s in [%s] is %r; write one of: %s"
+                               % (self.origin[setting], setting[1], setting[0], text,
+                                  ", ".join(choices)))
         return text
 
     def _switch(self, setting: Tuple[str, str], default: bool = False) -> bool:
