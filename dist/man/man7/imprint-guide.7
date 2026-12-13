@@ -1245,6 +1245,9 @@ A short block of lines in the archive's comment
 tar archives (\fB.tar\fR)
 The same block in a header at the start of the archive
 .TP
+NetCDF classic data files (\fB.nc\fR)
+The file's global attributes, and the attributes of its variables for keys about them
+.TP
 XML, XHTML
 A short block in a processing instruction (\fB<?imprint ... ?>\fR) below the XML declaration
 .TP
@@ -1461,6 +1464,42 @@ does not know what is in it. imprint's block goes there, under the name
 holding the commit; the block is added to it and the commit stays first.
 The files in the archive are not touched. A compressed archive (\fB.tar.gz\fR,
 \fB.tgz\fR) is not handled: label the \fB.tar\fR before compressing it.
+.PP
+A NetCDF file (\fB.nc\fR) has attributes of its own: those of the file as a
+whole, and those of each variable. Each key is one attribute, as text:
+.PP
+.PP
+.RS 4
+.nf
+title               dc:title, where the CF conventions put it
+institution         dc:publisher
+source              dc:source
+summary             dc:description (comment, when the file has that)
+creator_name        dc:creator
+dcterms:license     any other key, under its own name
+imprint:prefixes    the prefixes in use, a "prefix = address" line each
+.fi
+.RE
+.PP
+A key about a column that is a variable, \fBcolumn[depth].qudt:hasUnit\fR, is
+an attribute of that variable, named \fBqudt:hasUnit\fR. A convention's
+attribute holds one value; a key with several is kept under its own name,
+one value to a line. Attributes imprint did not write, such as \fBhistory\fR
+and a variable's \fBunits\fR, stay as they are and are listed as present.
+.PP
+The attributes are in the file's header, before the data, so adding to
+them moves the data further on. The data is copied as it is and imprint
+tells you:
+.PP
+.PP
+.RS 4
+.nf
+imprint: cast.nc: the data was moved and the variables' offsets rewritten
+.fi
+.RE
+.PP
+Only the classic formats are handled. A NetCDF\-4 file is an HDF5 file
+under the same extension and is refused.
 .PP
 A HEIC or AVIF picture (\fB.heic\fR, \fB.heif\fR, \fB.avif\fR) lists what it holds in
 a table at its start, with the place of each thing in the file. Adding

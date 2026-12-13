@@ -1001,6 +1001,7 @@ uses that place, so other programs see it too.
 | EPUB books (`.epub`) | The book's own Dublin Core metadata, in its package file |
 | ZIP archives (`.zip`) | A short block of lines in the archive's comment |
 | tar archives (`.tar`) | The same block in a header at the start of the archive |
+| NetCDF classic data files (`.nc`) | The file's global attributes, and the attributes of its variables for keys about them |
 | XML, XHTML | A short block in a processing instruction (`<?imprint ... ?>`) below the XML declaration |
 | HTML and XHTML pages | The page's own `<title>` and `<meta>` elements for the title, creators, description and subjects; everything else in the block |
 | Text, CSV, Markdown and other markup, source code | A short block of comment lines at the top of the file |
@@ -1157,6 +1158,36 @@ does not know what is in it. imprint's block goes there, under the name
 holding the commit; the block is added to it and the commit stays first.
 The files in the archive are not touched. A compressed archive (`.tar.gz`,
 `.tgz`) is not handled: label the `.tar` before compressing it.
+
+A NetCDF file (`.nc`) has attributes of its own: those of the file as a
+whole, and those of each variable. Each key is one attribute, as text:
+
+```text
+title               dc:title, where the CF conventions put it
+institution         dc:publisher
+source              dc:source
+summary             dc:description (comment, when the file has that)
+creator_name        dc:creator
+dcterms:license     any other key, under its own name
+imprint:prefixes    the prefixes in use, a "prefix = address" line each
+```
+
+A key about a column that is a variable, `column[depth].qudt:hasUnit`, is
+an attribute of that variable, named `qudt:hasUnit`. A convention's
+attribute holds one value; a key with several is kept under its own name,
+one value to a line. Attributes imprint did not write, such as `history`
+and a variable's `units`, stay as they are and are listed as present.
+
+The attributes are in the file's header, before the data, so adding to
+them moves the data further on. The data is copied as it is and imprint
+tells you:
+
+```text
+imprint: cast.nc: the data was moved and the variables' offsets rewritten
+```
+
+Only the classic formats are handled. A NetCDF-4 file is an HDF5 file
+under the same extension and is refused.
 
 A HEIC or AVIF picture (`.heic`, `.heif`, `.avif`) lists what it holds in
 a table at its start, with the place of each thing in the file. Adding
