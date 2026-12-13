@@ -859,11 +859,11 @@ def _usual_prefixes(nsmap: Dict[str, str]) -> Dict[str, str]:
     return out
 
 
-_INVALID_XML = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f￾￿]")
+INVALID_XML = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f￾￿]")
 
 
 def _strip_invalid(s: str) -> str:
-    return _INVALID_XML.sub("", s)
+    return INVALID_XML.sub("", s)
 
 
 def read_packet(data: Optional[bytes]) -> Metadata:
