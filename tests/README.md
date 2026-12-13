@@ -156,7 +156,11 @@ may stop after the first compressed member: p7zip 16.02, and small programs
 using Apache Commons Compress (Java), Rust's `tar`, `flate2`, `bzip2` and `xz2`
 crates, node-tar, Go's standard library and .NET's `System.Formats.Tar`. That
 step may fail without failing the run, since which of them fail is what it is
-there to find out.
+there to find out. To run the trial alone:
+
+```
+gh workflow run full.yml --ref BRANCH -f trial-only=true
+```
 
 The window tests do not ask the display whether a widget is drawn, where a row
 is on screen or which box has the keyboard: a display may answer late or not

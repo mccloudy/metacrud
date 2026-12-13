@@ -19,8 +19,10 @@ compressed archives. This tries the way of doing it explored on GitHub
 issue 98. The pax global header that holds imprint's block is compressed
 as a member of its own and put before the archive's original compressed
 stream, which gzip, bzip2 and xz all allow. The tool builds such an
-archive in each of the three forms and has each reader named list and
-extract it, comparing the files with the originals.
+archive in each of the three forms, and a control archive in each without
+imprint's member, and has each reader named list and extract them,
+comparing the files with the originals. A reader that fails on a control
+archive is at fault itself, whatever it does with the others.
 
     python tools/try_compressed_tar.py READER...
 
@@ -251,6 +253,9 @@ try {
     $gzip = [System.IO.Compression.GZipStream]::new(
         $file, [System.IO.Compression.CompressionMode]::Decompress)
     [System.Formats.Tar.TarFile]::ExtractToDirectory($gzip, $Out, $false)
+} catch {
+    [Console]::Error.WriteLine($_.Exception.GetBaseException().Message)
+    exit 1
 } finally {
     $file.Dispose()
 }
@@ -307,6 +312,19 @@ def build(folder: str) -> List[str]:
         path = os.path.join(folder, "trial" + suffix)
         with open(path, "wb") as handle:
             handle.write(compress(header) + compress(plain))
+        paths.append(path)
+    return paths
+
+
+def controls(folder: str) -> List[str]:
+    """Write the trial files, compressed as one member, into folder and
+    return their paths."""
+    plain = plain_archive()
+    paths = []
+    for suffix, compress in COMPRESSORS.items():
+        path = os.path.join(folder, "control" + suffix)
+        with open(path, "wb") as handle:
+            handle.write(compress(plain))
         paths.append(path)
     return paths
 
@@ -536,7 +554,7 @@ def main(readers: List[str]) -> int:
     failed = False
     done: Dict[str, Prepared] = {}
     with tempfile.TemporaryDirectory() as folder:
-        archives = build(folder)
+        archives = build(folder) + controls(folder)
         for reader in readers:
             if reader in LIBRARIES:
                 failed = read_with_library(reader, archives, folder, done) or failed

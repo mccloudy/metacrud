@@ -14572,6 +14572,13 @@ class CompressedTarTrialTests(Base):
             status = self.trial.main(readers)
         return status, out.getvalue().splitlines()
 
+    def test_control_archives_are_the_original_compressed(self):
+        plain = self.trial.plain_archive()
+        for path in self.trial.controls(self.dir):
+            with self.subTest(archive=os.path.basename(path)):
+                suffix = path[path.index(".tar"):]
+                self.assertEqual(rb(path), self.trial.COMPRESSORS[suffix](plain))
+
     def test_library_readers_read_only_forms_the_trial_builds(self):
         for name, library in self.trial.LIBRARIES.items():
             with self.subTest(reader=name):
@@ -14588,7 +14595,9 @@ class CompressedTarTrialTests(Base):
         with mock.patch.dict(self.trial.LIBRARIES, {"python": reader}):
             status, lines = self.trial_output(["python"])
         self.assertEqual(lines, ["python: Python tarfile", "  trial.tar.gz: ok",
-                                 "  trial.tar.bz2: not offered", "  trial.tar.xz: not offered"])
+                                 "  trial.tar.bz2: not offered", "  trial.tar.xz: not offered",
+                                 "  control.tar.gz: ok", "  control.tar.bz2: not offered",
+                                 "  control.tar.xz: not offered"])
         self.assertEqual(status, 0)
 
     def test_a_library_reader_that_cannot_run_is_reported_and_fails(self):

@@ -22,6 +22,11 @@ name: Full
 
 on:
   workflow_dispatch:
+    inputs:
+      trial-only:
+        description: Run only the compressed tar trial
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -38,6 +43,7 @@ env:
 jobs:
   linux:
     name: Linux
+    if: ${{ !inputs.trial-only }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -62,6 +68,7 @@ jobs:
 
   windows:
     name: Windows
+    if: ${{ !inputs.trial-only }}
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
@@ -130,9 +137,9 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
-      - name: Install bsdtar and p7zip
+      - name: Install bsdtar
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libarchive-tools p7zip-full
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libarchive-tools
       - name: Read the archives
         run: python tools/try_compressed_tar.py ${{ matrix.readers }}
       - name: Install the libraries to try
@@ -150,12 +157,17 @@ jobs:
           done
           echo "COMMONS_COMPRESS_JARS=$jars" >> "$GITHUB_ENV"
           npm install --global --no-audit --no-fund tar
+          # p7zip 16.02, which older distributions still ship; this image's
+          # p7zip-full is only a name for 7-Zip 26, so unpack Ubuntu 22.04's.
+          curl -fsSL -o "$RUNNER_TEMP/p7zip.deb" \
+            http://archive.ubuntu.com/ubuntu/pool/universe/p/p7zip/p7zip-full_16.02+dfsg-8_amd64.deb
+          dpkg-deb -x "$RUNNER_TEMP/p7zip.deb" "$RUNNER_TEMP/p7zip"
       - name: Read the archives with p7zip and libraries
         if: runner.os == 'Linux'
         # The finding is which of these stop after the first compressed
         # member, so their failures do not fail the run.
         continue-on-error: true
         run: >-
-          python tools/try_compressed_tar.py /usr/lib/p7zip/7z
+          python tools/try_compressed_tar.py "$RUNNER_TEMP/p7zip/usr/lib/p7zip/7z"
           commons-compress commons-compress-concatenated rust rust-multi
           node-tar go dotnet
