@@ -625,6 +625,11 @@ pairs in that can be largely whatever they want. We'd *like* keys-and-values
 that correspond to a formal, RDF-compliant vocabulary, but if we can't get
 that, just having metadata present is enough.
 
+The one limit is the second principle. Messy is fine until it would break a
+standard the file is written in: a value XMP has no way to hold, such as a
+date written as `next week`, is refused in a file that keeps XMP unless the
+command is given `--force`.
+
 ## Reading without the tool
 
 The metadata is plain text inside the file:
