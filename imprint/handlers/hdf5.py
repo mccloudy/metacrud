@@ -45,16 +45,15 @@ from __future__ import annotations
 import io
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from ..model import ImprintError, Metadata
+from ..model import Entry, ImprintError, Metadata
 from ..registry import Handler, register
-from .nativeattrs import (COLUMN, NativeNames, Wanted, copy_notes, declared_among,
-                          entries_among, newly_read, not_ours, part_entries, part_keys,
-                          with_those_of_parts)
+from . import nativeattrs
+from .nativeattrs import (COLUMN, NativeNames, Wanted, change_notes, copy_notes, declared_among,
+                          entries_among, part_entries, part_keys, with_those_of_parts)
 
 SIGNATURE = b"\x89HDF\r\n\x1a\n"
 NEEDS_H5PY = "HDF5 needs the h5py package"
 UNREADABLE = "HDF5 file cannot be read"
-THEIR_OWN = "the file has an attribute %s of its own"
 # What h5py raises for a file or an attribute it cannot make sense of.
 _FAILURES = (OSError, RuntimeError, ValueError, KeyError, TypeError)
 
@@ -152,10 +151,6 @@ def _write_into(file: Any, md: Metadata, native: NativeNames, h5py: Any) -> bool
     for dataset in _datasets(file, h5py).values():
         held = _named(dataset.attrs)
         changes.append((dataset.attrs, held, list(part_keys(held, was)), {}))
-    for _, held, ours, texts in changes:
-        taken = newly_read(held, was, wanted.prefixes) or not_ours(held, ours, texts)
-        if taken is not None:
-            raise ImprintError(THEIR_OWN % taken)
     return any([_update(attributes, held, ours, texts)
                 for attributes, held, ours, texts in changes])
 
@@ -173,11 +168,33 @@ def _update(attributes: Any, held: Sequence[Tuple[str, Optional[str]]], ours: Se
     for name, text in wanted.items():
         if name in ours and texts[name] == text:
             continue
-        if name in ours:
+        # Someone else's attribute of this name is replaced, as the user asked.
+        if name in texts:
             del attributes[name]
         attributes[name] = text
         changed = True
     return changed
+
+
+def taken_in(data: bytes, md: Metadata) -> List[Entry]:
+    """The entries that someone else's attributes become once the file
+    declares the prefixes md uses.  Raises ImprintError."""
+    h5py = _h5py()
+    try:
+        with h5py.File(io.BytesIO(data), "r") as file:
+            return nativeattrs.taken_in(_named(file.attrs), md, [
+                ((COLUMN, name), _named(dataset.attrs))
+                for name, dataset in _datasets(file, h5py).items()])
+    except _FAILURES:
+        raise ImprintError(UNREADABLE)
+
+
+def write_notes(old: bytes, new: bytes) -> List[str]:
+    """What the user is to be told about someone else's attributes of the
+    root group after a write."""
+    h5py = _h5py()
+    with h5py.File(io.BytesIO(old), "r") as before, h5py.File(io.BytesIO(new), "r") as after:
+        return change_notes(_named(before.attrs), _named(after.attrs))
 
 
 @register
@@ -199,3 +216,9 @@ class Hdf5Handler(Handler):
 
     def write_bytes(self, data: bytes, md: Metadata) -> bytes:
         return write(data, md)
+
+    def taken_in(self, data: bytes, md: Metadata) -> List[Entry]:
+        return taken_in(data, md)
+
+    def write_notes(self, old: bytes, new: bytes) -> List[str]:
+        return write_notes(old, new)

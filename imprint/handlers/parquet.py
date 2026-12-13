@@ -36,12 +36,12 @@ points into it, so no offset changes.  A file whose footer is encrypted
 from __future__ import annotations
 
 import struct
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from ..model import Entry, ImprintError, Metadata, format_key
 from ..registry import Handler, register
-from .nativeattrs import (PREFIXES_NAME, grouped, key_named, newly_read, not_ours, placed,
-                          prefixes_in, prefixes_text, text_of, values_of)
+from .nativeattrs import (PREFIXES_NAME, change_notes, grouped, key_named, placed, prefixes_in,
+                          prefixes_text, taken_in, text_of, values_of)
 from .thriftcompact import (BINARY, LIST, STOP, STRUCT, Field, Reader, binary, field_header,
                             list_header, structure)
 
@@ -54,7 +54,6 @@ _KEY, _VALUE = 1, 2         # the fields of a pair
 NOT_PARQUET = "not a Parquet file"
 DAMAGED = "Parquet file is truncated or damaged"
 ENCRYPTED = "Parquet footer is encrypted"
-THEIR_OWN = "the file has a key %s of its own"
 
 
 class _Pair:
@@ -169,6 +168,11 @@ def _wanted(md: Metadata) -> Dict[str, str]:
     return wanted
 
 
+def _named(footer: _Footer) -> List[Tuple[str, Optional[str]]]:
+    """The pairs of a footer, each as its key and its text."""
+    return [(pair.key or "", pair.text()) for pair in footer.pairs]
+
+
 @register
 class ParquetHandler(Handler):
     name = "parquet"
@@ -199,11 +203,7 @@ class ParquetHandler(Handler):
     def write_bytes(self, data: bytes, md: Metadata) -> bytes:
         footer = _Footer(data)
         wanted = _wanted(md)
-        names = [(pair.key or "", pair.text()) for pair in footer.pairs]
-        taken = newly_read(names, _declared(footer.pairs), md.used_prefixes()) \
-            or not_ours(names, _ours(footer.pairs), wanted)
-        if taken is not None:
-            raise ImprintError(THEIR_OWN % taken)
+        names = _named(footer)
         pairs: List[_Pair] = []
         for index, name, text in placed(names, _ours(footer.pairs), wanted):
             pairs.append(footer.pairs[index] if text is None and index is not None
@@ -212,3 +212,9 @@ class ParquetHandler(Handler):
             return data
         new = footer.with_pairs(pairs)
         return data[:footer.start] + new + struct.pack("<I", len(new)) + MAGIC
+
+    def taken_in(self, data: bytes, md: Metadata) -> List[Entry]:
+        return taken_in(_named(_Footer(data)), md)
+
+    def write_notes(self, old: bytes, new: bytes) -> List[str]:
+        return change_notes(_named(_Footer(old)), _named(_Footer(new)))

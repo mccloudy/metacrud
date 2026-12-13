@@ -26,7 +26,7 @@ import tempfile
 from typing import Dict, List, Optional, Tuple, Type
 
 from . import xmp
-from .model import Metadata, ImprintError, STORED_FORMS
+from .model import Entry, Metadata, ImprintError, STORED_FORMS
 
 
 class Handler:
@@ -91,6 +91,13 @@ class Handler:
         """The sheets of a workbook in order, each as its name and the
         headings of its columns; None for a file that is not a workbook."""
         return None
+
+    def taken_in(self, data: bytes, md: Metadata) -> List[Entry]:
+        """The entries that a write of md brings with it: what someone else
+        stored in the file under a name that will read as a key once md's
+        prefixes are declared there.  They are written with md, so that
+        nothing of theirs is lost and the file reads back as written."""
+        return []
 
     def write_notes(self, old: bytes, new: bytes) -> List[str]:
         """What the user is to be told about a write that turned old into
@@ -215,6 +222,7 @@ def write(path: str, md: Metadata, backup: bool = False, compact: bool = True,
     handler = handler_for(path, data)
     md = md.copy().migrate_legacy()
     try:
+        md.entries.extend(handler.taken_in(data, md))
         objections = handler.objections(data, md)
         if objections and not force:
             raise ImprintError(objections[0])

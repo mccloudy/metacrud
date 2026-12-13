@@ -8372,7 +8372,7 @@ class NetcdfTests(Base):
         self.assertEqual(self.run_cli("clear", path)[0], 0)
         self.assertEqual(rb(path), rb(os.path.join(FIXTURES, "sample.nc")))
 
-    def test_an_attribute_named_like_a_key_of_an_unknown_prefix_is_left_alone(self):
+    def test_an_attribute_named_like_a_key_is_someone_elses_until_its_prefix_is_declared(self):
         path = self.copy("sample.nc")
         data = rb(path)
         header = netcdf_mod._Header(data)
@@ -8387,12 +8387,17 @@ class NetcdfTests(Base):
         self.assertEqual(md.opaque, self.FOREIGN + ["lab:probe", "Note"])
         self.run_cli("set", path, "title=T")
         self.assertEqual(imprint.read(path).opaque, self.FOREIGN + ["lab:probe", "Note"])
-        # Declaring the prefix would make that attribute an entry nobody set.
-        before = rb(path)
-        self.assertEqual(self.run_cli("set", path, "lab:site=Reef", "--prefix",
-                                      "lab=http://lab.example/ns#"),
-                         (2, "", self.printed(path, netcdf_mod.THEIR_OWN % "lab:probe")))
-        self.assertEqual(rb(path), before)
+        # Declaring the prefix makes that attribute an entry, kept as it was.
+        code, out, err = self.run_cli("set", path, "lab:site=Reef", "--prefix",
+                                      "lab=http://lab.example/ns#")
+        self.assertEqual((code, out), (0, ""))
+        self.assertIn(self.printed(path, nativeattrs.TAKEN_IN % "lab:probe"), err)
+        md = imprint.read(path)
+        self.assertEqual((md.get("lab:probe"), md.get("lab:site"), md.opaque),
+                         (["P-7"], ["Reef"], self.FOREIGN + ["Note"]))
+        # Setting it says what it is from then on, with nothing more to tell.
+        self.assertNotIn("lab:probe", self.run_cli("set", path, "lab:probe=P-9")[2])
+        self.assertEqual(imprint.read(path).get("lab:probe"), ["P-9"])
 
     def test_writing_what_is_there_changes_nothing(self):
         for name in self.SAMPLES:
@@ -8423,6 +8428,27 @@ class NetcdfTests(Base):
         theirs = [each for each in header.globals.attributes if each.name == "title"]
         self.assertEqual([(each.kind, each.values) for each in theirs],
                          [(4, struct.pack(">i", 7))])
+
+    def test_a_number_under_a_keys_name_is_replaced_when_the_key_is_set(self):
+        path = self.copy("sample.nc")
+        data = rb(path)
+        header = netcdf_mod._Header(data)
+        layout = header.layout
+        raw = layout.named("dc:title") + struct.pack(">I", 4) \
+            + layout.number(1, layout.count) + struct.pack(">i", 7)
+        added = header.globals.attributes + [netcdf_mod._Attribute("dc:title", 4, raw[-4:], raw)]
+        lists = [variable.attributes.raw for variable in header.variables]
+        grown = len(header.built(layout.attribute_list(added), lists, 0)) - header.end
+        wb(path, header.built(layout.attribute_list(added), lists, grown) + data[header.end:])
+        self.assertEqual(imprint.read(path).opaque, self.FOREIGN + ["dc:title"])
+        self.assertEqual(imprint.write(path, imprint.read(path)), [])
+        code, out, err = self.run_cli("set", path, "title=Reef survey")
+        self.assertEqual((code, out), (0, ""))
+        self.assertIn(self.printed(path, nativeattrs.REPLACED % "dc:title"), err)
+        md = imprint.read(path)
+        self.assertEqual((md.get("dc:title"), md.opaque), (["Reef survey"], self.FOREIGN))
+        names = [each.name for each in netcdf_mod._Header(rb(path)).globals.attributes]
+        self.assertEqual(names.count("dc:title"), 1)
 
     def test_the_user_is_told_when_the_data_moves(self):
         path = self.copy("sample.nc")
@@ -8591,13 +8617,16 @@ class ParquetTests(Base):
                          (["Written by Arrow"], ["reef", "shore"]))
         # lab is not a prefix the file declares: that pair is someone else's.
         self.assertEqual(sorted(md.opaque), ["ARROW:schema", "lab:probe"])
-        before = rb(path)
-        self.assertEqual(self.run_cli("set", path, "lab:site=Reef", "--prefix",
-                                      "lab=http://lab.example/ns#"),
-                         (2, "", self.printed(path, parquet_mod.THEIR_OWN % "lab:probe")))
-        self.assertEqual(rb(path), before)
         self.assertEqual(self.run_cli("set", path, "title=Changed"), (0, "", ""))
         self.assertEqual(self.pairs(path)["dc:title"], "Changed")
+        self.assertEqual(self.pairs(path)["lab:probe"], "P-7")
+        # Once the prefix is declared that pair is an entry, kept as it was.
+        self.assertEqual(self.run_cli("set", path, "lab:site=Reef", "--prefix",
+                                      "lab=http://lab.example/ns#"),
+                         (0, "", self.printed(path, nativeattrs.TAKEN_IN % "lab:probe")))
+        md = imprint.read(path)
+        self.assertEqual((md.get("lab:probe"), md.get("lab:site"), sorted(md.opaque)),
+                         (["P-7"], ["Reef"], ["ARROW:schema"]))
         self.assertEqual(self.pairs(path)["lab:probe"], "P-7")
 
     def test_pairs_in_other_shapes_stay(self):
@@ -8615,12 +8644,18 @@ class ParquetTests(Base):
         self.assertEqual([pair.raw for pair in footer.pairs[:3]], odd)
         self.assertEqual(self.run_cli("clear", path), (0, "", ""))
         self.assertEqual(rb(path), original)
-        # A pair named as a key would be, but with no value, is not taken over.
+        # A pair named as a key would be, but with no value, is replaced
+        # when that key is set, and the user is told.
         path = self.with_pairs("sample_bare.parquet", [b"\x18\x08dc:title\x00"])
-        original = rb(path)
+        self.assertEqual(imprint.read(path).opaque, ["dc:title"])
+        self.assertEqual(self.run_cli("set", path, "project=Apollo"), (0, "", ""))
+        self.assertEqual(imprint.read(path).opaque, ["dc:title"])
         self.assertEqual(self.run_cli("set", path, "title=T"),
-                         (2, "", self.printed(path, parquet_mod.THEIR_OWN % "dc:title")))
-        self.assertEqual(rb(path), original)
+                         (0, "", self.printed(path, nativeattrs.REPLACED % "dc:title")))
+        md = imprint.read(path)
+        self.assertEqual((md.get("dc:title"), md.opaque), (["T"], []))
+        self.assertEqual([pair.key for pair in parquet_mod._Footer(rb(path)).pairs].count(
+            "dc:title"), 1)
 
     def test_many_pairs_and_long_values(self):
         path = self.copy("sample.parquet")
@@ -8830,7 +8865,7 @@ class Hdf5Tests(Base):
                           root["column[casts/temp].dc:description"]), ("unit:FT", "Temperature"))
 
     @unittest.skipUnless(have("h5py"), "h5py is not installed")
-    def test_an_attribute_someone_else_wrote_is_not_taken(self):
+    def test_an_attribute_someone_else_wrote_is_replaced_or_taken_in_and_said_so(self):
         import h5py
         path = self.copy("sample.h5")
         with h5py.File(path, "r+") as file:
@@ -8839,15 +8874,29 @@ class Hdf5Tests(Base):
         md = imprint.read(path)
         self.assertEqual((md.entries, sorted(md.opaque)),
                          ([], ["dc:title", "lab:probe", "owner", "revision"]))
-        before = rb(path)
-        for arguments, name in ((["title=T"], "dc:title"),
-                                (["lab:site=Reef", "--prefix", "lab=http://lab.example/ns#"],
-                                 "lab:probe")):
-            with self.subTest(name=name):
-                self.assertEqual(self.run_cli("set", path, *arguments),
-                                 (2, "", self.printed(path, hdf5_mod.THEIR_OWN % name)))
-                self.assertEqual(rb(path), before)
         self.assertEqual(self.run_cli("set", path, "description=Fine"), (0, "", ""))
+        self.assertEqual(sorted(imprint.read(path).opaque),
+                         ["dc:title", "lab:probe", "owner", "revision"])
+        # A number under a key's name is replaced when the key is set.
+        self.assertEqual(self.run_cli("set", path, "title=T"),
+                         (0, "", self.printed(path, nativeattrs.REPLACED % "dc:title")))
+        self.assertEqual(self.attributes(path)["dc:title"], "T")
+        # Text under a name that becomes a key is kept, as an entry.
+        self.assertEqual(self.run_cli("set", path, "lab:site=Reef", "--prefix",
+                                      "lab=http://lab.example/ns#"),
+                         (0, "", self.printed(path, nativeattrs.TAKEN_IN % "lab:probe")))
+        md = imprint.read(path)
+        self.assertEqual((md.get("lab:probe"), md.get("lab:site"), md.get("dc:title")),
+                         (["P-7"], ["Reef"], ["T"]))
+        self.assertEqual(sorted(md.opaque), ["owner", "revision"])
+        # Setting a key someone else's text is under replaces that text.
+        path = self.copy("sample.h5")
+        with h5py.File(path, "r+") as file:
+            file.attrs["lab:probe"] = "P-7"
+        self.assertEqual(self.run_cli("set", path, "lab:probe=P-9", "--prefix",
+                                      "lab=http://lab.example/ns#"),
+                         (0, "", self.printed(path, nativeattrs.REPLACED % "lab:probe")))
+        self.assertEqual(imprint.read(path).get("lab:probe"), ["P-9"])
 
     @unittest.skipUnless(have("h5py") and have("netCDF4"), "h5py or netCDF4 is not installed")
     def test_a_netcdf4_file_has_the_conventions_names_as_copies(self):
