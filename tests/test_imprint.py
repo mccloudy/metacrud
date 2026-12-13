@@ -6342,6 +6342,12 @@ class EpubTests(Base):
 
     SAMPLES = ("sample.epub", "sample_epub2.epub", "sample_refined.epub")
 
+    def fill_book(self, path):
+        """As Base.fill, but without the empty value in an EPUB 3 book, which
+        does not allow one."""
+        version3 = epub_mod._Package(EpubTests.package(self, path)).version3
+        return self.fill(path, keep=("local:empty",) if version3 else ())
+
     def package(self, path):
         """The text of the book's package file."""
         book = epub_mod._Book(rb(path))
@@ -6356,7 +6362,7 @@ class EpubTests(Base):
         for name in self.SAMPLES:
             with self.subTest(file=name):
                 path = self.copy(name)
-                md = self.fill(path)
+                md = self.fill_book(path)
                 got = imprint.read(path)
                 self.assertEqual(got, md)
                 self.assertEqual(got.get("dc:subject"), ["sales", "finance", "north-west"])
@@ -6374,7 +6380,7 @@ class EpubTests(Base):
                 path = self.copy(name)
                 before = self.parts(path, but=".opf")
                 names = [part[0] for part in self.parts(path)]
-                self.fill(path)
+                self.fill_book(path)
                 self.assertEqual(self.parts(path, but=".opf"), before)
                 self.assertEqual([part[0] for part in self.parts(path)], names)
                 with zipfile.ZipFile(path) as book:
@@ -6388,7 +6394,7 @@ class EpubTests(Base):
             with self.subTest(file=name):
                 path = self.copy(name)
                 before = self.package(path)
-                self.fill(path)
+                self.fill_book(path)
                 after = self.package(path)
                 cut = re.compile(r"<metadata\b.*</metadata>", re.S)
                 declared = re.compile(r' prefix="[^"]*"')
@@ -6410,7 +6416,7 @@ class EpubTests(Base):
         for name, pieces in kept.items():
             with self.subTest(file=name):
                 path = self.copy(name)
-                self.fill(path)
+                self.fill_book(path)
                 text = self.package(path)
                 for piece in pieces:
                     self.assertEqual(text.count(piece), 1, piece)
@@ -6463,7 +6469,7 @@ class EpubTests(Base):
                 path = self.copy(name)
                 before = self.package(path)
                 original = imprint.read(path)
-                self.fill(path)
+                self.fill_book(path)
                 imprint.write(path, original)
                 self.assertEqual(self.package(path), before)
 
@@ -6560,6 +6566,35 @@ class EpubTests(Base):
         self.assertEqual(imprint.write(path, md, force=True), ["an EPUB must keep dc:language"])
         self.assertEqual(imprint.read(path), md)
         self.assertEqual(imprint.write(path, md), [])
+
+    def test_an_empty_value_is_refused_in_epub_3(self):
+        """EPUB 3 allows no Dublin Core or <meta> element with no text but white space."""
+        for name, key, value in (("sample.epub", "local:note", ""),
+                                 ("sample.epub", "dc:creator", " \n "),
+                                 ("sample_refined.epub", "dc:subject", "\t")):
+            with self.subTest(file=name, key=key):
+                path = self.copy(name)
+                original = rb(path)
+                md = imprint.read(path)
+                md.set(key, ["kept", value])
+                objection = "EPUB 3 does not allow %s to be empty" % key
+                self.assertEqual(imprint.objections(path, md), [objection])
+                with self.assertRaises(ImprintError):
+                    imprint.write(path, md)
+                self.assertEqual(rb(path), original)
+                self.assertEqual(imprint.write(path, md, force=True), [objection])
+                self.assertEqual(imprint.read(path), md)
+                # What the book holds already is not objected to again.
+                self.assertEqual(imprint.objections(path, md), [])
+
+    def test_an_empty_value_is_no_objection_in_epub_2(self):
+        path = self.copy("sample_epub2.epub")
+        md = imprint.read(path)
+        md.set("local:note", [""])
+        md.set("dc:subject", [" "])
+        self.assertEqual(imprint.objections(path, md), [])
+        self.assertEqual(imprint.write(path, md), [])
+        self.assertEqual(imprint.read(path), md)
 
     def test_force_changes_nothing_for_other_formats(self):
         for name in ("sample.txt", "sample.png", "sample.odt"):
@@ -14938,7 +14973,7 @@ class IndependentParserTests(Base):
             with self.subTest(name):
                 path = self.copy(name)
                 before = subprocess.run(["epubcheck", "--quiet", path], capture_output=True)
-                self.fill(path)
+                EpubTests.fill_book(self, path)
                 after = subprocess.run(["epubcheck", "--quiet", path], capture_output=True)
                 self.assertEqual(after.returncode, before.returncode, after.stderr)
 
