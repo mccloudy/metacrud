@@ -89,9 +89,9 @@ dc:creator?`), and an unknown prefix is refused with the nearest known one.
 `set`, `add`, `delete`, `clear`, `column`, `prefix`, `apply` and `copy` accept `--backup`
 to keep the original as `FILE.bak`, and `--force` to write what the file's
 format does not allow, which is otherwise refused: removing the identifier,
-title or language of an EPUB book, or storing in a file that keeps XMP a
-value XMP has no place for (a date such as `next week`, a second
-`dc:identifier`). In Python, `imprint.write(path, metadata, force=True)`,
+title or language of an EPUB book, an empty value in an EPUB 3 book, or
+storing in a file that keeps XMP a value XMP has no place for (a date such
+as `next week`, a second `dc:identifier`). In Python, `imprint.write(path, metadata, force=True)`,
 and `imprint.objections(path, metadata)` says beforehand what a write would
 be refused for.
 
