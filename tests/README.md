@@ -146,6 +146,12 @@ gh workflow run full.yml --ref BRANCH
 
 `python tools/run_full.py` gives the same report on your own machine.
 
+The full run also has a trial job for compressed tar archives (GitHub issue
+98), which imprint does not handle yet: `tools/try_compressed_tar.py` builds a
+`.tar.gz`, `.tar.bz2` and `.tar.xz` with imprint's header as a compressed
+member of its own in front of the original stream, and has each system's tar
+programs and 7-Zip list and extract them.
+
 The window tests do not ask the display whether a widget is drawn, where a row
 is on screen or which box has the keyboard: a display may answer late or not
 at all, and WSL's does. They ask the layout, and call what a key press or a

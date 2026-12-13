@@ -14484,6 +14484,22 @@ class FullRunTests(unittest.TestCase):
                                  "not allowed: %s: qpdf not installed" % test.id()])
 
 
+class CompressedTarTrialTests(Base):
+    """tools/try_compressed_tar.py, which tries compressed archives on GitHub's machines."""
+
+    def test_each_archive_is_imprints_header_then_the_original(self):
+        trial = importlib.import_module("tools.try_compressed_tar")
+        plain = trial.plain_archive()
+        for path in trial.build(self.dir):
+            with self.subTest(archive=os.path.basename(path)):
+                with tarfile.open(path) as archive:
+                    self.assertEqual({member.name: archive.extractfile(member).read()
+                                      for member in archive.getmembers()}, trial.MEMBERS)
+                    self.assertIn("IMPRINT.block", archive.pax_headers)
+                suffix = path[path.index(".tar"):]
+                self.assertTrue(rb(path).endswith(trial.COMPRESSORS[suffix](plain)))
+
+
 class IndependentParserTests(Base):
     """Files we have written must still open in other software and show our values."""
 
