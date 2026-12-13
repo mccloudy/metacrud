@@ -25,16 +25,30 @@ spelling, shared by those handlers:
 
 A line break or a backslash inside a value is written as in the text form
 (`\\n`, `\\\\`), so the lines can be told apart.
+
+A format whose conventions already name an attribute for something (a
+NetCDF file's `title`) keeps that key there, when it has one value.  And a
+key about a column that the format has as a thing of its own (a variable, a
+dataset) is an attribute of that thing, named by the key alone.
 """
 from __future__ import annotations
 
 from typing import Container, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
-from ..model import (FM_PREFIX, KNOWN_PREFIXES, Entry, ImprintError, Scope, escape_value,
-                     format_key, parse_key, unescape_value)
+from ..model import (FM_PREFIX, KNOWN_PREFIXES, Entry, ImprintError, Metadata, Scope,
+                     escape_value, format_key, parse_key, prefixes_beside_native,
+                     unescape_value)
 
 PREFIXES_NAME = "%s:prefixes" % FM_PREFIX
 _PREFIX_LINE = "%s = %s"
+COLUMN = "column"
+
+# What a store holds: each name with its text, None for a value that is not
+# text imprint can keep exactly.
+Named = Sequence[Tuple[str, Optional[str]]]
+# The keys a format's conventions name attributes for, each with those
+# names: the first is written, any is read.
+NativeNames = Sequence[Tuple[str, Tuple[str, ...]]]
 
 
 def text_of(values: Iterable[str]) -> str:
@@ -120,3 +134,127 @@ def newly_read(present: Sequence[Tuple[str, Optional[str]]], was: Mapping[str, s
                 and key_named(name, now) is not None:
             return name
     return None
+
+
+def not_ours(present: Named, ours: Container[str], wanted: Container[str]) -> Optional[str]:
+    """The first name wanted that the store already holds for someone else;
+    None when there is none."""
+    for name, _ in present:
+        if name in wanted and name not in ours:
+            return name
+    return None
+
+
+def declared_among(present: Named) -> Dict[str, str]:
+    """The prefixes a file declares, in the value that lists them."""
+    for name, text in present:
+        if name == PREFIXES_NAME and text is not None:
+            return prefixes_in(text)
+    return {}
+
+
+def entries_among(present: Named, native: NativeNames = ()) -> Tuple[List[Entry], List[str]]:
+    """The entries about the file that its own named values hold, and the
+    names of the values that are not imprint's to edit.
+
+    A value named by a key in full is that key's.  A value a convention
+    names is its key's too, unless the key is also there under its own
+    name; of several names for one key the first that is there is read.
+    """
+    texts = dict(present)
+    declared = declared_among(present)
+    by_key = {name: key_named(name, declared) for name, text in present if text is not None}
+    held = {found for found in by_key.values() if found is not None}
+    entries: List[Entry] = []
+    foreign: List[str] = []
+    for name, text in present:
+        found = by_key.get(name)
+        key = _native_key(name, native)
+        if name == PREFIXES_NAME and text is not None:
+            continue
+        if found is not None and text is not None:
+            entries.extend(Entry(found[0], found[1], value) for value in values_of(text))
+        elif text is not None and key and (None, key) not in held \
+                and _first_there(key, texts, native) == name:
+            entries.append(Entry(None, key, text))
+        else:
+            foreign.append(name)
+    return entries, foreign
+
+
+def _native_key(name: str, native: NativeNames) -> Optional[str]:
+    """The key a convention's name stands for, or None."""
+    for key, names in native:
+        if name in names:
+            return key
+    return None
+
+
+def _first_there(key: str, texts: Mapping[str, Optional[str]], native: NativeNames) -> str:
+    """The name read for a key several names stand for: the first of them
+    that the file has as text; '' when it has none."""
+    there = [name for name in dict(native)[key] if texts.get(name) is not None]
+    return there[0] if there else ""
+
+
+def part_keys(present: Named, declared: Mapping[str, str]) -> Dict[str, str]:
+    """The values of a part of the file (a variable, a dataset) that are
+    read as entries about it: the key each is named by, by its name."""
+    keys = {}
+    for name, text in present:
+        found = key_named(name, declared)
+        if found is not None and found[0] is None and text is not None:
+            keys[name] = found[1]
+    return keys
+
+
+def part_entries(present: Named, declared: Mapping[str, str], scope: tuple) -> List[Entry]:
+    """The entries the values of a part of the file hold about it."""
+    keys = part_keys(present, declared)
+    return [Entry(scope, keys[name], value)
+            for name, text in present if name in keys
+            for value in values_of(text or "")]
+
+
+class Wanted:
+    """The named values a file is to have for some metadata: the file's own
+    by name, those of each column that is a thing of its own by the column's
+    name, and the prefixes to declare."""
+
+    def __init__(self, md: Metadata, columns: Container[str], present: Named,
+                 native: NativeNames = (), native_prefixes: Sequence[str] = ()) -> None:
+        self.globals: Dict[str, str] = {}
+        self.of_column: Dict[str, Dict[str, str]] = {}
+        there = [name for name, text in present if text is not None]
+        beside: List[Entry] = []
+        for scope, key, values in grouped(md.entries):
+            name = _native_name(key, values, there, native) if scope is None else None
+            if name is not None:
+                self.globals[name] = values[0]
+                continue
+            beside.extend(Entry(scope, key, value) for value in values)
+            if scope is not None and len(scope) == 2 and scope[0] == COLUMN \
+                    and scope[1] in columns:
+                self.of_column.setdefault(scope[1], {})[key] = text_of(values)
+            else:
+                self.globals[format_key(scope, key)] = text_of(values)
+        self.prefixes = prefixes_beside_native(md, beside, native_prefixes)
+        if self.prefixes:
+            self.globals[PREFIXES_NAME] = prefixes_text(self.prefixes)
+
+    def names(self) -> List[str]:
+        """Every name wanted, the file's and the columns'."""
+        return list(self.globals) + [name for wanted in self.of_column.values()
+                                     for name in wanted]
+
+
+def _native_name(key: str, values: List[str], there: List[str],
+                 native: NativeNames) -> Optional[str]:
+    """The convention's name a key about the file is kept under, or None
+    when it is kept under its own: a key no convention names, or one with
+    several values."""
+    names = dict(native).get(key)
+    if names is None or len(values) != 1:
+        return None
+    found = [name for name in names if name in there]
+    return found[0] if found else names[0]

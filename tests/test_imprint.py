@@ -70,6 +70,7 @@ from imprint.handlers import notebook as notebook_mod    # noqa: E402
 from imprint.handlers import ziparchive as zip_mod    # noqa: E402
 from imprint.handlers import tar as tar_mod      # noqa: E402
 from imprint.handlers import netcdf as netcdf_mod    # noqa: E402
+from imprint.handlers import hdf5 as hdf5_mod    # noqa: E402
 from imprint.handlers import parquet as parquet_mod, thriftcompact    # noqa: E402
 from imprint.handlers import jsonfile as json_mod, jsonmember    # noqa: E402
 from imprint.handlers import riff as riff_mod    # noqa: E402
@@ -8241,6 +8242,24 @@ class NetcdfTests(Base):
                 self.assertEqual(imprint.write(path, imprint.read(path)), [])
                 self.assertEqual(rb(path), original)
 
+    def test_a_name_someone_else_uses_for_a_number_is_not_taken(self):
+        path = self.copy("sample.nc")
+        data = rb(path)
+        header = netcdf_mod._Header(data)
+        layout = header.layout
+        raw = layout.named("title") + struct.pack(">I", 4) + layout.number(1, layout.count) \
+            + struct.pack(">i", 7)
+        added = header.globals.attributes + [netcdf_mod._Attribute("title", 4, raw[-4:], raw)]
+        lists = [variable.attributes.raw for variable in header.variables]
+        new = header.built(layout.attribute_list(added), lists, 0)
+        wb(path, header.built(layout.attribute_list(added), lists, len(new) - header.end)
+           + data[header.end:])
+        before = rb(path)
+        self.assertEqual(imprint.read(path).opaque, self.FOREIGN + ["title"])
+        self.assertEqual(self.run_cli("set", path, "title=Reef survey"),
+                         (2, "", self.printed(path, netcdf_mod.THEIR_OWN % "title")))
+        self.assertEqual(rb(path), before)
+
     def test_the_user_is_told_when_the_data_moves(self):
         path = self.copy("sample.nc")
         self.assertEqual(self.run_cli("set", path, "title=Reef survey"),
@@ -8296,10 +8315,11 @@ class NetcdfTests(Base):
                 with self.assertRaises(ImprintError):
                     imprint.read(path)
         path = os.path.join(self.dir, "four.nc")
-        wb(path, netcdf_mod.HDF5_SIGNATURE + b"\x00" * 64)
+        wb(path, hdf5_mod.SIGNATURE + b"\x00" * 64)
         with self.assertRaises(ImprintError) as caught:
             imprint.read(path)
-        self.assertEqual(str(caught.exception), self.refusal(path, netcdf_mod.NETCDF4))
+        self.assertEqual(str(caught.exception), self.refusal(
+            path, hdf5_mod.UNREADABLE if have("h5py") else hdf5_mod.NEEDS_H5PY))
         # A list that is neither absent nor of the kind expected.
         path = os.path.join(self.dir, "odd.nc")
         wb(path, whole[:8] + b"\x00\x00\x00\x0c" + whole[12:])
@@ -8431,6 +8451,12 @@ class ParquetTests(Base):
         self.assertEqual([pair.raw for pair in footer.pairs[:3]], odd)
         self.assertEqual(self.run_cli("clear", path), (0, "", ""))
         self.assertEqual(rb(path), original)
+        # A pair named as a key would be, but with no value, is not taken over.
+        path = self.with_pairs("sample_bare.parquet", [b"\x18\x08dc:title\x00"])
+        original = rb(path)
+        self.assertEqual(self.run_cli("set", path, "title=T"),
+                         (2, "", self.printed(path, parquet_mod.THEIR_OWN % "dc:title")))
+        self.assertEqual(rb(path), original)
 
     def test_many_pairs_and_long_values(self):
         path = self.copy("sample.parquet")
@@ -8518,6 +8544,181 @@ class ThriftCompactTests(unittest.TestCase):
                 with self.assertRaises(ImprintError) as caught:
                     thriftcompact.Reader(data).fields()
                 self.assertEqual(str(caught.exception), thriftcompact.DAMAGED)
+
+
+class Hdf5Tests(Base):
+    """HDF5 files, and NetCDF-4 files, through the h5py package."""
+
+    # The attributes a NetCDF file's conventions name, which imprint writes.
+    NATIVE = ("title", "institution", "source", "summary", "comment", "creator_name")
+
+    def content(self, path):
+        """Everything in the file that is not imprint's: each group and
+        dataset by path, with its values and its other attributes."""
+        import h5py
+        found = {}
+        with h5py.File(path, "r") as file:
+            items = {"/": file}
+            file.visititems(lambda name, item: items.__setitem__(name, item))
+            for name, item in items.items():
+                values = item[()].tolist() if isinstance(item, h5py.Dataset) else None
+                others = {each: repr(item.attrs[each]) for each in item.attrs
+                          if ":" not in each and each not in self.NATIVE}
+                found[name] = (values, others)
+        return found
+
+    def attributes(self, path, item="/"):
+        import h5py
+        with h5py.File(path, "r") as file:
+            return {name: file[item].attrs[name] for name in file[item].attrs}
+
+    def test_the_handlers_are_there_with_or_without_h5py(self):
+        by_extension = {extension: handler.name for handler in imprint.supported_formats()
+                        for extension in handler.extensions}
+        self.assertEqual((by_extension[".h5"], by_extension[".hdf5"], by_extension[".nc"]),
+                         ("hdf5", "hdf5", "netcdf"))
+
+    def test_without_h5py_the_file_is_refused_and_says_why(self):
+        for name in ("sample.h5", "sample_nc4.nc"):
+            with self.subTest(file=name):
+                path = self.copy(name)
+                original = rb(path)
+                with mock.patch.dict(sys.modules, {"h5py": None}):
+                    with self.assertRaises(ImprintError) as caught:
+                        imprint.read(path)
+                    self.assertEqual(str(caught.exception),
+                                     self.refusal(path, hdf5_mod.NEEDS_H5PY))
+                    self.assertEqual(self.run_cli("set", path, "title=T"),
+                                     (2, "", self.printed(path, hdf5_mod.NEEDS_H5PY)))
+                    # A classic NetCDF file needs nothing.
+                    self.assertEqual(imprint.read(self.copy("sample.nc")).entries, [])
+                self.assertEqual(rb(path), original)
+
+    @unittest.skipUnless(have("h5py"), "h5py is not installed")
+    def test_samples_are_read(self):
+        md = imprint.read(self.copy("sample.h5"))
+        self.assertEqual((md.entries, md.opaque), ([], ["owner", "revision"]))
+        md = imprint.read(self.copy("sample_nc4.nc"))
+        self.assertEqual([(entry.key, entry.value) for entry in md.entries],
+                         [("dc:title", "Reef survey"), ("dc:publisher", "Marine Lab")])
+        self.assertIn("history", md.opaque)
+
+    @unittest.skipUnless(have("h5py"), "h5py is not installed")
+    def test_everything_else_in_the_file_is_what_it_was(self):
+        for name in ("sample.h5", "sample_nc4.nc"):
+            with self.subTest(file=name):
+                path = self.copy(name)
+                before = self.content(path)
+                filled = self.fill(path)
+                self.assertEqual(imprint.read(path), filled)
+                self.assertEqual(self.content(path), before)
+                self.assertEqual(self.run_cli("list", path)[0], 0)
+                unchanged = rb(path)
+                self.assertEqual(imprint.write(path, imprint.read(path)), [])
+                self.assertEqual(rb(path), unchanged)
+                self.assertEqual(self.run_cli("clear", path), (0, "", ""))
+                self.assertEqual(imprint.read(path).entries, [])
+                self.assertEqual(self.content(path), before)
+
+    @unittest.skipUnless(have("h5py"), "h5py is not installed")
+    def test_keys_are_attributes_of_the_root_and_of_datasets(self):
+        path = self.copy("sample.h5")
+        self.assertEqual(self.run_cli(
+            "set", path, "title=Reef survey", "creator=Ann Lee", "creator=Bo Chen",
+            "column[depth].qudt:hasUnit=unit:M", "column[casts/temp].dc:description=Temperature",
+            "column[salinity].qudt:hasUnit=unit:PSU", "sheet[Summary].local:reviewed=yes"),
+            (0, "", ""))
+        root = self.attributes(path)
+        self.assertEqual({name: value for name, value in root.items()
+                          if name not in ("owner", "revision")}, {
+            "dc:title": "Reef survey",
+            "dc:creator": "Ann Lee\nBo Chen",
+            "column[salinity].qudt:hasUnit": "unit:PSU",
+            "sheet[Summary].local:reviewed": "yes",
+            "imprint:prefixes": "dc = http://purl.org/dc/elements/1.1/\n"
+                                "qudt = http://qudt.org/schema/qudt/\n"
+                                "unit = http://qudt.org/vocab/unit/\n"
+                                "local = urn:imprint:local/"})
+        self.assertEqual((root["owner"], int(root["revision"])), ("Marine Lab", 3))
+        self.assertEqual(self.attributes(path, "depth"), {"units": "m", "qudt:hasUnit": "unit:M"})
+        self.assertEqual(self.attributes(path, "casts/temp"), {"dc:description": "Temperature"})
+        md = imprint.read(path)
+        self.assertEqual(md.get("dc:description", ("column", "casts/temp")), ["Temperature"])
+        self.assertEqual(md.get("qudt:hasUnit", ("column", "salinity")), ["unit:PSU"])
+        self.run_cli("delete", path, "column[depth].qudt:hasUnit")
+        self.assertEqual(self.attributes(path, "depth"), {"units": "m"})
+
+    @unittest.skipUnless(have("h5py"), "h5py is not installed")
+    def test_an_attribute_someone_else_wrote_is_not_taken(self):
+        import h5py
+        path = self.copy("sample.h5")
+        with h5py.File(path, "r+") as file:
+            file.attrs["dc:title"] = 5
+            file.attrs["lab:probe"] = "P-7"
+        md = imprint.read(path)
+        self.assertEqual((md.entries, sorted(md.opaque)),
+                         ([], ["dc:title", "lab:probe", "owner", "revision"]))
+        before = rb(path)
+        for arguments, name in ((["title=T"], "dc:title"),
+                                (["lab:site=Reef", "--prefix", "lab=http://lab.example/ns#"],
+                                 "lab:probe")):
+            with self.subTest(name=name):
+                self.assertEqual(self.run_cli("set", path, *arguments),
+                                 (2, "", self.printed(path, hdf5_mod.THEIR_OWN % name)))
+                self.assertEqual(rb(path), before)
+        self.assertEqual(self.run_cli("set", path, "description=Fine"), (0, "", ""))
+
+    @unittest.skipUnless(have("h5py") and have("netCDF4"), "h5py or netCDF4 is not installed")
+    def test_a_netcdf4_file_keeps_its_conventions_names(self):
+        import netCDF4
+        path = self.copy("sample_nc4.nc")
+        with netCDF4.Dataset(path) as dataset:
+            before = {name: variable[:].tolist() for name, variable in dataset.variables.items()}
+        self.assertEqual(self.run_cli(
+            "set", path, "title=Reef survey, second pass", "description=A summary",
+            "creator=Ann Lee", "dcterms:license=https://creativecommons.org/licenses/by/4.0/",
+            "column[temp].qudt:hasUnit=unit:DEG_C"), (0, "", ""))
+        with netCDF4.Dataset(path) as dataset:
+            found = {name: dataset.getncattr(name) for name in dataset.ncattrs()}
+            self.assertEqual(found, {
+                "title": "Reef survey, second pass", "institution": "Marine Lab",
+                "history": "made for the imprint tests", "summary": "A summary",
+                "creator_name": "Ann Lee",
+                "dcterms:license": "https://creativecommons.org/licenses/by/4.0/",
+                "imprint:prefixes": "dcterms = http://purl.org/dc/terms/\n"
+                                    "qudt = http://qudt.org/schema/qudt/\n"
+                                    "unit = http://qudt.org/vocab/unit/"})
+            temp = dataset.variables["temp"]
+            self.assertEqual({name: temp.getncattr(name) for name in temp.ncattrs()},
+                             {"units": "degC", "qudt:hasUnit": "unit:DEG_C"})
+            self.assertEqual(temp.filters()["zlib"], True)
+            self.assertEqual({name: variable[:].tolist()
+                              for name, variable in dataset.variables.items()}, before)
+            self.assertEqual(dataset.data_model, "NETCDF4")
+        self.run_cli("add", path, "creator=Bo Chen")
+        with netCDF4.Dataset(path) as dataset:
+            self.assertNotIn("creator_name", dataset.ncattrs())
+            self.assertEqual(dataset.getncattr("dc:creator"), "Ann Lee\nBo Chen")
+
+    @unittest.skipUnless(have("h5py"), "h5py is not installed")
+    def test_a_file_h5py_cannot_open_is_refused(self):
+        for name in ("broken.h5", "broken.nc"):
+            with self.subTest(file=name):
+                path = os.path.join(self.dir, name)
+                data = hdf5_mod.SIGNATURE + b"\x00" * 64
+                wb(path, data)
+                with self.assertRaises(ImprintError) as caught:
+                    imprint.read(path)
+                self.assertEqual(str(caught.exception),
+                                 self.refusal(path, hdf5_mod.UNREADABLE))
+                with self.assertRaises(ImprintError):
+                    imprint.write(path, Metadata())
+                self.assertEqual(rb(path), data)
+        whole = rb(os.path.join(FIXTURES, "sample.h5"))
+        path = os.path.join(self.dir, "cut.h5")
+        wb(path, whole[:600])
+        with self.assertRaises(ImprintError):
+            imprint.read(path)
 
 
 class WorkbookColumnTests(Base):

@@ -40,8 +40,8 @@ from typing import Dict, List, Optional
 
 from ..model import Entry, ImprintError, Metadata, format_key
 from ..registry import Handler, register
-from .nativeattrs import (PREFIXES_NAME, grouped, key_named, newly_read, placed, prefixes_in,
-                          prefixes_text, text_of, values_of)
+from .nativeattrs import (PREFIXES_NAME, grouped, key_named, newly_read, not_ours, placed,
+                          prefixes_in, prefixes_text, text_of, values_of)
 from .thriftcompact import (BINARY, LIST, STOP, STRUCT, Field, Reader, binary, field_header,
                             list_header, structure)
 
@@ -200,7 +200,8 @@ class ParquetHandler(Handler):
         footer = _Footer(data)
         wanted = _wanted(md)
         names = [(pair.key or "", pair.text()) for pair in footer.pairs]
-        taken = newly_read(names, _declared(footer.pairs), md.used_prefixes())
+        taken = newly_read(names, _declared(footer.pairs), md.used_prefixes()) \
+            or not_ours(names, _ours(footer.pairs), wanted)
         if taken is not None:
             raise ImprintError(THEIR_OWN % taken)
         pairs: List[_Pair] = []
