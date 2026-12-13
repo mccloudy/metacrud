@@ -572,12 +572,20 @@ class MetadataEditor:
         return {row: ERROR if any(finding.severity == ERROR for finding in about) else WARNING
                 for row, about in self.row_findings().items()}
 
-    def row_note(self, row_id: str) -> str:
-        """What to say about a row: the findings about it, then what its key means."""
-        said = ["%s: %s" % (finding.severity, finding.message)
+    def row_said(self, row_id: str) -> List[str]:
+        """The findings about a row, each as `severity: message`."""
+        return ["%s: %s" % (finding.severity, finding.message)
                 for finding in self.row_findings().get(row_id, ())]
+
+    def row_note(self, row_id: str) -> str:
+        """What to say about a row at length: each finding on a line, then what its key means."""
+        said = "\n".join(self.row_said(row_id))
         described = self.row_description(row_id)
-        return "  ".join(said + ([described] if described else []))
+        return "\n\n".join(part for part in (said, described) if part)
+
+    def row_line(self, row_id: str) -> str:
+        """What to say about a row in one line: its findings, or else what its key means."""
+        return "  ".join(self.row_said(row_id)) or self.row_description(row_id)
 
     def _row_key(self, row_id: str) -> str:
         """The key shown in a table row, or "" if there is no such row."""
