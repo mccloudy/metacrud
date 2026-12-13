@@ -64,11 +64,35 @@ Requires Python 3 from python.org (the installer looks for `python.exe`, then
 the `py` launcher, and ignores the Microsoft Store stub). On Windows 11 the
 entry is under **Show more options**.
 
+Windows PowerShell runs no scripts unless allowed, so `.\install.ps1` typed on
+its own is refused ("running scripts is disabled on this system"). The commands
+above allow it for that one run with `-ExecutionPolicy Bypass` and change no
+setting.
+
 For Tab completion in PowerShell, `imprint` has to be a command on your path
-(install with `-AddToPath`, then open a new terminal). Add this line to your
-profile (`notepad $PROFILE`); Windows PowerShell and PowerShell 7 each have
-their own:
-`imprint completion powershell | Out-String | Invoke-Expression`
+(install with `-AddToPath`, then open a new terminal). The line that loads it
+is `imprint completion powershell | Out-String | Invoke-Expression`, and there
+are three ways to have it run:
+
+- **In one window:** type the line there.
+- **In every window from a shortcut or a Windows Terminal profile:** start
+  PowerShell as
+  `powershell -NoExit -Command "imprint completion powershell | Out-String | Invoke-Expression"`.
+- **In every window, from your profile:** a script whose path PowerShell keeps
+  in `$PROFILE` (a PowerShell variable, not an environment variable; Windows
+  PowerShell and PowerShell 7 each have their own). The file, and often its
+  folder, does not exist until you make it:
+
+  ```powershell
+  if (-not (Test-Path $PROFILE)) { New-Item -ItemType File -Path $PROFILE -Force }
+  Add-Content $PROFILE 'imprint completion powershell | Out-String | Invoke-Expression'
+  ```
+
+  PowerShell 7 loads it as it is. Windows PowerShell loads no script, the
+  profile included, until scripts are allowed for your account
+  (`Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`); where that is not
+  wanted or not permitted, use one of the first two ways, which run no script
+  file and so need no change.
 
 ## Upgrading from filemeta
 
