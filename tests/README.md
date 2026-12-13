@@ -132,6 +132,20 @@ gh workflow run tests.yml --ref BRANCH
 gh workflow run tests.yml --ref BRANCH -f window_runs=30
 ```
 
+`.github/workflows/full.yml` is the full run: Ubuntu and Windows with
+Python 3.14, every package and program the tests look for installed, and the
+suite run by `tools/run_full.py`. There a skipped test is a check that did not
+run, so the run fails on any skip not allowed for that system (the table
+`ALLOWED_SKIPS`, with the reason for each), and on any interpreter, compiler or
+module that the tests would pass over without a word (`REQUIRED_PROGRAMS`,
+`REQUIRED_MODULES`). It is started by hand too:
+
+```
+gh workflow run full.yml --ref BRANCH
+```
+
+`python tools/run_full.py` gives the same report on your own machine.
+
 The window tests do not ask the display whether a widget is drawn, where a row
 is on screen or which box has the keyboard: a display may answer late or not
 at all, and WSL's does. They ask the layout, and call what a key press or a
