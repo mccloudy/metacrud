@@ -42,7 +42,21 @@ Scope = Optional[tuple]
 
 
 class MetacrudError(Exception):
-    """Any user-facing error raised by metacrud."""
+    """Any error metacrud reports to a user.
+
+    Raised for a file that cannot be read or written (missing, damaged,
+    encrypted, of an unsupported kind), for a key or prefix that is not valid,
+    and for a value a format cannot hold.  The message is one line, written
+    for the person who made the request; a message about a file names the
+    file first.
+
+    Example:
+        >>> try:
+        ...     metacrud.parse_key("not a key")
+        ... except metacrud.MetacrudError as error:
+        ...     print(str(error).split(":")[0])
+        invalid key 'local
+    """
 
 
 # The namespace of the terms metacrud itself defines.
@@ -140,11 +154,27 @@ SINGLE_VALUED = {"dc:title", "dc:description", "dc:rights"}
 
 
 def split_values(key: str, value: str, separator: str) -> List[str]:
-    """Several values typed as one, such as "sales,finance" split at ",".
+    """Split several values typed as one.
 
-    The spaces around each value are dropped, and so are empty values.  A key
-    that holds one value is never split.  Raises MetacrudError for an empty
-    separator.
+    The spaces around each piece are dropped, and so are empty pieces.  A
+    key that holds one value, such as ``dc:title``, is never split.
+
+    Args:
+        key: The key the values are for, in full (``"dc:subject"``).
+        value: The text that was typed.
+        separator: The text to split at, such as ``","``.
+
+    Returns:
+        The values, in the order typed.
+
+    Raises:
+        MetacrudError: The separator is empty.
+
+    Example:
+        >>> metacrud.split_values("dc:subject", "sales, finance,", ",")
+        ['sales', 'finance']
+        >>> metacrud.split_values("dc:title", "Sales, by region", ",")
+        ['Sales, by region']
     """
     if not separator:
         raise MetacrudError("the text to split values at is empty")
@@ -164,6 +194,26 @@ _SCOPED_RE = re.compile(
 
 @dataclass(frozen=True)
 class Entry:
+    """One key and one value, about a file or about one part of it.
+
+    A key with several values is several entries.  An entry cannot be
+    changed; make another.
+
+    Attributes:
+        scope: The part of the file the entry is about, None for the file as
+            a whole.  A part is a tuple of its kind and its name, such as
+            ``("column", "depth")``; a part of a part has the outer part as
+            a third item, ``("column", "depth", ("sheet", "Summary"))``.
+        key: The key in full, a prefix and a name: ``"dc:title"``.
+        value: The value, as text.
+
+    Example:
+        >>> entry = metacrud.Entry(("column", "depth"), "qudt:hasUnit", "unit:M")
+        >>> entry.key, entry.value
+        ('qudt:hasUnit', 'unit:M')
+        >>> metacrud.format_key(entry.scope, entry.key)
+        'column[depth].qudt:hasUnit'
+    """
     scope: Scope
     key: str
     value: str
@@ -238,11 +288,30 @@ def _scope_and_rest(text: str) -> Tuple[Scope, int]:
 
 
 def parse_key(text: str) -> Tuple[Scope, str]:
-    """Parse 'column[air_temp].qudt:hasUnit' -> (('column','air_temp'), 'qudt:hasUnit').
+    """Take a key as typed apart into the part it is about and the key itself.
 
-    A part of a part is written outermost first:
-    'sheet[Summary].column[depth].qudt:hasUnit' ->
-    (('column', 'depth', ('sheet', 'Summary')), 'qudt:hasUnit')."""
+    A short name is replaced by the key it stands for (``title`` is
+    ``dc:title``), and a name with no prefix is put under ``local``.  A part
+    of a part is written outermost first.
+
+    Args:
+        text: The key as typed, such as ``"column[depth].qudt:hasUnit"``.
+
+    Returns:
+        The scope (None for the whole file, else a tuple as in
+        :class:`Entry`) and the key in full.
+
+    Raises:
+        MetacrudError: The text is not a key.
+
+    Example:
+        >>> metacrud.parse_key("title")
+        (None, 'dc:title')
+        >>> metacrud.parse_key("column[depth].qudt:hasUnit")
+        (('column', 'depth'), 'qudt:hasUnit')
+        >>> metacrud.parse_key("sheet[Summary].column[depth].project")
+        (('column', 'depth', ('sheet', 'Summary')), 'local:project')
+    """
     text = text.strip()
     scope, start = _scope_and_rest(text)
     return scope, normalize_key(text[start:])
@@ -259,14 +328,41 @@ def split_scope(text: str) -> Tuple[str, str]:
 
 
 def format_scope(scope: tuple) -> str:
-    """A part of a file as written in a key: ('column','air_temp') -> 'column[air_temp]',
-    and a part of a part outermost first: 'sheet[Summary].column[depth]'."""
+    """Write a part of a file the way a key names it.
+
+    Args:
+        scope: The part, a tuple as in :class:`Entry`.  Not None.
+
+    Returns:
+        The part as text, a part of a part outermost first.
+
+    Example:
+        >>> metacrud.format_scope(("column", "depth"))
+        'column[depth]'
+        >>> metacrud.format_scope(("column", "depth", ("sheet", "Summary")))
+        'sheet[Summary].column[depth]'
+    """
     own = "%s[%s]" % (scope[0], _esc_scope(scope[1]))
     outer = scope_within(scope)
     return own if outer is None else "%s.%s" % (format_scope(outer), own)
 
 
 def format_key(scope: Scope, key: str) -> str:
+    """Write a key with the part it is about, the reverse of :func:`parse_key`.
+
+    Args:
+        scope: The part the key is about, None for the whole file.
+        key: The key in full, such as ``"dc:title"``.
+
+    Returns:
+        The key as it is typed and shown.
+
+    Example:
+        >>> metacrud.format_key(None, "dc:title")
+        'dc:title'
+        >>> metacrud.format_key(("column", "depth"), "qudt:hasUnit")
+        'column[depth].qudt:hasUnit'
+    """
     if scope is None:
         return key
     return "%s.%s" % (format_scope(scope), key)
@@ -309,7 +405,38 @@ def parse_line(line: str) -> Tuple[str, str]:
 
 
 class Metadata:
-    """Ordered collection of entries and prefix declarations."""
+    """The metadata of one file: its entries in order, and its prefixes.
+
+    :func:`read` returns one, :func:`write` stores one.  An empty one is made
+    with ``Metadata()`` and filled with :meth:`set` and :meth:`add`.  Two are
+    equal when they hold the same entries, in any order.
+
+    Attributes:
+        entries: The entries (:class:`Entry`), in the order stored.
+        prefixes: The prefixes the file declares, each with its address.
+        offered: Further prefixes that may be used without being declared,
+            such as those of local vocabularies.  Not stored; one is
+            declared when a key or value uses it.
+        opaque: Keys the file holds that metacrud shows but cannot edit.
+        notes: What the reader has to say about the file, such as a part
+            of the metadata it could not read.  Never stored.
+        form: For a format with two forms (JSON, XMP), the one the file is
+            in, or the one to write; None when the file shows neither.
+
+    Example:
+        >>> md = metacrud.Metadata()
+        >>> md.set("dc:title", ["Harbor survey"])
+        >>> md.add("dc:subject", "tides")
+        >>> md.set("qudt:hasUnit", ["unit:M"], ("column", "depth"))
+        >>> for line in md.lines():
+        ...     print(line)
+        @prefix dc = http://purl.org/dc/elements/1.1/
+        @prefix qudt = http://qudt.org/schema/qudt/
+        @prefix unit = http://qudt.org/vocab/unit/
+        dc:title = Harbor survey
+        dc:subject = tides
+        column[depth].qudt:hasUnit = unit:M
+    """
 
     def __init__(self) -> None:
         self.entries: List[Entry] = []
@@ -330,6 +457,28 @@ class Metadata:
 
     # -- prefixes -----------------------------------------------------------
     def declare_prefix(self, prefix: str, iri: str) -> None:
+        """Declare a prefix, or give a declared one another address.
+
+        Prefixes of the well-known vocabularies (``dc``, ``dcterms``, ``qudt``,
+        ``csvw`` and others) need no declaring.
+
+        Args:
+            prefix: The prefix, without the colon.
+            iri: The address of its namespace.  Angle brackets around it are
+                dropped.
+
+        Raises:
+            MetacrudError: The prefix is not a name, is reserved (``xml``,
+                ``xmlns``, ``rdf``, ``x``), or the address is empty or has
+                white space in it.
+
+        Example:
+            >>> md = metacrud.Metadata()
+            >>> md.declare_prefix("lab", "http://lab.example/ns#")
+            >>> md.set("lab:probe", ["P-7"])
+            >>> md.prefixes
+            {'lab': 'http://lab.example/ns#'}
+        """
         if not re.match("^%s$" % _NCNAME, prefix):
             raise MetacrudError("invalid prefix %r" % prefix)
         if prefix in ("xml", "xmlns", "rdf", "x"):
@@ -342,6 +491,27 @@ class Metadata:
         self.prefixes[prefix] = iri
 
     def ensure_prefix(self, key: str) -> None:
+        """Make sure the prefix of a key is declared, declaring a known one.
+
+        :meth:`set` and :meth:`add` call this; it is seldom needed otherwise.
+
+        Args:
+            key: The key in full, such as ``"dc:title"``.
+
+        Raises:
+            MetacrudError: The prefix is neither declared, well known nor
+                offered.
+
+        Example:
+            >>> md = metacrud.Metadata()
+            >>> md.ensure_prefix("dcterms:license")
+            >>> md.prefixes
+            {'dcterms': 'http://purl.org/dc/terms/'}
+            >>> md.ensure_prefix("lab:probe")
+            Traceback (most recent call last):
+                ...
+            metacrud.model.MetacrudError: unknown prefix 'lab': declare it first, e.g. ...
+        """
         prefix = key.split(":", 1)[0]
         if prefix in self.prefixes:
             return
@@ -389,11 +559,56 @@ class Metadata:
 
     # -- CRUD ---------------------------------------------------------------
     def get(self, key: str, scope: Scope = None) -> List[str]:
+        """The values of a key.
+
+        Args:
+            key: The key in full.  Short names are not resolved here; use
+                :func:`parse_key` for a key as typed.
+            scope: The part of the file the key is about, None for the whole
+                file.
+
+        Returns:
+            The values in the order stored; an empty list when there are none.
+
+        Example:
+            >>> md = metacrud.Metadata()
+            >>> md.set("dc:creator", ["Ann Lee", "Bo Chen"])
+            >>> md.get("dc:creator")
+            ['Ann Lee', 'Bo Chen']
+            >>> md.get("dc:creator", ("column", "depth"))
+            []
+        """
         key = self._current(key)
         return [e.value for e in self.entries if e.key == key and e.scope == scope]
 
     def set(self, key: str, values: Iterable[str], scope: Scope = None) -> None:
-        """Replace every value of key (within scope) with the given values."""
+        """Replace every value of a key with the values given.
+
+        The values take the place of the first old one, so the key stays where
+        it was among the entries.  An empty list removes the key.  A well-known
+        prefix used by the key, or by a value such as ``unit:M``, is declared.
+
+        Args:
+            key: The key in full.
+            values: The values; each is stored as text.
+            scope: The part of the file the key is about, None for the whole
+                file.
+
+        Raises:
+            MetacrudError: The key's prefix is unknown, a value has control
+                characters in it, or several values are given for a key that
+                holds one (``dc:title``, ``dc:description``, ``dc:rights``).
+
+        Example:
+            >>> md = metacrud.Metadata()
+            >>> md.set("dc:title", ["Draft"])
+            >>> md.set("dc:title", ["Harbor survey"])
+            >>> md.get("dc:title")
+            ['Harbor survey']
+            >>> md.set("dc:title", [])
+            >>> md.entries
+            []
+        """
         values = [str(v) for v in values]
         key = self._current(key)
         if key in SINGLE_VALUED and len(values) > 1:
@@ -417,13 +632,52 @@ class Metadata:
         self.entries = out
 
     def add(self, key: str, value: str, scope: Scope = None) -> None:
-        """Append one more value for key."""
+        """Give a key one more value, unless it has that value already.
+
+        Args:
+            key: The key in full.
+            value: The value to add.
+            scope: The part of the file the key is about, None for the whole
+                file.
+
+        Raises:
+            MetacrudError: As for :meth:`set`.
+
+        Example:
+            >>> md = metacrud.Metadata()
+            >>> md.add("dc:subject", "tides")
+            >>> md.add("dc:subject", "harbor")
+            >>> md.add("dc:subject", "tides")
+            >>> md.get("dc:subject")
+            ['tides', 'harbor']
+        """
         existing = self.get(key, scope)
         if value in existing:
             return
         self.set(key, existing + [value], scope)
 
     def delete(self, key: str, scope: Scope = None, value: Optional[str] = None) -> int:
+        """Remove a key, or one of its values.
+
+        Args:
+            key: The key in full.
+            scope: The part of the file the key is about, None for the whole
+                file.
+            value: The one value to remove; None removes them all.
+
+        Returns:
+            How many entries were removed.
+
+        Example:
+            >>> md = metacrud.Metadata()
+            >>> md.set("dc:subject", ["tides", "harbor"])
+            >>> md.delete("dc:subject", value="tides")
+            1
+            >>> md.delete("dc:subject")
+            1
+            >>> md.delete("dc:subject")
+            0
+        """
         key = self._current(key)
         before = len(self.entries)
         self.entries = [
@@ -435,8 +689,17 @@ class Metadata:
     def by_scope(self) -> List[Tuple[Scope, List[Entry]]]:
         """The entries grouped by the part of the file they describe.
 
-        Entries about the whole file come first (scope None), then each part
-        in the order it first appears.  A group is never empty.
+        Returns:
+            Pairs of a scope and its entries: the whole file first (scope
+            None), then each part in the order it first appears.  A group is
+            never empty.
+
+        Example:
+            >>> md = metacrud.Metadata()
+            >>> md.set("qudt:hasUnit", ["unit:M"], ("column", "depth"))
+            >>> md.set("dc:title", ["Harbor survey"])
+            >>> [(scope, [entry.key for entry in entries]) for scope, entries in md.by_scope()]
+            [(None, ['dc:title']), (('column', 'depth'), ['qudt:hasUnit'])]
         """
         groups: Dict[Scope, List[Entry]] = {}
         for entry in self.entries:
@@ -445,15 +708,46 @@ class Metadata:
         return whole + list(groups.items())
 
     def clear(self) -> None:
+        """Remove every entry and every prefix declaration.
+
+        Example:
+            >>> md = metacrud.Metadata()
+            >>> md.set("dc:title", ["Harbor survey"])
+            >>> md.clear()
+            >>> md.is_empty()
+            True
+        """
         self.entries = []
         self.prefixes = {}
 
     def is_empty(self) -> bool:
+        """Whether there is nothing to store: no entry and no prefix.
+
+        Returns:
+            True when there are no entries and no declared prefixes.
+
+        Example:
+            >>> metacrud.Metadata().is_empty()
+            True
+        """
         return not self.entries and not self.prefixes
 
     # -- helpers ------------------------------------------------------------
     def used_prefixes(self) -> Dict[str, str]:
-        """Declared prefixes, guaranteed to cover every key in use."""
+        """The prefixes to store with the entries.
+
+        Returns:
+            The declared prefixes with their addresses, and with them every
+            well-known prefix that a key uses.
+
+        Example:
+            >>> md = metacrud.Metadata()
+            >>> md.entries.append(metacrud.Entry(None, "dc:title", "Harbor survey"))
+            >>> md.prefixes
+            {}
+            >>> md.used_prefixes()
+            {'dc': 'http://purl.org/dc/elements/1.1/'}
+        """
         out = dict(self.prefixes)
         for e in self.entries:
             p = e.key.split(":", 1)[0]
@@ -462,13 +756,49 @@ class Metadata:
         return out
 
     def lines(self) -> List[str]:
-        """The canonical text form: prefix lines, then entry lines."""
+        r"""The text form: a line for each prefix, then one for each entry.
+
+        This is what a text file's block holds and what ``metacrud export
+        --format lines`` prints.  A line break in a value is written ``\n``.
+
+        Returns:
+            The lines, without line endings.
+
+        Example:
+            >>> md = metacrud.Metadata()
+            >>> md.set("dc:title", ["Harbor survey"])
+            >>> md.lines()
+            ['@prefix dc = http://purl.org/dc/elements/1.1/', 'dc:title = Harbor survey']
+        """
         out = ["@prefix %s = %s" % (p, iri) for p, iri in self.used_prefixes().items()]
         out.extend(format_line(e) for e in self.entries)
         return out
 
     @classmethod
     def from_lines(cls, lines: Iterable[str]) -> "Metadata":
+        """Read the text form, the reverse of :meth:`lines`.
+
+        Empty lines are passed over, and so is a line whose key is not a key.
+
+        Args:
+            lines: The lines, with or without their line endings.
+
+        Returns:
+            The metadata the lines hold.
+
+        Raises:
+            MetacrudError: A line that is not a prefix line has no ``=``.
+
+        Example:
+            >>> md = metacrud.Metadata.from_lines([
+            ...     "@prefix dc = http://purl.org/dc/elements/1.1/",
+            ...     "dc:title = Harbor survey",
+            ...     "column[depth].dc:description = Depth below the surface"])
+            >>> md.get("dc:title")
+            ['Harbor survey']
+            >>> md.get("dc:description", ("column", "depth"))
+            ['Depth below the surface']
+        """
         md = cls()
         for raw in lines:
             line = raw.rstrip("\r\n")
@@ -492,9 +822,22 @@ class Metadata:
         return md
 
     def migrate_legacy(self) -> "Metadata":
-        """Rename keys stored in a former way to the current one: those
-        under a former name of the tool, and those typed without a prefix,
-        which were kept in the tool's own namespace."""
+        """Put what was stored in a former way into the current one.
+
+        Keys under a former name of the tool move to its prefix, and keys that
+        were typed without a prefix, which used to be kept under the tool's
+        own prefix, move to ``local``.  :func:`read` and :func:`write` do this
+        themselves; it matters only for metadata built some other way.
+
+        Returns:
+            This object, changed in place.
+
+        Example:
+            >>> md = metacrud.Metadata()
+            >>> md.entries.append(metacrud.Entry(None, "metacrud:project", "Apollo"))
+            >>> [entry.key for entry in md.migrate_legacy().entries]
+            ['local:project']
+        """
         former = [prefix for prefix, iri in self.prefixes.items() if iri in FORMER_OWN_NS]
         # A line may name the former prefix in a file that declares it
         # somewhere this object does not show, as an XMP packet does.
@@ -535,6 +878,19 @@ class Metadata:
         return self
 
     def copy(self) -> "Metadata":
+        """A separate copy: changing one leaves the other as it was.
+
+        Returns:
+            New metadata with the same entries, prefixes, notes and form.
+
+        Example:
+            >>> md = metacrud.Metadata()
+            >>> md.set("dc:title", ["Harbor survey"])
+            >>> other = md.copy()
+            >>> other.set("dc:title", ["Reef survey"])
+            >>> md.get("dc:title")
+            ['Harbor survey']
+        """
         md = Metadata()
         md.entries = list(self.entries)
         md.prefixes = dict(self.prefixes)

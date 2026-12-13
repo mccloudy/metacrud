@@ -65,6 +65,25 @@ metacrud.write("data.json", md, json_form="json-ld", keep_form=False)   # conver
 metacrud.compact("report.pdf")                      # drop them; True if the file changed
 ```
 
+Each function and class has a docstring in Google style (`Args:`,
+`Returns:`, `Raises:`, `Example:`); `help(metacrud)` lists them by what they
+are for. The examples are doctests, and the suite runs them
+(`DocstringExampleTests`); `DocstringFormTests` fails when something exported
+lacks a docstring, an example, an argument's description or what it returns.
+Write a new function's docstring the same way.
+
+Looking for slips, and writing the metadata as RDF:
+
+```python
+for finding in metacrud.check("weather.csv"):       # Finding: severity, scope, key, message
+    print(finding.line("weather.csv"))
+problems = metacrud.find_problems(md, template, header)   # the same for metadata in hand
+
+turtle = metacrud.to_turtle(md)                     # RDF in Turtle
+rdfxml = metacrud.to_rdfxml(md)                     # the same statements as RDF/XML
+listing = metacrud.to_json(md)                      # the plain listing of `list --json`
+```
+
 `metacrud.parse_key("title")` turns what a user types into `(scope, key)`,
 resolving aliases and bare names. `metacrud.split_values("dc:subject",
 "sales, finance", ",")` gives `["sales", "finance"]`, as `--split ,` does on

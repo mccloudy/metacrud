@@ -21,10 +21,13 @@ openpyxl, qpdf) run automatically when those are installed and are skipped
 otherwise.
 """
 import contextlib
+import dataclasses
 import datetime
+import doctest
 import gzip
 import hashlib
 import importlib
+import inspect
 import io
 import json
 import os
@@ -12249,6 +12252,184 @@ BASH_WORD_BREAKS = " \t\n\"'><=;|&(:"
 CANONICAL_VERSION = re.compile(
     r"^([1-9][0-9]*!)?(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*))*((a|b|rc)(0|[1-9][0-9]*))?"
     r"(\.post(0|[1-9][0-9]*))?(\.dev(0|[1-9][0-9]*))?$")
+
+
+def public_members(cls):
+    """The public methods and properties a class defines itself, by name:
+    each as the function that holds its docstring, and whether it is a
+    property."""
+    found = {}
+    for name, member in vars(cls).items():
+        if name.startswith("_"):
+            continue
+        if isinstance(member, property):
+            found[name] = (member.fget, True)
+        elif isinstance(member, (classmethod, staticmethod)):
+            found[name] = (member.__func__, False)
+        elif inspect.isfunction(member):
+            found[name] = (member, False)
+    return found
+
+
+def documented_callables():
+    """Everything the package exports that is called or made, and the public
+    members of its classes: (name as written, the object, is it a property)."""
+    found = []
+    for name in metacrud.__all__:
+        exported = getattr(metacrud, name)
+        if inspect.isclass(exported):
+            found.append((name, exported, False))
+            found.extend(("%s.%s" % (name, member), function, is_property)
+                         for member, (function, is_property)
+                         in public_members(exported).items())
+        elif callable(exported):
+            found.append((name, exported, False))
+    return found
+
+
+def section(docstring, heading):
+    """The lines of one section of a docstring in Google style ("Args:"),
+    None when it has no such section."""
+    lines = inspect.cleandoc(docstring).splitlines()
+    if heading not in lines:
+        return None
+    rest = lines[lines.index(heading) + 1:]
+    end = [number for number, line in enumerate(rest) if line and not line.startswith(" ")]
+    return rest[:end[0]] if end else rest
+
+
+class DocstringFormTests(unittest.TestCase):
+    """Every name the package exports, and every public method of the
+    classes among them, says what it is for, what each argument is, what
+    comes back, and shows an example."""
+
+    def test_everything_exported_is_there_and_named_once(self):
+        self.assertEqual(len(metacrud.__all__), len(set(metacrud.__all__)))
+        for name in metacrud.__all__:
+            with self.subTest(name=name):
+                self.assertTrue(hasattr(metacrud, name))
+
+    def test_the_package_lists_everything_it_exports(self):
+        listed = metacrud.__doc__[metacrud.__doc__.index("What there is"):]
+        words = set(re.findall(r"[A-Za-z_]+", listed))
+        self.assertEqual([name for name in metacrud.__all__
+                          if name != "__version__" and name not in words], [])
+
+    def test_each_has_a_summary_line_and_an_example(self):
+        for name, documented, _ in documented_callables():
+            with self.subTest(name=name):
+                docstring = documented.__doc__
+                self.assertTrue(docstring, "no docstring")
+                lines = inspect.cleandoc(docstring).splitlines()
+                self.assertTrue(lines[0].endswith("."), lines[0])
+                if len(lines) > 1:
+                    self.assertEqual(lines[1], "", "the summary is one line")
+                example = section(docstring, "Example:")
+                self.assertIsNotNone(example, "no Example: section")
+                self.assertTrue([line for line in example if line.strip().startswith(">>>")])
+
+    def test_each_argument_is_described(self):
+        for name, documented, is_property in documented_callables():
+            if is_property or inspect.isclass(documented):
+                continue
+            with self.subTest(name=name):
+                parameters = [parameter for parameter in
+                              inspect.signature(documented).parameters
+                              if parameter not in ("self", "cls")]
+                described = section(documented.__doc__, "Args:")
+                if not parameters:
+                    self.assertIsNone(described, "Args: for something that takes none")
+                    continue
+                self.assertIsNotNone(described, "no Args: section")
+                named = [line.strip().partition(":")[0] for line in described
+                         if line.startswith("    ") and not line.startswith("     ")]
+                self.assertEqual(named, parameters)
+
+    def test_what_comes_back_is_described(self):
+        for name, documented, is_property in documented_callables():
+            if is_property or inspect.isclass(documented):
+                continue
+            with self.subTest(name=name):
+                returned = inspect.signature(documented).return_annotation
+                self.assertIsNot(returned, inspect.Signature.empty, "no return annotation")
+                described = section(documented.__doc__, "Returns:")
+                if returned in (None, "None"):
+                    self.assertIsNone(described, "Returns: for something that returns nothing")
+                else:
+                    self.assertTrue(described, "no Returns: section")
+
+    def test_the_fields_of_each_class_are_described(self):
+        classes = [exported for exported in (getattr(metacrud, name) for name in metacrud.__all__)
+                   if inspect.isclass(exported) and dataclasses.is_dataclass(exported)]
+        self.assertIn(metacrud.Entry, classes)
+        fields = [(cls, [field.name for field in dataclasses.fields(cls)]) for cls in classes]
+        # The classes that are not records: what an object of each holds.
+        for made in (Metadata(), Template("team", [], {}), metacrud.load_vocabulary("dc")):
+            fields.append((type(made), [name for name in vars(made)
+                                         if not name.startswith("_")]))
+        for cls, names in fields:
+            with self.subTest(name=cls.__name__):
+                described = section(cls.__doc__, "Attributes:")
+                self.assertIsNotNone(described, "no Attributes: section")
+                named = [line.strip().partition(":")[0] for line in described
+                         if line.startswith("    ") and not line.startswith("     ")]
+                self.assertEqual(named, names)
+
+    def test_only_errors_that_exist_are_said_to_be_raised(self):
+        for name, documented, _ in documented_callables():
+            raised = section(documented.__doc__, "Raises:") or []
+            for line in raised:
+                if line.startswith("    ") and not line.startswith("     "):
+                    with self.subTest(name=name, line=line.strip()):
+                        self.assertIn(line.strip().partition(":")[0],
+                                      ("MetacrudError", "OSError"))
+
+
+class DocstringExampleTests(Base):
+    """The examples in the docstrings are run, so that they stay true."""
+
+    def setUp(self):
+        super().setUp()
+        # Files the examples make go where this test's files go, and no
+        # configuration of the machine changes what they print.
+        self.addCleanup(setattr, tempfile, "tempdir", tempfile.tempdir)
+        tempfile.tempdir = self.dir
+        patch = mock.patch.dict(os.environ, {"METACRUD_CONFIG": os.devnull})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def run_examples(self, name, documented):
+        """Run the examples of one exported name, and of the members of a
+        class; return how many docstrings had some and what failed."""
+        finder = doctest.DocTestFinder(exclude_empty=True)
+        said = io.StringIO()
+        runner = doctest.DocTestRunner(verbose=False, optionflags=doctest.ELLIPSIS)
+        module = documented if inspect.ismodule(documented) else sys.modules[
+            documented.__module__]
+        # Of a module, only its own docstring: what it holds is looked at by name.
+        tests = [test for test in finder.find(documented, name, module=module,
+                                              globs={"metacrud": metacrud})
+                 if test.examples and (test.name == name or not inspect.ismodule(documented))]
+        for test in tests:
+            runner.run(test, out=said.write)
+        return [test.name for test in tests], said.getvalue()
+
+    def test_every_example_gives_what_it_says(self):
+        ran = []
+        for name in metacrud.__all__:
+            exported = getattr(metacrud, name)
+            if not inspect.isclass(exported) and not callable(exported):
+                continue
+            with self.subTest(name=name):
+                names, failures = self.run_examples(name, exported)
+                self.assertEqual(failures, "")
+                ran.extend(names)
+        with self.subTest(name="the package"):
+            names, failures = self.run_examples("metacrud", metacrud)
+            self.assertEqual((names, failures), (["metacrud"], ""))
+        # Nothing with an example was passed over by the finder.
+        self.assertEqual(sorted(set(name for name, _, _ in documented_callables())
+                                - set(ran)), [])
 
 
 class VersionTests(unittest.TestCase):

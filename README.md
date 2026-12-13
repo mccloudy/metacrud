@@ -35,6 +35,36 @@ sh integration/linux/install.sh
 powershell -ExecutionPolicy Bypass -File integration\windows\install.ps1 -AddToPath
 ```
 
+## Use it from Python
+
+Everything the command does can be done from Python with `import metacrud`.
+Nothing else needs installing.
+
+```python
+import metacrud
+
+md = metacrud.read("weather.csv")                  # the file's metadata
+md.set("dc:title", ["Station 12 weather observations"])
+md.add("dc:subject", "weather")
+metacrud.set_column_fields(md, "air_temp", {"unit": "DEG_C", "desc": "Air temperature"})
+metacrud.write("weather.csv", md)                  # only the metadata in the file changes
+
+for entry in metacrud.read("weather.csv").entries:
+    print(metacrud.format_key(entry.scope, entry.key), "=", entry.value)
+
+for finding in metacrud.check("weather.csv"):      # what may be a slip
+    print(finding.line("weather.csv"))
+
+print(metacrud.to_turtle(md))                      # the same metadata as RDF
+```
+
+Every function and class has a docstring with its arguments, what it
+returns, the errors it raises and an example that the tests run:
+`help(metacrud)` lists them by what they are for, and `help(metacrud.write)`
+shows one. Every error metacrud reports is a `metacrud.MetacrudError`.
+[The package's README](metacrud/README.md#using-it-from-python) walks through
+templates, vocabularies, columns, known keys and values.
+
 ## Commands
 
 ```

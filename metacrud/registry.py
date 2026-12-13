@@ -137,12 +137,52 @@ def _load_handlers() -> None:
 
 
 def supported_formats() -> List[Handler]:
+    """The formats metacrud can read and write.
+
+    Returns:
+        One handler for each format.  A handler has a ``name``, a
+        ``description``, the ``extensions`` it takes and ``storage``, a
+        sentence on where in such a file the metadata is kept.
+
+    Example:
+        >>> formats = metacrud.supported_formats()
+        >>> "png" in [handler.name for handler in formats]
+        True
+        >>> [handler.storage for handler in formats if ".zip" in handler.extensions]
+        ['block of lines in the archive comment']
+    """
     _load_handlers()
     return list(_HANDLERS)
 
 
 def handler_for(path: str, data: Optional[bytes] = None) -> Handler:
-    """Pick a handler by content signature first, then by extension."""
+    r"""Find the handler for a file, by what it holds and then by its name.
+
+    The first bytes decide when they are a format's own (a PNG named
+    ``notes.txt`` is a PNG); otherwise the extension or the file's name does.
+
+    Args:
+        path: The file.
+        data: Its content, when it has been read already; otherwise the
+            beginning of the file is read.
+
+    Returns:
+        The handler, as in :func:`supported_formats`.
+
+    Raises:
+        MetacrudError: The file cannot be read, is of no supported kind,
+            or does not hold what its extension says.
+
+    Example:
+        >>> metacrud.handler_for("table.csv", b"depth,temp\n").name
+        'csv'
+        >>> metacrud.handler_for("picture.dat", b"\x89PNG\r\n\x1a\n").name
+        'png'
+        >>> metacrud.handler_for("notes.xyz", b"some text")
+        Traceback (most recent call last):
+            ...
+        metacrud.model.MetacrudError: unsupported format: notes.xyz (run 'metacrud formats' ...
+    """
     _load_handlers()
     if data is None:
         try:
@@ -194,6 +234,39 @@ def _naming(path: str, refusal: MetacrudError) -> MetacrudError:
 
 
 def read(path: str) -> Metadata:
+    r"""Read the metadata a file holds.
+
+    The file is not changed.  What was stored in a former way (see
+    :meth:`Metadata.migrate_legacy`) is returned in the current one.
+
+    Args:
+        path: The file.
+
+    Returns:
+        The file's metadata; empty when it has none.  Its ``notes`` hold
+        anything the reader has to say, its ``opaque`` the keys that are
+        shown but cannot be edited, and its ``form`` the form a JSON or XMP
+        file keeps its entries in.
+
+    Raises:
+        MetacrudError: The file is of no supported kind, or is damaged,
+            encrypted or not understood.  The message names the file.
+        OSError: The file cannot be opened.
+
+    Example:
+        >>> import os, tempfile
+        >>> path = os.path.join(tempfile.mkdtemp(), "notes.txt")
+        >>> with open(path, "w") as notes:
+        ...     _ = notes.write("Low water at 06:40.\n")
+        >>> metacrud.read(path).is_empty()
+        True
+        >>> md = metacrud.Metadata()
+        >>> md.set("dc:title", ["Tide notes"])
+        >>> metacrud.write(path, md)
+        []
+        >>> metacrud.read(path).get("dc:title")
+        ['Tide notes']
+    """
     with open(path, "rb") as fh:
         data = fh.read()
     handler = handler_for(path, data)
@@ -206,16 +279,66 @@ def read(path: str) -> Metadata:
 def write(path: str, md: Metadata, backup: bool = False, compact: bool = True,
           force: bool = False, json_form: str = "json-ld",
           keep_form: bool = True, xmp_form: str = "plain") -> List[str]:
-    """Rewrite path with md embedded.  Atomic: the original is replaced only on success.
+    r"""Store metadata in a file, in place of what it holds.
 
-    A format that keeps earlier metadata in the file (PDF) loses it here
-    unless compact is false.  A write that would take away what the format
-    says a file must have (the title of an EPUB) is refused unless force is
-    true.  A JSON file or notebook that has no metadata yet gets it in
-    json_form, "json-ld" or "plain", and a file that keeps it as XMP in
-    xmp_form, "plain" or "rdf"; one that shows a form keeps it unless
-    keep_form is false, which converts it.  Returns what the user is to be
-    told about the write, usually nothing.
+    The new content is built in memory and read back; the file is replaced
+    only when it reads back as the metadata given, and then in one step.
+    Only the place the format keeps metadata in changes.  Storing empty
+    metadata removes what was there.
+
+    Args:
+        path: The file.
+        md: The metadata to store.  It is not changed.
+        backup: Keep the file as it was beside it, as ``path + ".bak"``.
+        compact: For a PDF, drop the metadata updates earlier writes left
+            in the file.  False keeps them, and the file grows.
+        force: Write even what the format says a file must not be left
+            without (see :func:`objections`).
+        json_form: The form for a JSON file or notebook that has no
+            metadata yet: ``"json-ld"`` or ``"plain"``.
+        keep_form: Leave a file that shows a form in that form.  False
+            converts it to ``json_form`` or ``xmp_form``.
+        xmp_form: The form for a file that keeps its metadata as XMP and
+            has none yet: ``"plain"`` or ``"rdf"``.
+
+    Returns:
+        What the user is to be told about the write, as sentences; usually
+        nothing.  With ``force``, the objections that were overridden.
+
+    Raises:
+        MetacrudError: The file is of no supported kind, is damaged,
+            encrypted, signed or not understood, the format cannot hold a
+            value, or the write is objected to and not forced.  The file is
+            left as it was, and the message names it.
+        OSError: The file cannot be opened or replaced.
+
+    Example:
+        >>> import os, tempfile
+        >>> path = os.path.join(tempfile.mkdtemp(), "table.csv")
+        >>> with open(path, "w") as table:
+        ...     _ = table.write("depth,temp\n1.5,11.2\n")
+        >>> md = metacrud.read(path)
+        >>> md.set("dc:title", ["Harbor survey"])
+        >>> md.set("qudt:hasUnit", ["unit:M"], ("column", "depth"))
+        >>> metacrud.write(path, md)
+        []
+        >>> with open(path) as table:
+        ...     print(table.read(), end="")
+        # ---metacrud 1.0---
+        # @prefix dc = http://purl.org/dc/elements/1.1/
+        # @prefix qudt = http://qudt.org/schema/qudt/
+        # @prefix unit = http://qudt.org/vocab/unit/
+        # dc:title = Harbor survey
+        # column[depth].qudt:hasUnit = unit:M
+        # ---end---
+        depth,temp
+        1.5,11.2
+        >>> metacrud.write(path, metacrud.Metadata())
+        []
+        >>> with open(path) as table:
+        ...     print(table.read(), end="")
+        depth,temp
+        1.5,11.2
     """
     with open(path, "rb") as fh:
         data = fh.read()
@@ -252,9 +375,33 @@ def _form_to_write(handler: Handler, data: bytes, wanted: Optional[str],
 
 
 def objections(path: str, md: Metadata) -> List[str]:
-    """What is wrong with giving path this metadata, though it can be done
-    (an EPUB left without its title).  `write` refuses such a write unless
-    it is forced.  Usually nothing."""
+    r"""Say what a format has against storing this metadata in a file.
+
+    Some formats require something of every file: an EPUB must keep its
+    title, identifier and language, and XMP has its own forms for dates.
+    Metadata that breaks such a rule can still be stored, but
+    :func:`write` refuses it unless it is forced.  Nothing is written here.
+
+    Args:
+        path: The file.
+        md: The metadata that would be stored.
+
+    Returns:
+        A sentence for each objection; usually nothing.
+
+    Raises:
+        MetacrudError: The file is of no supported kind or cannot be
+            understood.
+        OSError: The file cannot be opened.
+
+    Example:
+        >>> import os, tempfile
+        >>> path = os.path.join(tempfile.mkdtemp(), "notes.txt")
+        >>> with open(path, "w") as notes:
+        ...     _ = notes.write("Low water at 06:40.\n")
+        >>> metacrud.objections(path, metacrud.Metadata())
+        []
+    """
     with open(path, "rb") as fh:
         data = fh.read()
     handler = handler_for(path, data)
@@ -265,8 +412,33 @@ def objections(path: str, md: Metadata) -> List[str]:
 
 
 def compact(path: str, backup: bool = False) -> bool:
-    """Take out of path the metadata earlier writes left behind (in a PDF),
-    leaving its metadata as it is.  Returns whether the file changed."""
+    r"""Drop the metadata updates that earlier writes left in a file.
+
+    A PDF is changed by adding to its end, so every write made with
+    ``compact=False`` stays in the file.  This takes those updates out and
+    leaves the metadata as it is.  Other formats keep nothing behind and
+    are left alone.
+
+    Args:
+        path: The file.
+        backup: Keep the file as it was beside it, as ``path + ".bak"``.
+
+    Returns:
+        Whether the file changed.
+
+    Raises:
+        MetacrudError: The file is of no supported kind or cannot be
+            understood.
+        OSError: The file cannot be opened or replaced.
+
+    Example:
+        >>> import os, tempfile
+        >>> path = os.path.join(tempfile.mkdtemp(), "notes.txt")
+        >>> with open(path, "w") as notes:
+        ...     _ = notes.write("Low water at 06:40.\n")
+        >>> metacrud.compact(path)
+        False
+    """
     with open(path, "rb") as fh:
         data = fh.read()
     handler = handler_for(path, data)

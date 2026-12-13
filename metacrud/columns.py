@@ -60,11 +60,25 @@ _TAB_EXTENSIONS = (".tsv", ".tab")
 
 @dataclass(frozen=True)
 class ColumnField:
-    """One of the fields a column is described by.
+    """One of the usual fields a column is described by.
 
-    `name` is the short name used on the command line, `key` the key it is
-    stored under, and `value_prefix` the prefix its values carry (empty when
-    the value is plain text).
+    The built-in four are :data:`COLUMN_FIELDS`; :func:`column_fields`
+    gives those in force under a configuration.
+
+    Attributes:
+        name: The short name used on the command line, such as ``"unit"``.
+        key: The key the field is stored under, such as ``"qudt:hasUnit"``.
+        label: The field's name in words.
+        value_prefix: The prefix its values carry, such as ``"unit"``;
+            empty when the value is plain text.
+
+    Example:
+        >>> for field in metacrud.COLUMN_FIELDS:
+        ...     print(field.name, field.key, field.label)
+        unit qudt:hasUnit Unit
+        kind qudt:hasQuantityKind Kind
+        type csvw:datatype Type
+        desc dc:description Description
     """
     name: str
     key: str
@@ -72,20 +86,61 @@ class ColumnField:
     value_prefix: str
 
     def stored(self, value: str) -> str:
-        """The value as it is stored: 'DEG_C' becomes 'unit:DEG_C' for the unit field."""
+        """A value as it is stored for this field.
+
+        Args:
+            value: The value as typed, with or without the field's prefix.
+
+        Returns:
+            The value with the field's prefix, when the field has one and the
+            value has none.
+
+        Example:
+            >>> unit = metacrud.COLUMN_FIELDS[0]
+            >>> unit.stored("DEG_C"), unit.stored("unit:DEG_C")
+            ('unit:DEG_C', 'unit:DEG_C')
+        """
         if self.value_prefix and ":" not in value:
             return "%s:%s" % (self.value_prefix, value)
         return value
 
     def shown(self, stored: str) -> str:
-        """The short form of a stored value: 'unit:DEG_C' becomes 'DEG_C' for the unit field."""
+        """The short form of a stored value.
+
+        Args:
+            stored: The value as it is stored.
+
+        Returns:
+            The value without the field's prefix.
+
+        Example:
+            >>> metacrud.COLUMN_FIELDS[0].shown("unit:DEG_C")
+            'DEG_C'
+        """
         start = self.value_prefix + ":"
         if self.value_prefix and stored.startswith(start):
             return stored[len(start):]
         return stored
 
     def notes(self, stored: str, config: Optional[Config] = None) -> List[str]:
-        """The notes for a stored value: one if it names a term that does not exist."""
+        """What the user is to be told about a stored value of this field.
+
+        Args:
+            stored: The value as it is stored.
+            config: The configuration to use; without it, the one in force in
+                the current folder is read (:func:`load_config`).
+
+        Returns:
+            One sentence when the value names a term that does not exist,
+            otherwise nothing.  A value is stored whatever is said about it.
+
+        Example:
+            >>> unit = metacrud.COLUMN_FIELDS[0]
+            >>> unit.notes("unit:M", metacrud.Config())
+            []
+            >>> unit.notes("unit:Meter", metacrud.Config())
+            ['unit:Meter is not a unit term (to list them: metacrud terms unit)']
+        """
         # Only a field that holds a vocabulary term can name one that does not exist.
         note = value_note(stored, config) if self.value_prefix else None
         return [note] if note else []
@@ -105,22 +160,75 @@ COLUMN_FIELDS: Tuple[ColumnField, ...] = (
 class ColumnProperty:
     """One key of a column and the values stored under it.
 
-    `field` is set when the key is one of the usual fields.
+    Attributes:
+        key: The key in full.
+        values: Its stored values; empty for a usual field that is not set.
+        field: The usual field the key is (:class:`ColumnField`), None for
+            any other key.
+
+    Example:
+        >>> md = metacrud.Metadata()
+        >>> md.set("qudt:hasUnit", ["unit:M"], ("column", "depth"))
+        >>> column = metacrud.describe_columns(md, ["depth"])[0]
+        >>> unit = column.properties()[0]
+        >>> unit.key, unit.values
+        ('qudt:hasUnit', ('unit:M',))
     """
     key: str
     values: Tuple[str, ...]
     field: Optional[ColumnField] = None
 
     def name(self, short: bool) -> str:
-        """What to call the key: its full name, or a usual field's label when short."""
+        """What to call the key.
+
+        Args:
+            short: Use a usual field's label in place of its key.
+
+        Returns:
+            The key in full, or the label.
+
+        Example:
+            >>> field = metacrud.COLUMN_FIELDS[0]
+            >>> unit = metacrud.ColumnProperty("qudt:hasUnit", ("unit:M",), field)
+            >>> unit.name(short=False), unit.name(short=True)
+            ('qudt:hasUnit', 'Unit')
+        """
         return self.field.label if short and self.field else self.key
 
     def shown(self, value: str, short: bool) -> str:
-        """A stored value as it is shown: in full, or without a usual field's prefix when short."""
+        """A stored value as it is shown.
+
+        Args:
+            value: The value as it is stored.
+            short: Leave a usual field's prefix off.
+
+        Returns:
+            The value in full, or its short form.
+
+        Example:
+            >>> field = metacrud.COLUMN_FIELDS[0]
+            >>> unit = metacrud.ColumnProperty("qudt:hasUnit", ("unit:M",), field)
+            >>> unit.shown("unit:M", short=False), unit.shown("unit:M", short=True)
+            ('unit:M', 'M')
+        """
         return self.field.shown(value) if short and self.field else value
 
     def text(self, short: bool) -> str:
-        """The values on one line as they are shown, or '' when the key is not set."""
+        """The key's values on one line, as they are shown.
+
+        Args:
+            short: Leave a usual field's prefix off each value.
+
+        Returns:
+            The values with ``", "`` between them; ``""`` when the key is not
+            set.
+
+        Example:
+            >>> field = metacrud.COLUMN_FIELDS[0]
+            >>> unit = metacrud.ColumnProperty("qudt:hasUnit", ("unit:M",), field)
+            >>> unit.text(short=True)
+            'M'
+        """
         return ", ".join(self.shown(value, short) for value in self.values)
 
 
@@ -128,10 +236,26 @@ class ColumnProperty:
 class ColumnDescription:
     """What a file says about one column.
 
-    `values` holds the stored values of each usual field by its short name,
-    `others` those of the column's other keys by key.  `in_header` is False
-    for a described column the header row does not have.  `fields` are the
-    usual fields the description was made with.
+    :func:`describe_columns` makes these.
+
+    Attributes:
+        name: The column's heading.
+        in_header: False for a described column the header row does not
+            have.
+        values: The stored values of each usual field that is set, by the
+            field's short name.
+        others: The stored values of the column's other keys, by key.
+        fields: The usual fields the description was made with.
+
+    Example:
+        >>> md = metacrud.Metadata()
+        >>> md.set("qudt:hasUnit", ["unit:M"], ("column", "depth"))
+        >>> md.set("dcterms:source", ["echo sounder"], ("column", "depth"))
+        >>> column = metacrud.describe_columns(md, ["depth", "temp"])[0]
+        >>> column.name, column.in_header
+        ('depth', True)
+        >>> column.values, column.others
+        ({'unit': ('unit:M',)}, {'dcterms:source': ('echo sounder',)})
     """
     name: str
     in_header: bool
@@ -141,31 +265,100 @@ class ColumnDescription:
 
     @property
     def other_keys(self) -> Tuple[str, ...]:
-        """The column's keys that are not one of the usual fields."""
+        """The column's keys that are not one of the usual fields.
+
+        Example:
+            >>> md = metacrud.Metadata()
+            >>> md.set("dcterms:source", ["echo sounder"], ("column", "depth"))
+            >>> metacrud.describe_columns(md, ["depth"])[0].other_keys
+            ('dcterms:source',)
+        """
         return tuple(self.others)
 
     def properties(self) -> List[ColumnProperty]:
-        """Every key of the column: the usual fields first, set or not, then the others."""
+        """Every key of the column with its values.
+
+        Returns:
+            The usual fields first, set or not, then the other keys.
+
+        Example:
+            >>> md = metacrud.Metadata()
+            >>> md.set("dcterms:source", ["echo sounder"], ("column", "depth"))
+            >>> column = metacrud.describe_columns(md, ["depth"])[0]
+            >>> for each in column.properties():
+            ...     print(each.key, each.values)
+            qudt:hasUnit ()
+            qudt:hasQuantityKind ()
+            csvw:datatype ()
+            dc:description ()
+            dcterms:source ('echo sounder',)
+        """
         usual = [ColumnProperty(field.key, tuple(self.values.get(field.name, ())), field)
                  for field in self.fields]
         return usual + [ColumnProperty(key, tuple(values)) for key, values in self.others.items()]
 
     def text(self, field_name: str) -> str:
-        """The stored values of a field on one line, or '' when it is not set."""
+        """The stored values of a usual field on one line.
+
+        Args:
+            field_name: The field's short name, such as ``"unit"``.
+
+        Returns:
+            The values with ``", "`` between them; ``""`` when the field is
+            not set.
+
+        Example:
+            >>> md = metacrud.Metadata()
+            >>> md.set("qudt:hasUnit", ["unit:M"], ("column", "depth"))
+            >>> column = metacrud.describe_columns(md, ["depth"])[0]
+            >>> column.text("unit"), column.text("kind")
+            ('unit:M', '')
+        """
         return ", ".join(self.values.get(field_name, ()))
 
     def shown(self, field: ColumnField) -> str:
-        """The values of a field in their short form on one line, or '' when it is not set."""
+        """The values of a usual field on one line, in their short form.
+
+        Args:
+            field: The field, one of ``fields``.
+
+        Returns:
+            The values without the field's prefix, with ``", "`` between them;
+            ``""`` when the field is not set.
+
+        Example:
+            >>> md = metacrud.Metadata()
+            >>> md.set("qudt:hasUnit", ["unit:M"], ("column", "depth"))
+            >>> column = metacrud.describe_columns(md, ["depth"])[0]
+            >>> column.shown(column.fields[0])
+            'M'
+        """
         return ", ".join(field.shown(value) for value in self.values.get(field.name, ()))
 
 
 def column_fields(config: Optional[Config] = None) -> Tuple[ColumnField, ...]:
-    """The usual fields of a column as the configuration has them.
+    """The usual fields of a column as a configuration has them.
 
-    The built-in four, less those the configuration takes away, with those it
-    adds placed before the description.  A short name it gives to the key of
-    a built-in field renames that field.  Without `config` the configuration
-    of the current folder is read.  Raises MetacrudError if it cannot be read.
+    The built-in four, less those the configuration takes away, with those
+    it adds placed before the description.  A short name it gives to the
+    key of a built-in field renames that field.
+
+    Args:
+        config: The configuration to use; without it, the one in force in
+            the current folder is read (:func:`load_config`).
+
+    Returns:
+        The fields, in the order they are shown.
+
+    Raises:
+        MetacrudError: The configuration cannot be read.
+
+    Example:
+        >>> [field.name for field in metacrud.column_fields(metacrud.Config())]
+        ['unit', 'kind', 'type', 'desc']
+        >>> config = metacrud.Config(column_fields=(("source", "dcterms:source"), ("type", "")))
+        >>> [field.name for field in metacrud.column_fields(config)]
+        ['unit', 'kind', 'source', 'desc']
     """
     config = config or load_config()
     names = _names_by_key(config.column_fields)
@@ -196,8 +389,24 @@ def _added_field(name: str, key: str, config: Config) -> ColumnField:
 
 
 def is_table(path: str) -> bool:
-    """Whether the file holds tables whose columns can be described: a CSV
-    or TSV file, or a workbook."""
+    r"""Whether a file holds tables whose columns can be described.
+
+    Args:
+        path: The file.
+
+    Returns:
+        True for a CSV or TSV file and for a workbook (``.xlsx``,
+        ``.ods``); False for any other file, and for one that cannot be
+        read.
+
+    Example:
+        >>> import os, tempfile
+        >>> path = os.path.join(tempfile.mkdtemp(), "table.csv")
+        >>> with open(path, "w") as table:
+        ...     _ = table.write("depth,temp\n1.5,11.2\n")
+        >>> metacrud.is_table(path)
+        True
+    """
     try:
         sheets, header = _table_file(path)
     except MetacrudError:
@@ -213,21 +422,57 @@ def workbook_sheets(path: str) -> Optional[List[Tuple[str, List[str]]]]:
 
 
 def sheet_names(path: str) -> List[str]:
-    """The names of a workbook's sheets, in order; [] for a file that is
-    not a workbook.  Raises MetacrudError if the file cannot be read."""
+    r"""The names of a workbook's sheets.
+
+    Args:
+        path: The file.
+
+    Returns:
+        The names in the workbook's order; empty for a file that is not a
+        workbook.
+
+    Raises:
+        MetacrudError: The file cannot be read.
+
+    Example:
+        >>> import os, tempfile
+        >>> path = os.path.join(tempfile.mkdtemp(), "table.csv")
+        >>> with open(path, "w") as table:
+        ...     _ = table.write("depth,temp\n1.5,11.2\n")
+        >>> metacrud.sheet_names(path)
+        []
+    """
     return [name for name, _ in workbook_sheets(path) or []]
 
 
 def column_names(path: str, sheet: Optional[str] = None) -> List[str]:
-    """The column headings of a table, in order, each listed once.
+    r"""The column headings of a table.
 
-    For a CSV or TSV file the header row is the first row below the metadata
-    block.  For a workbook it is the first row with content of the sheet
-    named, or of its only sheet when none is named.  A table with no rows
-    gives an empty list.  Raises MetacrudError for a file that holds no
-    table, a sheet named for a file that is not a workbook, a sheet the
-    workbook does not have, and no sheet named for a workbook with several.
-    The file is only read.
+    For a CSV or TSV file the header row is the first row below the
+    metadata block.  For a workbook it is the first row with content of
+    the sheet named, or of its only sheet when none is named.  The file is
+    only read.
+
+    Args:
+        path: The file.
+        sheet: The sheet of a workbook whose columns are meant.
+
+    Returns:
+        The headings in order, each once; empty for a table with no rows.
+
+    Raises:
+        MetacrudError: The file cannot be read or holds no table, a sheet
+            is named for a file that is not a workbook or that the
+            workbook does not have, or none is named for a workbook with
+            several.
+
+    Example:
+        >>> import os, tempfile
+        >>> path = os.path.join(tempfile.mkdtemp(), "table.csv")
+        >>> with open(path, "w") as table:
+        ...     _ = table.write("depth,temp\n1.5,11.2\n")
+        >>> metacrud.column_names(path)
+        ['depth', 'temp']
     """
     return table_header(path, sheet)[1]
 
@@ -311,11 +556,27 @@ def described_sheets(md: Metadata) -> List[str]:
 def describe_columns(md: Metadata, header: Sequence[str],
                      usual: Sequence[ColumnField] = COLUMN_FIELDS,
                      sheet: Optional[str] = None) -> List[ColumnDescription]:
-    """One description per column: those of the header row in order, then any
-    described column that the header row does not have.
+    """Gather what some metadata says about each column of a table.
 
-    `usual` are the usual fields, as column_fields gives them, and `sheet`
-    the sheet of a workbook whose columns are meant."""
+    Args:
+        md: The metadata.
+        header: The table's column headings, as :func:`column_names`
+            gives them.
+        usual: The usual fields, as :func:`column_fields` gives them.
+        sheet: The sheet of a workbook whose columns are meant.
+
+    Returns:
+        A description for each column of the header row, in order, then
+        one for each described column the header row does not have.
+
+    Example:
+        >>> md = metacrud.Metadata()
+        >>> md.set("qudt:hasUnit", ["unit:M"], ("column", "depth"))
+        >>> md.set("qudt:hasUnit", ["unit:DEG_C"], ("column", "tmp"))
+        >>> columns = metacrud.describe_columns(md, ["depth", "temp"])
+        >>> [(column.name, column.in_header, column.text("unit")) for column in columns]
+        [('depth', True, 'unit:M'), ('temp', True, ''), ('tmp', False, 'unit:DEG_C')]
+    """
     within = sheet_scope(sheet)
     described = {scope[1]: entries for scope, entries in md.by_scope()
                  if scope is not None and scope[0] == COLUMN_SCOPE
@@ -330,17 +591,42 @@ def set_column_fields(md: Metadata, name: str, fields: Mapping[str, str],
                       usual: Sequence[ColumnField] = COLUMN_FIELDS,
                       config: Optional[Config] = None,
                       sheet: Optional[str] = None) -> List[str]:
-    """Set keys of one column; an empty value removes the key.
+    """Set keys of one column.
 
-    `fields` maps names to values.  A name is a short name of a usual field
-    (unit, kind, type, desc, unless `usual` says otherwise) or any full key,
-    such as dcterms:source.  'DEG_C' and 'unit:DEG_C' are the same unit.
-    Returns notes for the user: a unit or quantity kind that does not exist
-    and, when `header` is given, a column the header row does not have.
-    Everything is stored as typed all the same.  Raises MetacrudError for a
-    name that is neither, before changing anything.  `config` is the
-    configuration whose vocabularies the values are checked against, and
-    `sheet` the sheet of a workbook whose column is meant.
+    A name is a short name of a usual field (``unit``, ``kind``, ``type``,
+    ``desc``, unless ``usual`` says otherwise) or any key in full, such as
+    ``dcterms:source``.  ``DEG_C`` and ``unit:DEG_C`` are the same unit.  A
+    column, unit or quantity kind that does not exist is stored as typed
+    all the same; the notes say so.
+
+    Args:
+        md: The metadata to change.
+        name: The column's heading.
+        fields: The value to set for each name.  An empty value removes
+            the key.
+        header: The table's column headings.  Given them, a column the
+            header row does not have is noted.
+        usual: The usual fields, as :func:`column_fields` gives them.
+        config: The configuration whose vocabularies the values are held
+            against; without it, the one in force in the current folder
+            is read (:func:`load_config`).
+        sheet: The sheet of a workbook whose column is meant.
+
+    Returns:
+        Sentences for the user: usually nothing.
+
+    Raises:
+        MetacrudError: A name is neither a short name nor a key; nothing
+            is changed then.
+
+    Example:
+        >>> md = metacrud.Metadata()
+        >>> metacrud.set_column_fields(md, "depth", {"unit": "M", "desc": "Depth below"})
+        []
+        >>> md.get("qudt:hasUnit", ("column", "depth"))
+        ['unit:M']
+        >>> metacrud.set_column_fields(md, "dept", {"unit": "M"}, header=["depth", "temp"])
+        ['dept is not a column in the header row; did you mean depth?']
     """
     config = config or load_config()
     chosen = [(_field(field_name, usual), value) for field_name, value in fields.items()]
@@ -363,10 +649,27 @@ def column_notes(md: Metadata, header: Sequence[str],
                  usual: Sequence[ColumnField] = COLUMN_FIELDS,
                  config: Optional[Config] = None,
                  sheet: Optional[str] = None) -> List[str]:
-    """The notes for the columns of a table as they stand, each said once.
+    """What the user is to be told about the columns of a table as they stand.
 
-    A described column the header row does not have, and a unit or quantity
-    kind that does not exist.  An empty list means nothing looks like a slip.
+    Args:
+        md: The metadata.
+        header: The table's column headings.
+        usual: The usual fields, as :func:`column_fields` gives them.
+        config: The configuration whose vocabularies the values are held
+            against; without it, the one in force in the current folder
+            is read (:func:`load_config`).
+        sheet: The sheet of a workbook whose columns are meant.
+
+    Returns:
+        A sentence, each once, for every described column the header row
+        does not have and every unit or quantity kind that does not
+        exist.  Empty when nothing looks like a slip.
+
+    Example:
+        >>> md = metacrud.Metadata()
+        >>> md.set("qudt:hasUnit", ["unit:Meter"], ("column", "depth"))
+        >>> metacrud.column_notes(md, ["depth", "temp"], config=metacrud.Config())
+        ['unit:Meter is not a unit term (to list them: metacrud terms unit)']
     """
     config = config or load_config()
     notes: List[str] = []
@@ -381,7 +684,22 @@ def column_notes(md: Metadata, header: Sequence[str],
 
 
 def column_note(name: str, header: Sequence[str]) -> Optional[str]:
-    """A sentence for the user when the header row has no column of this name, or None."""
+    """Say so when a header row has no column of a name.
+
+    Args:
+        name: The column's name as typed.
+        header: The table's column headings.
+
+    Returns:
+        A sentence for the user, with the nearest heading when one is
+        close; None when the header row has the column.
+
+    Example:
+        >>> metacrud.column_note("dept", ["depth", "temp"])
+        'dept is not a column in the header row; did you mean depth?'
+        >>> metacrud.column_note("depth", ["depth", "temp"]) is None
+        True
+    """
     if name in header:
         return None
     close = closest_name(name, list(header))

@@ -71,10 +71,19 @@ _DATATYPE_MEANS: Dict[str, str] = {
 class ValueChoice:
     """A value that can be offered for a key.
 
-    `value` is the text as it is stored.  The other fields describe it and
-    are empty where there is nothing to say; `codes` are a unit's UCUM codes.
-    `suggested` marks a value that suits what the file already says, such as
-    a unit of the column's quantity kind; those are offered first.
+    Attributes:
+        value: The text as it is stored, such as ``"unit:DEG_C"``.
+        label: Its name in words.
+        symbol: A unit's symbol.
+        definition: What it means.
+        codes: A unit's UCUM codes.
+        suggested: Whether it suits what the file already says, such as a
+            unit of the column's quantity kind; those are offered first.
+
+    Example:
+        >>> choice = metacrud.value_choices("qudt:hasUnit", config=metacrud.Config())[0]
+        >>> choice.value, choice.label, choice.symbol, choice.codes
+        ('unit:A', 'Ampere', 'A', ('A',))
     """
     value: str
     label: str = ""
@@ -84,23 +93,65 @@ class ValueChoice:
     suggested: bool = False
 
     def description(self) -> str:
-        """What the value is, on one line: its label, symbol and definition."""
+        """What the value is, on one line.
+
+        Returns:
+            Its label, its symbol in brackets and its definition, as far as
+            there is one of each.
+
+        Example:
+            >>> metacrud.ValueChoice("unit:A", "Ampere", "A").description()
+            'Ampere  (A)'
+        """
         label = self.label if self.label != self.name() else ""
         symbol = "(%s)" % self.symbol if self.symbol else ""
         return "  ".join(part for part in (label, symbol, self.definition) if part)
 
     def name(self) -> str:
-        """The value without its prefix: 'DEG_C' for 'unit:DEG_C'."""
+        """The value without its prefix.
+
+        Returns:
+            The part after the colon, or the whole value when it has none.
+
+        Example:
+            >>> metacrud.ValueChoice("unit:DEG_C").name()
+            'DEG_C'
+            >>> metacrud.ValueChoice("integer").name()
+            'integer'
+        """
         return self.value.partition(":")[2] or self.value
 
 
 def value_choices(key: str, scope: Scope = None, md: Optional[Metadata] = None,
                   config: Optional[Config] = None) -> List[ValueChoice]:
-    """The values to offer for a key, or an empty list when it takes any text.
+    """List the values to offer for a key.
 
-    Given the file's metadata and the part the key is about, the units of the
-    quantity kind already stored for that part come first.  `config` is the
-    configuration to use; without it the current folder's is read.
+    Units for ``qudt:hasUnit``, quantity kinds for
+    ``qudt:hasQuantityKind``, data types for ``csvw:datatype``, document
+    types for ``dc:type``, and whatever a local vocabulary names for a key.
+    A value that is not listed is not refused anywhere.
+
+    Args:
+        key: The key in full.
+        scope: The part of the file the key is about.
+        md: The file's metadata.  Given it, the units of the quantity
+            kind already stored for that part come first, marked
+            ``suggested``.
+        config: The configuration to use; without it, the one in force in
+            the current folder is read (:func:`load_config`).
+
+    Returns:
+        The values; empty for a key that takes any text.
+
+    Example:
+        >>> metacrud.value_choices("dc:title", config=metacrud.Config())
+        []
+        >>> md = metacrud.Metadata()
+        >>> column = ("column", "temp")
+        >>> md.set("qudt:hasQuantityKind", ["quantitykind:Temperature"], column)
+        >>> units = metacrud.value_choices("qudt:hasUnit", column, md, metacrud.Config())
+        >>> units[0].value, units[0].suggested
+        ('unit:DEG_C', True)
     """
     config = config or load_config()
     choices = [term_choice(term) for term in value_terms(key, config)]
@@ -137,12 +188,30 @@ def units_of_kind(kind: str, config: Optional[Config] = None) -> List[Term]:
 
 
 def unit_fits_kind(unit: str, kind: str, config: Optional[Config] = None) -> Optional[bool]:
-    """Whether a unit such as 'unit:M' measures a quantity kind; None when it cannot be told.
+    """Say whether a unit measures a kind of quantity.
 
-    A unit fits a kind it names, and one it shares a kind with some unit that
-    names it: QUDT gives 'unit:KiloM-PER-HR' Velocity but not Speed, and it
-    is a unit of speed all the same.  Nothing can be told for a unit or kind
-    that is not a term, or a kind no unit names, such as Depth.
+    A unit fits a kind it names, and one it shares a kind with some unit
+    that names it: the vocabulary gives ``unit:KiloM-PER-HR`` Velocity but
+    not Speed, and it is a unit of speed all the same.
+
+    Args:
+        unit: The unit, such as ``"unit:M"``.
+        kind: The kind of quantity, such as ``"quantitykind:Length"`` or
+            ``"Length"``.
+        config: The configuration to use; without it, the one in force in
+            the current folder is read (:func:`load_config`).
+
+    Returns:
+        True or False; None when it cannot be told, which is so for a unit
+        or kind that is not a term and for a kind no unit names.
+
+    Example:
+        >>> metacrud.unit_fits_kind("unit:M", "quantitykind:Length")
+        True
+        >>> metacrud.unit_fits_kind("unit:M", "quantitykind:Temperature")
+        False
+        >>> metacrud.unit_fits_kind("unit:M", "quantitykind:Depth") is None
+        True
     """
     config = config or load_config()
     term = find_term(unit, config)
@@ -154,13 +223,27 @@ def unit_fits_kind(unit: str, kind: str, config: Optional[Config] = None) -> Opt
 
 
 def matching_values(text: str, choices: Sequence[ValueChoice]) -> List[ValueChoice]:
-    """The choices that some typed text finds, the closest first.
+    """Find the values that some typed text points to, the closest first.
 
-    The text is looked for, ignoring case, in each value's name, label, symbol
-    and codes.  Suggested values come before the others.  Within each, a name
-    that starts with the text comes before a label or symbol that does, and
-    those before a match elsewhere in the words; of equally close values the
-    shorter name is first.  Empty text finds everything, in the order given.
+    The text is looked for, without regard to case, in each value's name,
+    label, symbol and codes.  Suggested values come before the others.
+    Within each, a name that starts with the text comes before a label or
+    symbol that does, and those before a match elsewhere in the words; of
+    equally close values the shorter name is first.
+
+    Args:
+        text: What has been typed.  Empty text finds everything, in the
+            order given.
+        choices: The values to look among, as :func:`value_choices` gives
+            them.
+
+    Returns:
+        The values found.
+
+    Example:
+        >>> units = metacrud.value_choices("qudt:hasUnit", config=metacrud.Config())
+        >>> [choice.value for choice in metacrud.matching_values("celsius", units)][:2]
+        ['unit:DEG_C', 'unit:DEG_C2']
     """
     typed = text.strip().lower()
     typed = typed.partition(":")[2] or typed

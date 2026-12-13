@@ -61,7 +61,25 @@ _CLOSE = 0.8
 
 @dataclass(frozen=True)
 class KeyChoice:
-    """A key that can be offered, with the words that describe it."""
+    """A key that can be offered, with the words that describe it.
+
+    Attributes:
+        key: The key as it is typed: in full, a short name, or with a scope.
+        label: Its name in words.
+        definition: What it means, in its vocabulary's own words.
+        group: The heading it is offered under: its vocabulary's title,
+            ``"Short names"`` or ``"In this file"``.
+        single: Whether it holds one value only.
+        value: The kind of value its vocabulary expects: ``"text"``,
+            ``"date"``, ``"resource"``, or ``""``.
+
+    Example:
+        >>> choice = metacrud.describe_key("dc:title")
+        >>> choice.label, choice.single
+        ('Title', True)
+        >>> choice.group
+        'Dublin Core Metadata Element Set, Version 1.1'
+    """
 
     key: str
     label: str = ""
@@ -74,8 +92,13 @@ class KeyChoice:
     def description(self) -> str:
         """Everything known about the key, as one line.
 
-        The label, the definition, how many values the key takes and, where
-        the vocabulary says, the kind of value it expects.
+        Returns:
+            The label, the definition, how many values the key takes and,
+            where its vocabulary says, the kind of value it expects.
+
+        Example:
+            >>> metacrud.describe_key("dc:title").description()
+            'Title  A name given to the resource.  Holds one value.'
         """
         parts = [part for part in (self.label, self.definition) if part]
         parts.append("Holds one value." if self.single else "Can hold several values.")
@@ -86,7 +109,17 @@ class KeyChoice:
 
 @dataclass(frozen=True)
 class Completion:
-    """The result of completing a half-typed key: the new text and what matched."""
+    """The result of completing a half-typed key.
+
+    Attributes:
+        text: The text, extended as far as the matching keys agree.
+        matches: The keys that begin with what was typed.
+
+    Example:
+        >>> keys = metacrud.known_keys(config=metacrud.Config())
+        >>> metacrud.complete_key("dc:cre", keys)
+        Completion(text='dc:creator', matches=('dc:creator',))
+    """
 
     text: str
     matches: Tuple[str, ...]
@@ -94,15 +127,30 @@ class Completion:
 
 def known_keys(template: Optional[Template] = None, md: Optional[Metadata] = None,
                config: Optional[Config] = None) -> List[KeyChoice]:
-    """The keys to offer, each once, in the order they are shown.
+    """List the keys to offer, each once, in the order they are shown.
 
-    The template's fields come first, then the short names, the keys of the
-    local vocabularies and of the bundled ones, a few other well-known keys,
-    and the keys the metadata already uses.  Every key is grouped by the
-    vocabulary it comes from, never by the template that lists it: a
-    template says which keys a file is expected to have, not where a key
-    belongs.  `config` is the configuration to use; without it the current
-    folder's is read.
+    The template's fields come first, then the short names, the keys of
+    the local vocabularies and of the bundled ones, a few other well-known
+    keys, and the keys the metadata already uses.  A key is grouped by the
+    vocabulary it comes from, never by the template that lists it.  A key
+    that is not listed is not refused anywhere; this is only what is
+    offered.
+
+    Args:
+        template: A template whose fields are to come first.
+        md: Metadata whose keys are to be offered too.
+        config: The configuration to use; without it, the one in force in
+            the current folder is read (:func:`load_config`).
+
+    Returns:
+        The keys, each with its description.
+
+    Example:
+        >>> keys = metacrud.known_keys(config=metacrud.Config())
+        >>> keys[0].key, keys[0].group
+        ('title', 'Short names')
+        >>> "dcterms:license" in [choice.key for choice in keys]
+        True
     """
     vocabularies = _by_prefix(config)
     choices: List[KeyChoice] = []
@@ -130,9 +178,24 @@ def key_group(raw: str, config: Optional[Config] = None) -> str:
 
 
 def describe_key(raw: str, config: Optional[Config] = None) -> Optional[KeyChoice]:
-    """What is known about a key as typed: 'author', 'dc:creator', 'column[a].dc:title'.
+    """Say what is known about a key as typed.
 
-    Returns None for a key nothing is known about, or one that is not valid.
+    Args:
+        raw: The key: a short name, a key in full, or one with a scope.
+        config: The configuration to use; without it, the one in force in
+            the current folder is read (:func:`load_config`).
+
+    Returns:
+        The key with its description; None for a key nothing is known
+        about, or text that is not a key.
+
+    Example:
+        >>> metacrud.describe_key("author").definition
+        'Short for dc:creator.  An entity primarily responsible for making the resource.'
+        >>> metacrud.describe_key("column[depth].dc:title").label
+        'Title'
+        >>> metacrud.describe_key("lab:probe") is None
+        True
     """
     return _describe(raw, _by_prefix(config))
 
@@ -162,10 +225,31 @@ def _describe(raw: str, vocabularies: Dict[str, Vocabulary]) -> Optional[KeyChoi
 def complete_key(text: str, choices: List[KeyChoice]) -> Completion:
     """Extend a half-typed key as far as the known keys agree.
 
-    'dc:cre' becomes 'dc:creator'; text that several keys start with grows to
-    the part they share; text that matches nothing is returned unchanged.  The
-    part after a scope such as 'column[air_temp].' is completed too.  Upper
-    and lower case are not distinguished, and the result has the key's own case.
+    Text that one key starts with becomes that key; text that several
+    start with grows to the part they share; text that matches nothing is
+    returned as it is.  The part after a scope such as ``column[depth].``
+    is completed too.  Upper and lower case are not told apart, and the
+    result has the key's own case.
+
+    Args:
+        text: What has been typed so far.
+        choices: The keys to complete among, as :func:`known_keys` gives
+            them.
+
+    Returns:
+        The extended text and the keys that matched.
+
+    Example:
+        >>> keys = metacrud.known_keys(config=metacrud.Config())
+        >>> found = metacrud.complete_key("dcterms:isR", keys)
+        >>> found.text
+        'dcterms:isRe'
+        >>> found.matches
+        ('dcterms:isReferencedBy', 'dcterms:isReplacedBy', 'dcterms:isRequiredBy')
+        >>> metacrud.complete_key("column[depth].dc:ti", keys).text
+        'column[depth].dc:title'
+        >>> metacrud.complete_key("zz", keys)
+        Completion(text='zz', matches=())
     """
     matches = matching_keys(text, choices)
     if not matches:
@@ -190,12 +274,24 @@ def matching_keys(text: str, choices: List[KeyChoice]) -> List[str]:
 
 
 def suggest_key(raw: str, config: Optional[Config] = None) -> Optional[str]:
-    """The known key a typed key was probably meant to be, or None.
+    """Guess the known key that a typed key was probably meant to be.
 
-    'dc:creater' gives 'dc:creator', 'dc:license' gives 'dcterms:license', and
-    the bare words 'contributer' and 'coverage' give 'contributor' and
-    'dc:coverage'.  A key that is itself known gives None, and so does one
-    from a vocabulary that is not known here.
+    Args:
+        raw: The key as typed.
+        config: The configuration to use; without it, the one in force in
+            the current folder is read (:func:`load_config`).
+
+    Returns:
+        The known key; None when the key is itself known, when nothing is
+        close, and for a key of a vocabulary that is not known here.
+
+    Example:
+        >>> metacrud.suggest_key("dc:creater")
+        'dc:creator'
+        >>> metacrud.suggest_key("dc:license")
+        'dcterms:license'
+        >>> metacrud.suggest_key("dc:title") is None
+        True
     """
     return _suggest(raw, _by_prefix(config))
 

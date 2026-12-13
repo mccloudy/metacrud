@@ -54,9 +54,26 @@ _TERM_KEYS = (UNIT_KEY, KIND_KEY)
 class Finding:
     """One thing a check found.
 
-    `severity` is ERROR or WARNING.  `scope` and `key` say what it is about;
-    `key` is empty when it is about a column as a whole.  `value` is set when
-    it is about one stored value of the key and not the others.
+    Any key and any value may be stored, so a finding is only a pointer to
+    what may be a slip.  An error is something that cannot be right as it
+    stands (a unit that does not fit its quantity kind, a template field
+    not set); a warning is something unusual (a key its vocabulary lacks).
+
+    Attributes:
+        severity: ``"error"`` or ``"warning"``.
+        scope: The part of the file it is about, None for the whole file.
+        key: The key it is about; empty when it is about a column as a
+            whole.
+        message: What was found, as a sentence.
+        value: The one stored value it is about, when it is not about the
+            others of its key.
+
+    Example:
+        >>> md = metacrud.Metadata()
+        >>> md.set("qudt:hasUnit", ["unit:Meter"], ("column", "depth"))
+        >>> finding = metacrud.find_problems(md, config=metacrud.Config())[0]
+        >>> finding.severity, finding.key, finding.message
+        ('error', 'qudt:hasUnit', 'unit:Meter not a unit term')
     """
     severity: str
     scope: Scope
@@ -65,20 +82,57 @@ class Finding:
     value: str = ""
 
     def subject(self) -> str:
-        """What the finding is about, as it is typed: 'column[depth].qudt:hasUnit'."""
+        """What the finding is about, as it is typed.
+
+        Returns:
+            The key with its scope, or the part alone for a finding about a
+            column as a whole.
+
+        Example:
+            >>> column = ("column", "depth")
+            >>> metacrud.Finding("error", column, "qudt:hasUnit", "no such unit").subject()
+            'column[depth].qudt:hasUnit'
+        """
         if self.key:
             return format_key(self.scope, self.key)
         return format_scope(self.scope) if self.scope else ""
 
     def line(self, path: str) -> str:
-        """The finding as `metacrud check` prints it for the file at `path`."""
+        """The finding as ``metacrud check`` prints it.
+
+        Args:
+            path: The file the finding is about.
+
+        Returns:
+            One line: the file, the subject, the severity and the message.
+
+        Example:
+            >>> finding = metacrud.Finding("warning", None, "dc:titel", "not a term of dc")
+            >>> finding.line("table.csv")
+            'table.csv: dc:titel: warning: not a term of dc'
+        """
         return "%s: %s: %s: %s" % (path, self.subject(), self.severity, self.message)
 
     def is_about(self, entry: Entry) -> bool:
-        """Whether the finding is about this stored entry.
+        """Whether the finding is about a stored entry.
 
-        One about a column as a whole is about every entry of the column,
-        and one about a sheet about every entry of the sheet and its columns.
+        A finding about a column as a whole is about every entry of the
+        column, and one about a sheet about every entry of the sheet and its
+        columns.
+
+        Args:
+            entry: The entry.
+
+        Returns:
+            True when the finding is about that entry.
+
+        Example:
+            >>> column = ("column", "depth")
+            >>> finding = metacrud.Finding("error", column, "qudt:hasUnit", "no such unit")
+            >>> finding.is_about(metacrud.Entry(column, "qudt:hasUnit", "unit:Meter"))
+            True
+            >>> finding.is_about(metacrud.Entry(None, "dc:title", "Harbor survey"))
+            False
         """
         if not self.key:
             return self.scope in (entry.scope, scope_within(entry.scope))
@@ -89,13 +143,38 @@ class Finding:
 
 def check(path: str, templates: Sequence[str] = (), include_default: bool = True,
           config: Optional[Config] = None) -> List[Finding]:
-    """What looks like a slip in a file's metadata; an empty list when nothing does.
+    r"""Look for what may be a slip in a file's metadata.
 
-    The file is only read.  Its template fields are those of the default
-    templates, unless `include_default` is False, and of the templates named
-    in `templates`, each looked up as load_template does.  `config` is the
-    configuration to use; without it the one that applies to the file is
-    read.  Raises MetacrudError as read and load_templates do.
+    The file is only read.  It is held against its vocabularies, its own
+    column headings, and the fields of the templates that apply.
+
+    Args:
+        path: The file.
+        templates: Names or paths of templates whose fields are expected,
+            each looked up as by :func:`load_template`.
+        include_default: False leaves the default templates out.
+        config: The configuration to use; without it, the one that applies
+            to the file is read (:func:`load_config`).
+
+    Returns:
+        The findings; empty when nothing looks like a slip.
+
+    Raises:
+        MetacrudError: As :func:`read` and :func:`load_templates`.
+        OSError: The file cannot be opened.
+
+    Example:
+        >>> import os, tempfile
+        >>> path = os.path.join(tempfile.mkdtemp(), "table.csv")
+        >>> with open(path, "w") as table:
+        ...     _ = table.write("depth,temp\n1.5,11.2\n")
+        >>> md = metacrud.Metadata()
+        >>> md.set("qudt:hasUnit", ["unit:M"], ("column", "dept"))
+        >>> metacrud.write(path, md)
+        []
+        >>> for finding in metacrud.check(path, include_default=False, config=metacrud.Config()):
+        ...     print(finding.line("table.csv"))
+        table.csv: column[dept]: error: not a column in the header; did you mean depth?
     """
     config = config or load_config(path)
     md = read(path)
@@ -113,14 +192,35 @@ def find_problems(md: Metadata, template: Optional[Template] = None,
                   form_kind: str = "",
                   sheets: Optional[Sequence[Tuple[str, Sequence[str]]]] = None
                   ) -> List[Finding]:
-    """What looks like a slip in some metadata; an empty list when nothing does.
+    """Look for what may be a slip in some metadata.
 
-    `template` gives the fields that are expected to be set, `header` the
-    column headings of a table, and `sheets` the sheets of a workbook, each
-    as its name and its column headings; what is not given is not checked.
-    `config` is the configuration whose vocabularies are used; without it
-    the current folder's is read.  `form_kind` is "xmp" for metadata kept
-    as XMP, whose values are held to what XMP allows.
+    What is not given is not checked: without a template no field is
+    expected, and without a header the columns are not held against one.
+
+    Args:
+        md: The metadata.
+        template: A template whose fields are expected to be set.
+        header: The column headings of a table.
+        config: The configuration whose vocabularies are used; without
+            it, the one in force in the current folder is read
+            (:func:`load_config`).
+        form_kind: ``"xmp"`` for metadata kept as XMP, whose values are
+            held to what XMP allows.
+        sheets: The sheets of a workbook, each as its name and its column
+            headings.
+
+    Returns:
+        The findings; empty when nothing looks like a slip.
+
+    Example:
+        >>> md = metacrud.Metadata()
+        >>> md.set("qudt:hasQuantityKind", ["quantitykind:Temperature"], ("column", "depth"))
+        >>> md.set("qudt:hasUnit", ["unit:M"], ("column", "depth"))
+        >>> template = metacrud.Template.from_lines("team", ["dc:title"])
+        >>> for finding in metacrud.find_problems(md, template, ["depth"], metacrud.Config()):
+        ...     print(finding.severity, finding.subject(), finding.message, sep=" | ")
+        error | column[depth].qudt:hasUnit | unit:M not a unit of quantitykind:Temperature
+        error | dc:title | not set (template team)
     """
     config = config or load_config()
     findings = _unknown_keys(md, config)

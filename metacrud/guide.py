@@ -78,16 +78,40 @@ HELP_TOPICS: Tuple[Tuple[str, str, str], ...] = (
 
 
 def help_topics() -> List[Tuple[str, str]]:
-    """The help topics, each as (name, one-line description)."""
+    """The topics of the built-in help.
+
+    Returns:
+        Each topic as its name and a one-line description, in the order
+        ``metacrud help`` lists them.
+
+    Example:
+        >>> [name for name, description in metacrud.help_topics()]
+        ['syntax', 'examples', 'template', 'config', 'vocabulary', 'licenses']
+    """
     return [(name, description) for name, description, _ in HELP_TOPICS]
 
 
 def help_text(topic: str, markdown: bool = False) -> str:
-    """Return the text of a help topic such as "syntax".
+    """Get the text of a help topic.
 
-    The guide and the examples come as plain text for a terminal, or as the
-    Markdown they are written in when markdown is true.  The other topics
-    are the same either way.  Raises MetacrudError if there is no such topic.
+    Args:
+        topic: The topic's name, one of :func:`help_topics`.
+        markdown: Return the guide and the examples as the Markdown they
+            are written in, instead of plain text for a terminal.  The
+            other topics are the same either way.
+
+    Returns:
+        The text.
+
+    Raises:
+        MetacrudError: There is no such topic, or the text that comes
+            with metacrud cannot be read.
+
+    Example:
+        >>> metacrud.help_text("syntax").splitlines()[0]
+        'THE METACRUD GUIDE'
+        >>> metacrud.help_text("syntax", markdown=True).splitlines()[0]
+        '# The metacrud guide'
     """
     for name, _, filename in HELP_TOPICS:
         if name == topic:
@@ -127,15 +151,49 @@ def _license_section(vocabulary: Vocabulary) -> List[str]:
 
 
 def example_files() -> List[Tuple[str, str]]:
-    """The example set: each file's path inside the set, with "/", and its text."""
+    """The example set: a commented configuration, a template and a vocabulary.
+
+    Returns:
+        Each file as its path inside the set, written with ``/``, and its
+        text.
+
+    Raises:
+        MetacrudError: The files that come with metacrud cannot be read.
+
+    Example:
+        >>> for name, text in metacrud.example_files():
+        ...     print(name)
+        metacrud.conf
+        templates/weather.template
+        vocabularies/weather/vocabulary.conf
+        vocabularies/weather/weather.ttl
+    """
     return [(name, _read(_EXAMPLE_FOLDER + name)) for name in EXAMPLE_FILES]
 
 
 def write_examples(folder: str) -> List[str]:
     """Write the example set into a folder, making the folder if need be.
 
-    Returns the paths written.  Nothing is ever replaced: raises MetacrudError,
-    having written nothing, if one of the files is already there.
+    Nothing is ever replaced.
+
+    Args:
+        folder: Where to write the files.
+
+    Returns:
+        The paths written.
+
+    Raises:
+        MetacrudError: One of the files is already there, in which case
+            nothing is written, or a file cannot be written.
+
+    Example:
+        >>> import os, tempfile
+        >>> folder = os.path.join(tempfile.mkdtemp(), "examples")
+        >>> written = metacrud.write_examples(folder)
+        >>> os.path.basename(written[0])
+        'metacrud.conf'
+        >>> sorted(os.listdir(folder))
+        ['metacrud.conf', 'templates', 'vocabularies']
     """
     files = [(os.path.join(folder, *name.split("/")), text) for name, text in example_files()]
     for path, _ in files:

@@ -51,7 +51,35 @@ def dump_json(doc: dict) -> str:
 
 
 def to_json(md: Metadata) -> str:
-    """The metadata as a JSON document."""
+    """Write metadata as a JSON document.
+
+    This is the layout ``metacrud list --json`` and ``metacrud export
+    --format json`` print: the prefixes, then each entry with its scope,
+    key and value.  It is a plain listing, not JSON-LD.
+
+    Args:
+        md: The metadata.
+
+    Returns:
+        The document as text, indented by two spaces.
+
+    Example:
+        >>> md = metacrud.Metadata()
+        >>> md.set("dc:title", ["Harbor survey"])
+        >>> print(metacrud.to_json(md))
+        {
+          "prefixes": {
+            "dc": "http://purl.org/dc/elements/1.1/"
+          },
+          "entries": [
+            {
+              "scope": null,
+              "key": "dc:title",
+              "value": "Harbor survey"
+            }
+          ]
+        }
+    """
     return dump_json(to_document(md))
 
 
@@ -137,6 +165,36 @@ def _prefixes(md: Metadata, parts: List[Part]) -> Dict[str, str]:
 
 
 def to_turtle(md: Metadata) -> str:
+    """Write metadata as RDF in Turtle.
+
+    The file itself is the subject (``<>``).  A value that names a term,
+    such as ``unit:M``, is written as that term and any other as text.  The
+    columns of a table are described with CSV on the Web terms, in the
+    order they are first met; a sheet of a workbook is a table of a group
+    of tables; any other part is described with the tool's own terms.
+
+    Args:
+        md: The metadata.
+
+    Returns:
+        The Turtle document as text.
+
+    Example:
+        >>> md = metacrud.Metadata()
+        >>> md.set("dc:title", ["Harbor survey"])
+        >>> md.set("qudt:hasUnit", ["unit:M"], ("column", "depth"))
+        >>> print(metacrud.to_turtle(md), end="")
+        @prefix dc: <http://purl.org/dc/elements/1.1/> .
+        @prefix qudt: <http://qudt.org/schema/qudt/> .
+        @prefix unit: <http://qudt.org/vocab/unit/> .
+        @prefix csvw: <http://www.w3.org/ns/csvw#> .
+        <BLANKLINE>
+        <> dc:title "Harbor survey" ;
+           csvw:tableSchema [ csvw:column (
+              [ csvw:name "depth" ;
+                qudt:hasUnit unit:M ]
+            ) ] .
+    """
     parts = part_tree(md.entries)
     prefixes = _prefixes(md, parts)
 
@@ -233,9 +291,30 @@ class _RdfXml:
 
 
 def to_rdfxml(md: Metadata) -> str:
-    """The metadata as an RDF/XML document: the statements of `to_turtle`.
+    """Write metadata as RDF/XML.
 
-    Raises MetacrudError for a value with a character XML cannot hold.
+    The statements are those of :func:`to_turtle`.
+
+    Args:
+        md: The metadata.
+
+    Returns:
+        The RDF/XML document as text.
+
+    Raises:
+        MetacrudError: A value has a character XML cannot hold.
+
+    Example:
+        >>> md = metacrud.Metadata()
+        >>> md.set("dc:title", ["Harbor survey"])
+        >>> print(metacrud.to_rdfxml(md), end="")
+        <?xml version="1.0" encoding="UTF-8"?>
+        <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+                 xmlns:dc="http://purl.org/dc/elements/1.1/">
+          <rdf:Description rdf:about="">
+            <dc:title>Harbor survey</dc:title>
+          </rdf:Description>
+        </rdf:RDF>
     """
     parts = part_tree(md.entries)
     writer = _RdfXml(_prefixes(md, parts))
