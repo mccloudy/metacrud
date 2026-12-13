@@ -27,7 +27,7 @@ from .gui import (HEADING_ROW, HELP_BUTTONS, HELP_TITLE, MISSING_ROW, MetadataEd
                   KeyCompleter, filter_choices, grouped_choices, groups_start_open, key_description, listed_values,
                   picked_key, shortened)
 from .columns import COLUMN_FIELDS, ColumnField
-from .config import Config
+from .config import Config, WINDOW_SECTIONS
 from .gui_columns import ColumnForm, ColumnOutline, tint_marked_rows
 from .guide import help_text
 from .keys import KeyChoice
@@ -38,7 +38,7 @@ from .values import ValueChoice
 # Given a key as typed, the values to offer for it.
 ValuesOf = Callable[[str], List[ValueChoice]]
 # The width in pixels of the column that holds a row's mark.
-_MARK_WIDTH = 28
+_MARK_WIDTH = 48
 
 
 
@@ -566,6 +566,9 @@ class App(tk.Tk):
         # Where the "Short names" switch and the view start; the configuration says.
         self.short_names = short_names
         self.start_view = view
+        # Whether a section not seen before starts open, and how each was left, by heading.
+        self.sections_open = config is None or config.sections != WINDOW_SECTIONS[1]
+        self.section_open: Dict[str, bool] = {}
         self.title(WINDOW_TITLE)
         self.geometry("760x460")
         self.minsize(520, 300)
@@ -678,7 +681,8 @@ class App(tk.Tk):
         middle = ttk.Frame(self.body)
         self.tree = ttk.Treeview(middle, columns=("key", "value"), show="tree headings",
                                  selectmode="browse")
-        # The first column holds only the mark of a row a check has a finding about.
+        # The first column holds a heading's arrow for folding its section, and the
+        # mark of a row a check has a finding about.
         self.tree.column("#0", width=_MARK_WIDTH, minwidth=_MARK_WIDTH, stretch=False)
         self.tree.heading("key", text="Key")
         self.tree.heading("value", text="Value")
@@ -821,27 +825,39 @@ class App(tk.Tk):
 
     def _fill_table(self) -> None:
         """Show the entries as the view chosen has them: under headings, or alone."""
+        self._keep_folds()
         self.tree.delete(*self.tree.get_children())
         stored = self.editor.rows()
         missing = self.editor.missing_fields()
         marked = self.editor.row_severities()
         for number, (heading, rows) in enumerate(self.editor.table_sections(self.shown_view)):
-            if heading:
-                self.tree.insert("", "end", iid=HEADING_ROW + str(number), tags=("heading",),
-                                 values=(heading, ""))
+            section = self._insert_heading(HEADING_ROW + str(number), heading) if heading else ""
             for row in rows:
-                self._insert_row(row, stored, missing, marked.get(row, ""))
+                self._insert_row(section, row, stored, missing, marked.get(row, ""))
 
-    def _insert_row(self, row: str, stored: List[Tuple[str, str]],
+    def _keep_folds(self) -> None:
+        """Remember which sections are folded, so that filling the table again keeps them so."""
+        for heading in self.tree.get_children():
+            if heading.startswith(HEADING_ROW):
+                title = self.tree.item(heading, "values")[0]
+                self.section_open[title] = bool(self.tree.item(heading, "open"))
+
+    def _insert_heading(self, row: str, title: str) -> str:
+        """Show a section's heading, open as it was left or as sections start; gives its row."""
+        return self.tree.insert("", "end", iid=row, tags=("heading",), values=(title, ""),
+                                open=self.section_open.get(title, self.sections_open))
+
+    def _insert_row(self, section: str, row: str, stored: List[Tuple[str, str]],
                     missing: List[TemplateField], severity: str) -> None:
-        """Show one row; `severity` is that of a stored entry a check has a finding about."""
+        """Show one row under its section's heading, or alone when `section` is "";
+        `severity` is that of a stored entry a check has a finding about."""
         if row.isdigit():
-            self.tree.insert("", "end", iid=row, values=stored[int(row)],
+            self.tree.insert(section, "end", iid=row, values=stored[int(row)],
                              text=ROW_MARKS.get(severity, ""),
                              tags=(severity,) if severity else ())
             return
         field = missing[int(row[len(MISSING_ROW):])]
-        self.tree.insert("", "end", iid=row, tags=("missing",),
+        self.tree.insert(section, "end", iid=row, tags=("missing",),
                          values=(field.label(), _missing_hint(field)))
 
     def _refresh_views(self) -> None:

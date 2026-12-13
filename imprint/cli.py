@@ -577,6 +577,7 @@ def _config_document(config: Config) -> dict:
         "default_templates": list(config.default_templates or (DEFAULT_TEMPLATE,)),
         "short_names": config.short_names,
         "view": config.view,
+        "sections": config.sections,
         "split": config.split,
         "compact": config.compact,
         "json_form": config.json_form,
@@ -599,6 +600,7 @@ def _print_config(config: Config, stream) -> None:
                    stream)
     print("  %-19s %s" % ("short names", "yes" if config.short_names else "no"), file=stream)
     print("  %-19s %s" % ("view", config.view), file=stream)
+    print("  %-19s %s" % ("sections", config.sections), file=stream)
     print("  %-19s %s" % ("split values at",
                           "(never)" if config.split is None else repr(config.split)),
           file=stream)
