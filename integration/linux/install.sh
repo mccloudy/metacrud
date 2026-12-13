@@ -41,7 +41,8 @@ exec python3 "$DATA/imprint/imprint.pyz" "\$@"
 WRAP
 chmod +x "$BIN/imprint"
 
-# Manual pages: `man imprint`, `man imprint-guide`, `man imprint-examples`.
+# Manual pages: `man imprint`, `man imprint-guide`, `man imprint-examples`,
+# `man imprint-licenses`.
 # This is the per-user counterpart of /usr/share/man; man searches it by
 # itself when $BIN is on PATH.
 mkdir -p "$DATA/man/man1" "$DATA/man/man7"

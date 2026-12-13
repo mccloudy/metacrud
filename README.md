@@ -488,7 +488,8 @@ are added as local vocabularies (above).
 The bundled vocabularies change only with a new release of this tool. Nothing
 is downloaded when it runs.
 
-Attribution:
+Attribution (`imprint help licenses` prints the same notices from the
+installed tool):
 
 - Dublin Core - Portions of this software may use RDF schemas Copyright © 2011
   DCMI, the Dublin Core™ Metadata Initiative (http://dublincore.org/). These

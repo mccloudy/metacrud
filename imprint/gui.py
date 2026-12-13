@@ -96,6 +96,7 @@ HELP_BUTTONS: Tuple[Tuple[str, str], ...] = (
     ("template", "Starter template"),
     ("config", "Example configuration"),
     ("vocabulary", "Example vocabulary settings"),
+    ("licenses", "Licenses"),
 )
 
 
