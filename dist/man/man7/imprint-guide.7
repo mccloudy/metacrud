@@ -1248,6 +1248,9 @@ The same block in a header at the start of the archive
 NetCDF classic data files (\fB.nc\fR)
 The file's global attributes, and the attributes of its variables for keys about them
 .TP
+Parquet data files (\fB.parquet\fR)
+The key\-value metadata in the file's footer
+.TP
 XML, XHTML
 A short block in a processing instruction (\fB<?imprint ... ?>\fR) below the XML declaration
 .TP
@@ -1500,6 +1503,28 @@ imprint: cast.nc: the data was moved and the variables' offsets rewritten
 .PP
 Only the classic formats are handled. A NetCDF\-4 file is an HDF5 file
 under the same extension and is refused.
+.PP
+A Parquet file (\fB.parquet\fR) ends with a footer that describes it, and the
+footer has a list of named values for whoever writes the file to use.
+Each key is one of those, under its own name, with the prefixes in
+\fBimprint:prefixes\fR:
+.PP
+.PP
+.RS 4
+.nf
+dc:title                      Reef survey
+column[depth].qudt:hasUnit    unit:M
+imprint:prefixes              dc = http://purl.org/dc/elements/1.1/ ...
+.fi
+.RE
+.PP
+A key about a column is in the same list under its full name, because
+Parquet has no place of its own for what is said about one column. Only
+the footer is written again; the data before it is copied as it is and
+nothing moves. What other software keeps in the list (\fBpandas\fR,
+\fBARROW:schema\fR) stays and is listed as present. In Python,
+\fBpyarrow.parquet.read_metadata(FILE).metadata\fR shows the values. A file
+whose footer is encrypted is refused.
 .PP
 A HEIC or AVIF picture (\fB.heic\fR, \fB.heif\fR, \fB.avif\fR) lists what it holds in
 a table at its start, with the place of each thing in the file. Adding

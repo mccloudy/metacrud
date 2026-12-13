@@ -14,6 +14,7 @@ how to change it without disturbing anything else.
 | `mp3.py` | MP3 | XMP packet in a `PRIV` frame of the ID3v2 tag; a file with no tag gets one; five keys also in the frames players show |
 | `id3text.py` | (no format) | Those frames (`TIT2`, `TPE1`, `TCOP`, `TDRC` or `TYER`, `COMM`) to and from entries |
 | `nativeattrs.py` | (no format) | Entries as the named text values of a data format's own store: a key in full as the name, several values one to a line, the prefixes in `imprint:prefixes` |
+| `thriftcompact.py` | (no format) | Thrift's compact protocol, as much as changing one field of a structure needs: where each field begins and ends, and writing a header, a number, a string and a list header |
 | `nativetags.py` | (no format) | A format's own tags beside an XMP packet: the packet wins, a tag supplies a key it lacks; what to refuse and say where the tags cannot be written |
 | `flac.py` | FLAC | Vorbis comments: `TITLE`, `ARTIST`, `DESCRIPTION`, `DATE`, `COPYRIGHT`, `ORGANIZATION` and `LICENSE` for the title, creators, description, date, rights, publisher and license, every other key in one `IMPRINT` comment |
 | `ogg.py` | Ogg Vorbis, Opus | The same comments, in the stream's comment packet; the header's pages are laid out again |
@@ -31,6 +32,7 @@ how to change it without disturbing anything else.
 | `ziparchive.py` | ZIP archives | The archive comment: the same block of lines as in a text file, after any comment already there |
 | `tar.py` | tar archives (`.tar`) | A record `IMPRINT.block` in a pax global header at the start of the archive, added to the one an archive already has; compressed archives are not handled |
 | `netcdf.py` | NetCDF classic (`.nc`, formats 1, 2 and 5) | Global attributes: the CF and ACDD names for the title, publisher, source, description and creator, any other key under its own name, the prefixes in `imprint:prefixes`; a key about a column that is a variable is an attribute of the variable. The header is rebuilt and the data copied, its offsets rewritten; NetCDF-4 (HDF5) is refused |
+| `parquet.py` | Parquet | The footer's key-value metadata: one pair for each key, named by the key in full, and the prefixes in `imprint:prefixes`. Only the footer is written again, every other field of it passed through; an encrypted footer is refused |
 | `notebook.py` | Jupyter notebooks | The notebook's `metadata` object: its own `title` and `authors`, and one `imprint` member in either form |
 | `jsonfile.py` | JSON, JSON-LD | An `imprint` member of the top-level object, added last and laid out as the file is; nothing else in the file is serialized again |
 | `jsonmember.py` | (no format) | The two forms of that member: JSON-LD (the default) and plain |

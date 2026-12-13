@@ -54,8 +54,8 @@ from typing import Dict, List, Optional, Tuple
 
 from ..model import Entry, ImprintError, Metadata, format_key, prefixes_beside_native
 from ..registry import Handler, register
-from .nativeattrs import (PREFIXES_NAME, grouped, key_named, prefixes_in, prefixes_text,
-                          text_of, values_of)
+from .nativeattrs import (PREFIXES_NAME, grouped, key_named, newly_read, placed, prefixes_in,
+                          prefixes_text, text_of, values_of)
 
 MAGIC = b"CDF"
 VERSIONS = (1, 2, 5)
@@ -384,10 +384,10 @@ class _Wanted:
         was = _declared(header.globals.attributes)
         lists = [header.globals] + [variable.attributes for variable in header.variables]
         for attributes in lists:
-            for attribute in attributes.attributes:
-                if attribute.text() is not None and key_named(attribute.name, was) is None \
-                        and key_named(attribute.name, self.prefixes) is not None:
-                    raise ImprintError(THEIR_OWN % attribute.name)
+            names = [(attribute.name, attribute.text()) for attribute in attributes.attributes]
+            taken = newly_read(names, was, self.prefixes)
+            if taken is not None:
+                raise ImprintError(THEIR_OWN % taken)
 
 
 def _updated(old: _AttributeList, ours: List[str], wanted: Dict[str, str],
@@ -395,16 +395,9 @@ def _updated(old: _AttributeList, ours: List[str], wanted: Dict[str, str],
     """An attribute list holding what is wanted of imprint's attributes
     (those named in `ours`), each where it was or else at the end, and
     every other attribute as it is."""
-    kept: List[_Attribute] = []
-    left = dict(wanted)
-    for attribute in old.attributes:
-        if attribute.name not in ours:
-            kept.append(attribute)
-        elif attribute.name in left:
-            text = left.pop(attribute.name)
-            kept.append(attribute if attribute.text() == text
-                        else layout.attribute(attribute.name, text))
-    kept.extend(layout.attribute(name, text) for name, text in left.items())
+    names = [(attribute.name, attribute.text()) for attribute in old.attributes]
+    kept = [old.attributes[index] if index is not None else layout.attribute(name, text or "")
+            for index, name, text in placed(names, ours, wanted)]
     if kept == old.attributes:
         return old.raw
     return layout.attribute_list(kept)

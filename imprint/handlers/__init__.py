@@ -17,4 +17,4 @@
 To add a format, create a module here and import it below.  Order matters only
 for content sniffing: more specific signatures first.
 """
-from . import png, jpeg, gif, webp, wav, avi, mp3, flac, ogg, mp4, quicktime, heif, tiff, svg, pdf, ooxml, oleoffice, odf, epub, ziparchive, tar, netcdf, notebook, jsonfile, text  # noqa: F401
+from . import png, jpeg, gif, webp, wav, avi, mp3, flac, ogg, mp4, quicktime, heif, tiff, svg, pdf, ooxml, oleoffice, odf, epub, ziparchive, tar, netcdf, parquet, notebook, jsonfile, text  # noqa: F401
