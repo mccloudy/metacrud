@@ -34,6 +34,11 @@ away otherwise, and never read while the key's own attribute is there.  In
 a file that has only the convention's attribute, it is read as the key, and
 the key gets its own attribute when its value is first changed.
 
+A value someone else stored under a name that reads as a key is theirs
+until the key is set: then it is replaced, as the user asked, and the user
+is told.  Text under a prefix the file did not declare becomes an entry
+when the prefix is declared, and is kept (taken_in).
+
 A key about a column is an attribute of the file like any other, named in
 full.  Earlier versions kept it on the variable or dataset the column is,
 named by the key alone; that is still read, and moved on the next write.
@@ -50,6 +55,8 @@ PREFIXES_NAME = "%s:prefixes" % FM_PREFIX
 _PREFIX_LINE = "%s = %s"
 COLUMN = "column"
 DIFFERS = "attribute %s differs from %s"
+REPLACED = "the file's own %s was replaced"
+TAKEN_IN = "the file's own %s is now read as an entry"
 
 # What a store holds: each name with its text, None for a value that is not
 # text imprint can keep exactly.
@@ -117,13 +124,14 @@ def placed(present: Sequence[Tuple[str, Optional[str]]], ours: Container[str],
 
     Each item is (where it is now, a name, the text to write).  One that
     stays as it is has its place and no text; one to write has no place.
-    What is not imprint's stays; what is imprint's stays where it is while
-    it is wanted; anything new goes last.
+    What is not imprint's stays, unless its name is wanted: then it is
+    replaced where it is.  What is imprint's stays where it is while it is
+    wanted; anything new goes last.
     """
     left = dict(wanted)
     out: List[Tuple[Optional[int], str, Optional[str]]] = []
     for index, (name, text) in enumerate(present):
-        if name not in ours:
+        if name not in ours and name not in left:
             out.append((index, name, None))
         elif name in left:
             new = left.pop(name)
@@ -132,25 +140,41 @@ def placed(present: Sequence[Tuple[str, Optional[str]]], ours: Container[str],
     return out
 
 
-def newly_read(present: Sequence[Tuple[str, Optional[str]]], was: Mapping[str, str],
-               now: Mapping[str, str]) -> Optional[str]:
-    """The first name someone else wrote that would be read as an entry
-    once the file declares the prefixes `now` in place of `was`; None when
-    there is none."""
-    for name, text in present:
-        if text is not None and key_named(name, was) is None \
-                and key_named(name, now) is not None:
-            return name
-    return None
+def taken_in(present: Named, md: Metadata,
+             parts: Sequence[Tuple[tuple, Named]] = ()) -> List[Entry]:
+    """The entries that someone else's values become once a file declares
+    the prefixes md uses: text named like a key under one of them, in the
+    file's own values or in those of its parts (each with its scope).  A
+    key md already has is md's to say, and its value there is replaced."""
+    was = declared_among(present)
+    now = md.used_prefixes()
+    found = [Entry(key[0], key[1], value)
+             for name, text in present if text is not None and name != PREFIXES_NAME
+             for key in [key_named(name, now)] if key and key_named(name, was) is None
+             for value in values_of(text)]
+    for scope, named in parts:
+        earlier = part_keys(named, was)
+        found.extend(Entry(scope, key, value)
+                     for name, key in part_keys(named, now).items() if name not in earlier
+                     for value in values_of(dict(named)[name] or ""))
+    return [entry for entry in found if not md.get(entry.key, entry.scope)]
 
 
-def not_ours(present: Named, ours: Container[str], wanted: Container[str]) -> Optional[str]:
-    """The first name wanted that the store already holds for someone else;
-    None when there is none."""
-    for name, _ in present:
-        if name in wanted and name not in ours:
-            return name
-    return None
+def change_notes(before: Named, after: Named) -> List[str]:
+    """What the user is to be told about someone else's values after a
+    write: one sentence for each that was replaced, and for each that is
+    now read as an entry."""
+    was, now = declared_among(before), declared_among(after)
+    texts = dict(after)
+    notes = []
+    for name, text in before:
+        ours_now = texts.get(name) is not None and (
+            name == PREFIXES_NAME or key_named(name, now) is not None)
+        ours_before = text is not None and (
+            name == PREFIXES_NAME or key_named(name, was) is not None)
+        if ours_now and not ours_before:
+            notes.append((TAKEN_IN if texts[name] == text else REPLACED) % name)
+    return notes
 
 
 def declared_among(present: Named) -> Dict[str, str]:

@@ -61,10 +61,10 @@ import struct
 import unicodedata
 from typing import Dict, List, Optional, Tuple
 
-from ..model import ImprintError, Metadata
+from ..model import Entry, ImprintError, Metadata
 from ..registry import Handler, register
-from .nativeattrs import (COLUMN, NativeNames, Wanted, copy_notes, declared_among, entries_among,
-                          newly_read, not_ours, part_entries, part_keys, placed,
+from .nativeattrs import (COLUMN, NativeNames, Wanted, change_notes, copy_notes, declared_among,
+                          entries_among, part_entries, part_keys, placed, taken_in,
                           with_those_of_parts)
 from . import hdf5
 
@@ -90,7 +90,6 @@ DAMAGED = "NetCDF file is truncated or damaged"
 MOVED = "the data was moved and the variables' offsets rewritten"
 TOO_FAR = "no room for metadata: the data would begin past what this NetCDF format can say"
 BAD_NAME = "%s cannot be the name of a NetCDF attribute"
-THEIR_OWN = "the file has an attribute %s of its own"
 
 
 class _Attribute:
@@ -280,30 +279,11 @@ def _checked_name(name: str) -> str:
     return name
 
 
-def _check_against(wanted: Wanted, header: _Header) -> None:
-    """Raise ImprintError if an attribute someone else wrote would be read
-    as an entry once the file declares the prefixes wanted."""
-    was = declared_among(_named(header.globals))
-    for attributes in [header.globals] + [each.attributes for each in header.variables]:
-        taken = newly_read(_named(attributes), was, wanted.prefixes)
-        if taken is not None:
-            raise ImprintError(THEIR_OWN % taken)
-
-
-def _check_not_taken(attributes: _AttributeList, ours: List[str],
-                     wanted: Dict[str, str]) -> None:
-    """Raise ImprintError if a name wanted is that of an attribute someone else wrote."""
-    taken = not_ours(_named(attributes), ours, wanted)
-    if taken is not None:
-        raise ImprintError(THEIR_OWN % taken)
-
-
 def _updated(old: _AttributeList, ours: List[str], wanted: Dict[str, str],
              layout: _Layout) -> bytes:
     """An attribute list holding what is wanted of imprint's attributes
     (those named in `ours`), each where it was or else at the end, and
     every other attribute as it is."""
-    _check_not_taken(old, ours, wanted)
     kept = [old.attributes[index] if index is not None else layout.attribute(name, text or "")
             for index, name, text in placed(_named(old), ours, wanted)]
     if kept == old.attributes:
@@ -353,7 +333,6 @@ class NetcdfHandler(Handler):
         wanted = Wanted(md, present, NATIVE_NAMES)
         for name in wanted.globals:
             _checked_name(name)
-        _check_against(wanted, header)
         foreign = entries_among(present, NATIVE_NAMES)[1]
         ours = [name for name, _ in present if name not in foreign]
         globals_raw = _updated(header.globals, ours, wanted.globals, header.layout)
@@ -371,9 +350,19 @@ class NetcdfHandler(Handler):
         moved = len(new) - data_start
         return header.built(globals_raw, lists, moved) + data[data_start:]
 
+    def taken_in(self, data: bytes, md: Metadata) -> List[Entry]:
+        if data.startswith(hdf5.SIGNATURE):
+            return hdf5.taken_in(data, md)
+        header = _Header(data)
+        return taken_in(_named(header.globals), md, [
+            ((COLUMN, variable.name), _named(variable.attributes))
+            for variable in header.variables])
+
     def write_notes(self, old: bytes, new: bytes) -> List[str]:
         if old.startswith(hdf5.SIGNATURE):
-            return []
+            return hdf5.write_notes(old, new)
         before, after = _Header(old), _Header(new)
-        return [MOVED] if before.data_start() != after.data_start() \
-            and any(variable.size for variable in before.variables) else []
+        moved = before.data_start() != after.data_start() \
+            and any(variable.size for variable in before.variables)
+        return change_notes(_named(before.globals), _named(after.globals)) \
+            + ([MOVED] if moved else [])

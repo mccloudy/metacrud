@@ -1482,6 +1482,27 @@ too, \fBcolumn[depth].qudt:hasUnit\fR. The prefixes in use are in one more,
 variable or a dataset is not taken for a column: \fBcolumn[NAME]\fR is a name
 you give, and its keys are kept with the file's.
 .PP
+Such a file may already have a value under a name that looks like a key,
+put there by other software. It is someone else's, listed as present,
+until you set that key: then yours takes its place and imprint says so.
+.PP
+.PP
+.RS 4
+.nf
+imprint: cast.nc: the file's own dc:title was replaced
+.fi
+.RE
+.PP
+When it is text under a prefix the file did not declare, and you declare
+that prefix, it is kept and becomes an entry:
+.PP
+.PP
+.RS 4
+.nf
+imprint: cast.nc: the file's own lab:probe is now read as an entry
+.fi
+.RE
+.PP
 A NetCDF file (\fB.nc\fR) has attributes of its own, and the key's attribute is
 among those of the file as a whole (the global attributes):
 .PP

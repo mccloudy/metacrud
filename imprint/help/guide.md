@@ -1172,6 +1172,21 @@ too, `column[depth].qudt:hasUnit`. The prefixes in use are in one more,
 variable or a dataset is not taken for a column: `column[NAME]` is a name
 you give, and its keys are kept with the file's.
 
+Such a file may already have a value under a name that looks like a key,
+put there by other software. It is someone else's, listed as present,
+until you set that key: then yours takes its place and imprint says so.
+
+```text
+imprint: cast.nc: the file's own dc:title was replaced
+```
+
+When it is text under a prefix the file did not declare, and you declare
+that prefix, it is kept and becomes an entry:
+
+```text
+imprint: cast.nc: the file's own lab:probe is now read as an entry
+```
+
 A NetCDF file (`.nc`) has attributes of its own, and the key's attribute is
 among those of the file as a whole (the global attributes):
 
