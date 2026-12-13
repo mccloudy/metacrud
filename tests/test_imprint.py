@@ -898,13 +898,55 @@ class SourceAndMarkdownTests(Base):
         self.assertIn("<title>Sample document</title>", after.stdout)
         self.assertNotIn("imprint", after.stdout)
 
+    # Prints the page React makes of an MDX file, with the MDX compiler and
+    # React from the folder of Node packages given.
+    MDX_PAGE = """\
+import { createRequire } from "node:module";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const [modules, file] = process.argv.slice(2);
+const require = createRequire(join(modules, "..", "page.js"));
+const { evaluate } = await import(pathToFileURL(require.resolve("@mdx-js/mdx")).href);
+const { default: Content } = await evaluate(readFileSync(file, "utf8"), {
+  ...require("react/jsx-runtime"), baseUrl: pathToFileURL(file).href });
+const { renderToStaticMarkup } = require("react-dom/server");
+process.stdout.write(renderToStaticMarkup(require("react").createElement(Content)));
+"""
+
+    def node_packages(self, *names):
+        """The folder npm installs packages into for everyone, if all the
+        packages named are there; otherwise None."""
+        npm, node = shutil.which("npm"), shutil.which("node")
+        if not npm or not node:
+            return None
+        result = subprocess.run([npm, "root", "-g"], capture_output=True, text=True, timeout=120)
+        folder = result.stdout.strip()
+        if result.returncode or not all(os.path.isdir(os.path.join(folder, *name.split("/")))
+                                        for name in names):
+            return None
+        return folder
+
     def test_mdx_renders_the_same(self):
-        """To be written (issue 12): compile sample.mdx with the MDX compiler
-        (the Node package @mdx-js/mdx) before and after filling it, render both
-        with React, and compare the pages.  It is to look for the packages
-        where "npm install -g @mdx-js/mdx react react-dom" puts them and be
-        skipped when they are absent."""
-        self.skipTest("the MDX compiler check is not written yet")
+        """The MDX compiler and React make the same page of the file before
+        and after it is filled, but for white space between elements."""
+        modules = self.node_packages("@mdx-js/mdx", "react", "react-dom")
+        if modules is None:
+            self.skipTest("the MDX compiler and React are not installed for Node")
+        script = os.path.join(self.dir, "page.mjs")
+        wb(script, self.MDX_PAGE.encode("utf-8"))
+        path = self.copy("sample.mdx")
+        page = [shutil.which("node"), script, modules, path]
+        before = self._run(page, self.dir)
+        self.fill(path, keep=FIELD_KEYS)
+        after = self._run(page, self.dir)
+        self.assertEqual((before.returncode, after.returncode, after.stderr), (0, 0, ""))
+        between = re.compile(r">\s+<")
+        self.assertEqual(between.sub("><", after.stdout), between.sub("><", before.stdout))
+        self.assertIn("<h1>Heading</h1>", after.stdout)
+        self.assertIn("2027", after.stdout)
+        self.assertNotIn("imprint", after.stdout)
 
     def test_mdx_block_is_a_comment_in_braces_that_a_value_cannot_close(self):
         path = self.copy("sample.mdx")
@@ -7177,30 +7219,41 @@ class TarTests(Base):
     def test_gnu_tar_lists_and_extracts_the_same_without_a_word(self):
         if not shutil.which("tar"):
             self.skipTest("tar not installed")
+        self.read_the_same_by("tar")
+
+    def test_bsdtar_lists_and_extracts_the_same_without_a_word(self):
+        """bsdtar is libarchive's tar, which macOS's and Windows' tar are."""
+        if not shutil.which("bsdtar"):
+            self.skipTest("bsdtar not installed")
+        self.read_the_same_by("bsdtar")
+
+    def read_the_same_by(self, program):
+        """Have a tar program list and extract each sample before and after
+        it is filled, and expect the same."""
         for name in ("sample.tar", "sample_pax.tar", "sample_git.tar", "sample_gnutar.tar"):
             with self.subTest(file=name):
                 path = self.copy(name)
-                before = self.listed(path)
-                extracted = self.extracted(path, "before-" + name)
+                before = self.listed(path, program)
+                extracted = self.extracted(path, "before-" + name, program)
                 self.assertEqual(len(extracted), 2)
                 self.fill(path)
-                self.assertEqual(self.listed(path), before)
-                self.assertEqual(self.extracted(path, "after-" + name), extracted)
+                self.assertEqual(self.listed(path, program), before)
+                self.assertEqual(self.extracted(path, "after-" + name, program), extracted)
 
-    def extracted(self, path, folder):
+    def extracted(self, path, folder, program):
         """The files tar takes out of an archive, as (name, content) pairs.
         The names are compared with tar's own and not with tarfile's: from a
         plain archive Windows' tar reads a name in the Windows code page."""
         out = os.path.join(self.dir, folder)
         os.mkdir(out)
-        result = subprocess.run(["tar", "-xf", path, "-C", out], capture_output=True)
+        result = subprocess.run([program, "-xf", path, "-C", out], capture_output=True)
         self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"", b""))
         return sorted((os.path.relpath(os.path.join(where, each), out),
                        rb(os.path.join(where, each)))
                       for where, _, files in os.walk(out) for each in files)
 
-    def listed(self, path):
-        result = subprocess.run(["tar", "-tvf", path], capture_output=True)
+    def listed(self, path, program):
+        result = subprocess.run([program, "-tvf", path], capture_output=True)
         self.assertEqual((result.returncode, result.stderr), (0, b""))
         return result.stdout
 
@@ -15100,6 +15153,64 @@ class IndependentParserTests(Base):
         self.assertEqual(imprint.read(saved), md)
         imprint.write(saved, md)
         self.assertEqual(imprint.read(saved), md)
+
+    def test_netcdf_with_ncdump(self):
+        if not shutil.which("ncdump"):
+            self.skipTest("ncdump not installed")
+        for name in NetcdfTests.SAMPLES:
+            with self.subTest(name):
+                path = self.copy(name)
+                before = subprocess.run(["ncdump", path], capture_output=True)
+                self.assertEqual(self.run_cli("set", path, "title=Reef survey",
+                                              "local:station=R-17",
+                                              "column[depth].qudt:hasUnit=unit:M")[0], 0)
+                after = subprocess.run(["ncdump", path], capture_output=True)
+                self.assertEqual((before.returncode, after.returncode, after.stderr), (0, 0, b""))
+                shown = unix_lines(after.stdout)
+                for value in (b'"Reef survey"', b'"R-17"', b'"unit:M"'):
+                    self.assertIn(value, shown)
+                # The values of the variables are as they were.
+                self.assertEqual(shown.split(b"\ndata:\n")[1],
+                                 unix_lines(before.stdout).split(b"\ndata:\n")[1])
+
+    @unittest.skipUnless(have("h5py"), "h5py is not installed")
+    def test_hdf5_with_h5dump(self):
+        if not shutil.which("h5dump"):
+            self.skipTest("h5dump not installed")
+        for name in ("sample.h5", "sample_nc4.nc"):
+            with self.subTest(name):
+                path = self.copy(name)
+                before = subprocess.run(["h5dump", path], capture_output=True)
+                # A title no sample holds yet, so that it is written under its own name.
+                self.assertEqual(self.run_cli("set", path, "title=Coral survey",
+                                              "local:station=R-17")[0], 0)
+                after = subprocess.run(["h5dump", path], capture_output=True)
+                self.assertEqual((before.returncode, after.returncode, after.stderr), (0, 0, b""))
+                shown = unix_lines(after.stdout)
+                for attribute in (b'ATTRIBUTE "dc:title"', b'"Coral survey"',
+                                  b'ATTRIBUTE "local:station"', b'"R-17"'):
+                    self.assertIn(attribute, shown)
+
+    def duckdb_rows(self, query, path):
+        """What DuckDB answers to a query about a file, with the file closed
+        again afterwards: Windows does not replace a file that is open."""
+        import duckdb
+        with duckdb.connect() as connection:
+            return connection.execute(query, [path]).fetchall()
+
+    def test_parquet_with_duckdb(self):
+        if not have("duckdb"):
+            self.skipTest("DuckDB is not installed")
+        for name in ParquetTests.SAMPLES:
+            with self.subTest(name):
+                path = self.copy(name)
+                rows = self.duckdb_rows("SELECT * FROM read_parquet(?)", path)
+                self.fill(path)
+                self.assertEqual(self.duckdb_rows("SELECT * FROM read_parquet(?)", path), rows)
+                pairs = dict(self.duckdb_rows("SELECT key, value FROM parquet_kv_metadata(?)",
+                                              path))
+                self.assertEqual(pairs[b"dc:title"].decode("utf-8"), TRICKY[0][1][0])
+                self.assertEqual(pairs[b"local:project"], b"Apollo")
 
     def test_tiff_with_tiffinfo(self):
         if not shutil.which("tiffinfo"):

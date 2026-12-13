@@ -49,7 +49,6 @@ TEST_LIMIT = 600
 ALLOWED_SKIPS: Dict[str, Dict[str, str]] = {
     "linux": {
         "needs Windows": "reads the properties Windows itself shows",
-        "the MDX compiler check is not written yet": "a placeholder",
     },
     "windows": {
         "no POSIX shell": "the Linux installer is a POSIX shell script",
@@ -60,7 +59,7 @@ ALLOWED_SKIPS: Dict[str, Dict[str, str]] = {
         "the system file is under PROGRAMDATA on Windows": "checks the Linux path",
         "ogginfo not installed": "vorbis-tools has no Windows build",
         "vorbiscomment not installed": "vorbis-tools has no Windows build",
-        "the MDX compiler check is not written yet": "a placeholder",
+        "bsdtar not installed": "Windows' own tar is bsdtar, and is checked as tar",
     },
 }
 
