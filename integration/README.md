@@ -70,14 +70,21 @@ above allow it for that one run with `-ExecutionPolicy Bypass` and change no
 setting.
 
 For Tab completion in PowerShell, `imprint` has to be a command on your path
-(install with `-AddToPath`, then open a new terminal). Add this line to your
-profile (`notepad $PROFILE`); Windows PowerShell and PowerShell 7 each have
-their own:
-`imprint completion powershell | Out-String | Invoke-Expression`
+(install with `-AddToPath`, then open a new terminal). The completion is loaded
+from your PowerShell profile, a script whose path PowerShell keeps in
+`$PROFILE` (a PowerShell variable, not an environment variable; Windows
+PowerShell and PowerShell 7 each have their own). The file, and often its
+folder, does not exist until you make it. In PowerShell:
 
-The profile is a script too, which Windows PowerShell does not load unless
-scripts are allowed for your account (PowerShell 7 allows them already):
-`Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`
+```powershell
+if (-not (Test-Path $PROFILE)) { New-Item -ItemType File -Path $PROFILE -Force }
+Add-Content $PROFILE 'imprint completion powershell | Out-String | Invoke-Expression'
+Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+```
+
+The last line lets Windows PowerShell load the profile at all; it runs no
+scripts of your own otherwise, and PowerShell 7 allows them already. Open a new
+PowerShell window afterwards.
 
 ## Upgrading from filemeta
 
