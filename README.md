@@ -126,6 +126,8 @@ pip install -r docs/site/requirements.txt
 python tools/build_docs.py                        # writes docs/site/_build/html/index.html
 ```
 
+[CHANGELOG.md](CHANGELOG.md) says what changed from one version to the next.
+
 `metacrud formats` lists the supported formats and where each keeps its
 metadata: pictures (PNG, JPEG, GIF, WebP, TIFF, SVG, HEIC, AVIF), PDF, sound
 and video (WAV, MP3, FLAC, Ogg, MP4, QuickTime, AVI), Office and
@@ -288,6 +290,7 @@ unzip -p report.odt meta.xml
 | `metacrud/shell/` | The Tab-completion scripts for bash, zsh and PowerShell, as printed by `metacrud completion` |
 | `metacrud/help/` | The guide, the worked examples and the starter template, as shown by `metacrud help` |
 | `docs/site/` | The documentation site's pages and its Sphinx configuration; `tools/build_docs.py` builds it |
+| `CHANGELOG.md` | [What changed](CHANGELOG.md) from one version to the next |
 | `docs/examples/` | The files the worked examples act on, before and after ([README](docs/examples/README.md)) |
 | `tools/` | Development scripts: `build_vocabularies.py` regenerates the bundled vocabulary indexes, `build_docs.py` builds the documentation site |
 

@@ -45,6 +45,7 @@ api
 :caption: About
 
 principles
+changelog
 license
 development
 ```

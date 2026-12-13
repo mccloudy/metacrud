@@ -20,6 +20,7 @@ folders.
 | `DocstringFormTests` | Everything the package exports, and every public method of its classes, has a docstring with a one-line summary, each argument described under `Args:`, what comes back under `Returns:`, the fields of a class under `Attributes:`, and an example; the package docstring lists every exported name |
 | `DocstringExampleTests` | The examples in those docstrings are run as doctests and give what they say |
 | `DocumentationSiteTests` | The documentation site in `docs/site/`: the guide and examples are the help files themselves, the reference names everything the package exports, the formats page is what `metacrud formats` prints, every page is in the contents, and the site builds without a warning (skipped where Sphinx, MyST or the theme is not installed: `pip install -r docs/site/requirements.txt`) |
+| `ChangelogTests` | `CHANGELOG.md` begins with `Unreleased`, has well-formed version headings in order, newest first, and has an entry for the version being worked toward |
 | `SafetyTests` | Encrypted, truncated, mislabeled and unsupported files are refused and left unchanged |
 | `PdfCompactTests` | A PDF does not grow with edits and a deleted value is gone from it; `metacrud compact`; updates that changed more than metadata, and everything before them, are kept byte for byte, signed samples included; other software's metadata survives; `--compact`, `--no-compact` and the `[pdf] compact` setting on every command that writes and in the window's logic |
 | `JpegExtendedTests` | Metadata over 64 KB in a JPEG: divided as the XMP specification lays down, largest values first; one segment as before when it fits; image and other segments untouched; pieces read in any order and size; segments that do not match the packet are not read and such a file is not written to; a file exiftool wrote is read and changed |
@@ -130,6 +131,15 @@ Add a sample to `fixtures/` and its name to `ALL` (or `TEXT_FAMILY`) at the top
 of `test_metacrud.py`. The CRUD, idempotence, transfer and command-line tests
 then cover it. Add one test of its own showing the file's real content is
 untouched.
+
+## The changelog
+
+`CHANGELOG.md` in the repository root says what changed between versions, in
+the form of Keep a Changelog. A pull request that changes what a user sees
+or what is stored adds a line under `Unreleased`, in the section it belongs
+to (Added, Changed, Deprecated, Removed, Fixed, Security), written for
+someone who uses metacrud and has not read the code. At a release the
+`Unreleased` lines move under a heading with the version and the date.
 
 ## On GitHub's machines
 
