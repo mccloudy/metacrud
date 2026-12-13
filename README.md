@@ -7,7 +7,10 @@ CSV and source code), and one tool gives the same view of all of them. The
 reasons behind these choices are under
 [Principles and conventions](#principles-and-conventions).
 
-Needs Python 3.8 or later (tested on 3.13). No packages to install.
+Needs Python 3.8 or later (tested on 3.13). No packages to install, with one
+exception: HDF5 and NetCDF-4 files are handled through the h5py package
+(`pip install h5py`), and are refused with a sentence saying so where it is
+missing. Every other kind of file needs Python alone.
 
 New to this? Read [the guide](imprint/help/guide.md): it goes from a first
 labeled file to a data table with units and a template for a team, and

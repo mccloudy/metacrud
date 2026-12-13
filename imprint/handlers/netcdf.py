@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""NetCDF classic files: the entries are attributes.
+"""NetCDF files: the entries are attributes.
 
 A classic NetCDF file (formats 1, 2 and 5: `CDF\\x01`, `CDF\\x02`, `CDF\\x05`)
 is a header and then the data.  The header lists the dimensions, the
@@ -43,8 +43,9 @@ variable says its data begins is rewritten; the data itself is copied byte
 for byte.  A file written with spare room after its header keeps its data
 where it is while the header fits.
 
-A NetCDF-4 file is an HDF5 file under the same extension, and is not handled
-here.
+A NetCDF-4 file is an HDF5 file under the same extension.  It is passed to
+the HDF5 handler, with the same attribute names, and so needs what that
+handler needs: the h5py package.
 """
 from __future__ import annotations
 
@@ -52,24 +53,23 @@ import struct
 import unicodedata
 from typing import Dict, List, Optional, Tuple
 
-from ..model import Entry, ImprintError, Metadata, format_key, prefixes_beside_native
+from ..model import ImprintError, Metadata
 from ..registry import Handler, register
-from .nativeattrs import (PREFIXES_NAME, grouped, key_named, newly_read, placed, prefixes_in,
-                          prefixes_text, text_of, values_of)
+from .nativeattrs import (COLUMN, NativeNames, Wanted, declared_among, entries_among,
+                          newly_read, not_ours, part_entries, part_keys, placed)
+from . import hdf5
 
 MAGIC = b"CDF"
 VERSIONS = (1, 2, 5)
-HDF5_SIGNATURE = b"\x89HDF\r\n\x1a\n"
 _DIMENSION, _VARIABLE, _ATTRIBUTE = 0x0A, 0x0B, 0x0C
 _CHAR = 2
 # The size in bytes of one value of each type.
 _SIZES = {1: 1, 2: 1, 3: 2, 4: 4, 5: 4, 6: 8, 7: 1, 8: 2, 9: 4, 10: 8, 11: 8}
 _NAME_LIMIT = 256
-COLUMN = "column"
 
 # The keys kept in attributes the conventions name, with those names: the
 # first is written, any is read.
-NATIVE_NAMES: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
+NATIVE_NAMES: NativeNames = (
     ("dc:title", ("title",)),
     ("dc:publisher", ("institution",)),
     ("dc:source", ("source",)),
@@ -79,7 +79,6 @@ NATIVE_NAMES: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
 _NATIVE_PREFIXES = ("dc",)
 
 DAMAGED = "NetCDF file is truncated or damaged"
-NETCDF4 = "a NetCDF-4 file is HDF5, which is not supported"
 MOVED = "the data was moved and the variables' offsets rewritten"
 TOO_FAR = "no room for metadata: the data would begin past what this NetCDF format can say"
 BAD_NAME = "%s cannot be the name of a NetCDF attribute"
@@ -155,8 +154,6 @@ class _Header:
     """The header of a classic NetCDF file, read piece by piece."""
 
     def __init__(self, data: bytes) -> None:
-        if data.startswith(HDF5_SIGNATURE):
-            raise ImprintError(NETCDF4)
         if len(data) < 4 or data[:3] != MAGIC or data[3] not in VERSIONS:
             raise ImprintError("not a NetCDF classic file")
         self.data = data
@@ -261,74 +258,9 @@ class _Header:
         return b"".join(parts)
 
 
-def _native_key(name: str) -> Optional[str]:
-    """The key a convention's attribute name stands for, or None."""
-    for key, names in NATIVE_NAMES:
-        if name in names:
-            return key
-    return None
-
-
-def _declared(attributes: List[_Attribute]) -> Dict[str, str]:
-    """The prefixes the file declares, in its attribute that lists them."""
-    for attribute in attributes:
-        text = attribute.text()
-        if attribute.name == PREFIXES_NAME and text is not None:
-            return prefixes_in(text)
-    return {}
-
-
-def _global_entries(attributes: List[_Attribute]) -> Tuple[List[Entry], List[str]]:
-    """The entries the file's own attributes hold, and the names of the
-    attributes that are not imprint's to edit."""
-    texts = {attribute.name: attribute.text() for attribute in attributes}
-    declared = _declared(attributes)
-    by_key = {name: key_named(name, declared) for name, text in texts.items()
-              if text is not None}
-    held = {found for found in by_key.values() if found is not None}
-    entries: List[Entry] = []
-    foreign: List[str] = []
-    for attribute in attributes:
-        name, text = attribute.name, texts[attribute.name]
-        found = by_key.get(name)
-        native = _native_key(name)
-        if name == PREFIXES_NAME and text is not None:
-            continue
-        if found is not None:
-            entries.extend(Entry(found[0], found[1], value) for value in values_of(text))
-        elif text is not None and native and (None, native) not in held \
-                and _is_first_name(name, native, texts):
-            entries.append(Entry(None, native, text))
-        else:
-            foreign.append(name)
-    return entries, foreign
-
-
-def _is_first_name(name: str, key: str, texts: Dict[str, Optional[str]]) -> bool:
-    """Whether an attribute is the one read for a key several names stand
-    for: the first of them that the file has as text."""
-    names = dict(NATIVE_NAMES)[key]
-    present = [each for each in names if texts.get(each) is not None]
-    return present[0] == name
-
-
-def _variable_keys(variable: _Variable, declared: Dict[str, str]) -> Dict[str, str]:
-    """The attributes of a variable that are read as entries about it: the
-    key each is named by, by the attribute's name."""
-    keys = {}
-    for attribute in variable.attributes.attributes:
-        found = key_named(attribute.name, declared)
-        if found is not None and found[0] is None and attribute.text() is not None:
-            keys[attribute.name] = found[1]
-    return keys
-
-
-def _variable_entries(variable: _Variable, declared: Dict[str, str]) -> List[Entry]:
-    """The entries a variable's attributes hold about it as a column."""
-    keys = _variable_keys(variable, declared)
-    return [Entry((COLUMN, variable.name), keys[attribute.name], value)
-            for attribute in variable.attributes.attributes if attribute.name in keys
-            for value in values_of(attribute.text() or "")]
+def _named(attributes: _AttributeList) -> List[Tuple[str, Optional[str]]]:
+    """The attributes of a list, each as its name and its text."""
+    return [(attribute.name, attribute.text()) for attribute in attributes.attributes]
 
 
 def _checked_name(name: str) -> str:
@@ -340,54 +272,22 @@ def _checked_name(name: str) -> str:
     return name
 
 
-def _native_name(key: str, values: List[str], present: List[str]) -> Optional[str]:
-    """The convention's attribute a whole-file key is kept in, or None when
-    it is kept under its own name: a key no convention names, or one with
-    several values."""
-    names = dict(NATIVE_NAMES).get(key)
-    if names is None or len(values) != 1:
-        return None
-    there = [name for name in names if name in present]
-    return there[0] if there else names[0]
+def _check_against(wanted: Wanted, header: _Header) -> None:
+    """Raise ImprintError if an attribute someone else wrote would be read
+    as an entry once the file declares the prefixes wanted."""
+    was = declared_among(_named(header.globals))
+    for attributes in [header.globals] + [each.attributes for each in header.variables]:
+        taken = newly_read(_named(attributes), was, wanted.prefixes)
+        if taken is not None:
+            raise ImprintError(THEIR_OWN % taken)
 
 
-class _Wanted:
-    """The attributes a file is to have for some metadata: the file's own by
-    name, and each variable's by the variable's name."""
-
-    def __init__(self, md: Metadata, header: _Header) -> None:
-        self.globals: Dict[str, str] = {}
-        self.of_variable: Dict[str, Dict[str, str]] = {}
-        variables = {variable.name for variable in header.variables}
-        present = [attribute.name for attribute in header.globals.attributes
-                   if attribute.text() is not None]
-        beside: List[Entry] = []
-        for scope, key, values in grouped(md.entries):
-            text = text_of(values)
-            native = _native_name(key, values, present) if scope is None else None
-            if native is not None:
-                self.globals[native] = values[0]
-                continue
-            beside.extend(Entry(scope, key, value) for value in values)
-            if scope is not None and len(scope) == 2 and scope[0] == COLUMN \
-                    and scope[1] in variables:
-                self.of_variable.setdefault(scope[1], {})[_checked_name(key)] = text
-            else:
-                self.globals[_checked_name(format_key(scope, key))] = text
-        self.prefixes = prefixes_beside_native(md, beside, _NATIVE_PREFIXES)
-        if self.prefixes:
-            self.globals[PREFIXES_NAME] = prefixes_text(self.prefixes)
-
-    def check_against(self, header: _Header) -> None:
-        """Raise ImprintError if an attribute someone else wrote would be
-        read as an entry once the file declares the prefixes wanted."""
-        was = _declared(header.globals.attributes)
-        lists = [header.globals] + [variable.attributes for variable in header.variables]
-        for attributes in lists:
-            names = [(attribute.name, attribute.text()) for attribute in attributes.attributes]
-            taken = newly_read(names, was, self.prefixes)
-            if taken is not None:
-                raise ImprintError(THEIR_OWN % taken)
+def _check_not_taken(attributes: _AttributeList, ours: List[str],
+                     wanted: Dict[str, str]) -> None:
+    """Raise ImprintError if a name wanted is that of an attribute someone else wrote."""
+    taken = not_ours(_named(attributes), ours, wanted)
+    if taken is not None:
+        raise ImprintError(THEIR_OWN % taken)
 
 
 def _updated(old: _AttributeList, ours: List[str], wanted: Dict[str, str],
@@ -395,25 +295,18 @@ def _updated(old: _AttributeList, ours: List[str], wanted: Dict[str, str],
     """An attribute list holding what is wanted of imprint's attributes
     (those named in `ours`), each where it was or else at the end, and
     every other attribute as it is."""
-    names = [(attribute.name, attribute.text()) for attribute in old.attributes]
+    _check_not_taken(old, ours, wanted)
     kept = [old.attributes[index] if index is not None else layout.attribute(name, text or "")
-            for index, name, text in placed(names, ours, wanted)]
+            for index, name, text in placed(_named(old), ours, wanted)]
     if kept == old.attributes:
         return old.raw
     return layout.attribute_list(kept)
 
 
-def _read_as_entries(header: _Header) -> List[str]:
-    """The names of the global attributes whose text is read as entries or prefixes."""
-    foreign = _global_entries(header.globals.attributes)[1]
-    return [attribute.name for attribute in header.globals.attributes
-            if attribute.name not in foreign]
-
-
 @register
 class NetcdfHandler(Handler):
     name = "netcdf"
-    description = "NetCDF classic"
+    description = "NetCDF (NetCDF-4 needs the h5py package)"
     extensions = (".nc",)
     storage = "global attributes, and attributes of the variables"
     binary = True
@@ -423,31 +316,42 @@ class NetcdfHandler(Handler):
     @classmethod
     def sniff(cls, head: bytes) -> bool:
         classic = len(head) >= 4 and head[:3] == MAGIC and head[3] in VERSIONS
-        return classic or head.startswith(HDF5_SIGNATURE)
+        return classic or head.startswith(hdf5.SIGNATURE)
 
     def read_bytes(self, data: bytes) -> Metadata:
+        if data.startswith(hdf5.SIGNATURE):
+            return hdf5.read(data, NATIVE_NAMES)
         header = _Header(data)
         header.data_start()
         md = Metadata()
-        entries, foreign = _global_entries(header.globals.attributes)
+        entries, foreign = entries_among(_named(header.globals), NATIVE_NAMES)
         md.entries.extend(entries)
-        declared = _declared(header.globals.attributes)
+        declared = declared_among(_named(header.globals))
         for variable in header.variables:
-            md.entries.extend(_variable_entries(variable, declared))
+            md.entries.extend(part_entries(_named(variable.attributes), declared,
+                                           (COLUMN, variable.name)))
         md.prefixes.update(declared)
         md.opaque = foreign
         return md
 
     def write_bytes(self, data: bytes, md: Metadata) -> bytes:
+        if data.startswith(hdf5.SIGNATURE):
+            return hdf5.write(data, md, NATIVE_NAMES, _NATIVE_PREFIXES)
         header = _Header(data)
         data_start = header.data_start()
-        wanted = _Wanted(md, header)
-        wanted.check_against(header)
-        globals_raw = _updated(header.globals, _read_as_entries(header), wanted.globals,
-                               header.layout)
-        declared = _declared(header.globals.attributes)
-        lists = [_updated(variable.attributes, list(_variable_keys(variable, declared)),
-                          wanted.of_variable.get(variable.name, {}), header.layout)
+        present = _named(header.globals)
+        wanted = Wanted(md, [variable.name for variable in header.variables], present,
+                        NATIVE_NAMES, _NATIVE_PREFIXES)
+        for name in wanted.names():
+            _checked_name(name)
+        _check_against(wanted, header)
+        foreign = entries_among(present, NATIVE_NAMES)[1]
+        ours = [name for name, _ in present if name not in foreign]
+        globals_raw = _updated(header.globals, ours, wanted.globals, header.layout)
+        declared = declared_among(present)
+        lists = [_updated(variable.attributes,
+                          list(part_keys(_named(variable.attributes), declared)),
+                          wanted.of_column.get(variable.name, {}), header.layout)
                  for variable in header.variables]
         new = header.built(globals_raw, lists, 0)
         if new == data[:header.end]:
@@ -459,6 +363,8 @@ class NetcdfHandler(Handler):
         return header.built(globals_raw, lists, moved) + data[data_start:]
 
     def write_notes(self, old: bytes, new: bytes) -> List[str]:
+        if old.startswith(hdf5.SIGNATURE):
+            return []
         before, after = _Header(old), _Header(new)
         return [MOVED] if before.data_start() != after.data_start() \
             and any(variable.size for variable in before.variables) else []

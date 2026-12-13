@@ -1001,7 +1001,8 @@ uses that place, so other programs see it too.
 | EPUB books (`.epub`) | The book's own Dublin Core metadata, in its package file |
 | ZIP archives (`.zip`) | A short block of lines in the archive's comment |
 | tar archives (`.tar`) | The same block in a header at the start of the archive |
-| NetCDF classic data files (`.nc`) | The file's global attributes, and the attributes of its variables for keys about them |
+| NetCDF data files (`.nc`) | The file's global attributes, and the attributes of its variables for keys about them |
+| HDF5 data files (`.h5`, `.hdf5`) | Attributes of the file's root group, and of its datasets for keys about them; needs the h5py package |
 | Parquet data files (`.parquet`) | The key-value metadata in the file's footer |
 | XML, XHTML | A short block in a processing instruction (`<?imprint ... ?>`) below the XML declaration |
 | HTML and XHTML pages | The page's own `<title>` and `<meta>` elements for the title, creators, description and subjects; everything else in the block |
@@ -1187,8 +1188,26 @@ tells you:
 imprint: cast.nc: the data was moved and the variables' offsets rewritten
 ```
 
-Only the classic formats are handled. A NetCDF-4 file is an HDF5 file
-under the same extension and is refused.
+A NetCDF-4 file is an HDF5 file under the same extension. It gets the same
+attributes under the same names, through the HDF5 handler described next,
+and so needs what that needs.
+
+An HDF5 file (`.h5`, `.hdf5`) has attributes on its root group and on
+every group and dataset in it. Each key is an attribute of the root group
+under its own name, with the prefixes in `imprint:prefixes`; a key about a
+column that is a dataset, `column[depth].qudt:hasUnit` or, for a dataset in
+a group, `column[casts/depth].qudt:hasUnit`, is an attribute of that
+dataset. HDF5 is the one kind of file imprint does not write with code of
+its own: it uses the h5py package, which is installed separately
+(`pip install h5py`). Without it such a file is refused:
+
+```text
+imprint: cast.h5: HDF5 needs the h5py package
+```
+
+h5py decides where in the file the attributes go, so the file is not byte
+for byte what it was after a write, or after the information is removed
+again; its groups, datasets and other attributes are what they were.
 
 A Parquet file (`.parquet`) ends with a footer that describes it, and the
 footer has a list of named values for whoever writes the file to use.
