@@ -182,8 +182,9 @@ the last two, tab-separated, and on workbooks (`.xlsx`, `.ods`). A workbook
 has a table on each sheet, so a column there is a part of its sheet,
 `sheet[Summary].column[depth].qudt:hasUnit`, and both commands take
 `--sheet NAME` (not needed when the workbook has one sheet). A sheet's header
-row is its first row with content; the cells are never changed. On export
-such a sheet is a `csvw:table` of CSV on the Web's group of tables.
+row is its first row with content; the cells are never changed. As RDF a
+sheet is a `csvw:table` of CSV on the Web's group of tables, named by an
+`rdfs:label`; CSV on the Web itself has no word for a sheet.
 
 In the window, a table has four views, chosen in the View bar; for a workbook
 a "Sheet" box there chooses the sheet whose columns the column views show. "Sectioned" and

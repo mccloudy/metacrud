@@ -20,15 +20,21 @@ the part is a description of its own, reached from the file's:
 
     a column      csvw:tableSchema -> csvw:column -> one description for each
                   column, named by csvw:name (CSV on the Web)
+    a sheet       csvw:table -> one description for each sheet, named by
+                  rdfs:label, its columns under its own csvw:tableSchema
     another part  imprint:part -> one description for each part, with
                   imprint:partType and imprint:partName
 
+CSV on the Web has no word for a workbook or a sheet.  Its group of tables,
+each with its own columns, is the nearest thing a standard has, so a sheet
+is one of those tables.  It gives a table no property for a name (csvw:name
+is a column's, csvw:url wants an address), which is why the sheet's name is
+an rdfs:label.
+
 A part of a part (`sheet[Summary].column[depth]`) is described inside the
-description of the part it is in.  A sheet with columns is a table of CSV on
-the Web's group of tables: csvw:table -> one description for each sheet,
-named by rdfs:label, its columns under its own csvw:tableSchema.  Only the
-Turtle export nests that deep; the forms stored in a file keep such an entry
-as a line (see nests).
+description of the part it is in.  The Turtle export nests to any depth; the
+forms stored in a file nest a sheet's columns and keep anything deeper or
+stranger as a line (see nests).
 
 This module is that mapping, both ways, for every form that can nest:
 Turtle, XMP, JSON-LD.  It also says which values are links to terms and not
@@ -39,7 +45,7 @@ from __future__ import annotations
 import re
 from typing import Dict, Iterable, List, Mapping, Optional, Tuple
 
-from .model import Entry, FM_NS, FM_PREFIX, KNOWN_PREFIXES, Scope, scope_within
+from .model import Entry, FM_NS, FM_PREFIX, KNOWN_PREFIXES, Scope, scope_in, scope_within
 
 COLUMN = "column"
 SHEET = "sheet"
@@ -82,8 +88,13 @@ class Part:
 
     @property
     def is_table(self) -> bool:
-        """Whether this is a sheet whose columns are described."""
-        return self.scope[0] == SHEET and any(part.is_column for part in self.inner)
+        """Whether this is a sheet, which is described as a table."""
+        return self.scope[0] == SHEET
+
+    @property
+    def columns(self) -> List["Part"]:
+        """The columns described inside this part."""
+        return [part for part in self.inner if part.is_column]
 
     def labels(self) -> List[Tuple[str, str]]:
         """The keys and values that say which part this is."""
@@ -100,33 +111,41 @@ class Part:
         return [Entry(self.scope, key, value)
                 for key, values in self.fields.items() for value in values]
 
+    def described(self) -> List[Entry]:
+        """The entries about this part, then those about the parts inside it."""
+        return self.entries() + [entry for part in self.inner for entry in part.described()]
+
 
 def label_keys(scope: Scope) -> Tuple[str, ...]:
     """The keys that name a part of this kind in its description."""
     if scope is not None and scope[0] == COLUMN:
         return (COLUMN_NAME,)
+    if scope is not None and scope[0] == SHEET:
+        return (TABLE_NAME,)
     return (PART_TYPE, PART_NAME)
 
 
 def nests(entry: Entry) -> bool:
     """Whether an entry can be a statement in its part's description, in a
-    form stored in a file.  One whose key is a key that names the part
-    cannot: it would be taken for the name.  Nor can one about a part of a
-    part: the stored forms describe the parts of the file and go no deeper."""
-    return (entry.scope is not None and scope_within(entry.scope) is None
-            and entry.key not in label_keys(entry.scope))
+    form stored in a file.  One whose key has a meaning of its own in that
+    description cannot: it would be taken for the part's name, or for a
+    sheet's columns.  Nor can one about a part of a part, a sheet's column
+    apart: the stored forms go no deeper."""
+    scope = entry.scope
+    if scope is None or entry.key in label_keys(scope):
+        return False
+    if scope[0] == SHEET and entry.key == TABLE_SCHEMA:
+        return False
+    outer = scope_within(scope)
+    if outer is None:
+        return True
+    return scope[0] == COLUMN and outer[0] == SHEET and scope_within(outer) is None
 
 
-def parts_of(entries: Iterable[Entry]) -> List[Part]:
-    """The parts the scoped entries are about, in the order first met."""
-    parts: Dict[tuple, Part] = {}
-    for entry in entries:
-        if entry.scope is None:
-            continue
-        if entry.scope not in parts:
-            parts[entry.scope] = Part(entry.scope)
-        parts[entry.scope].add(entry.key, entry.value)
-    return list(parts.values())
+def about_a_sheet(entry: Entry) -> bool:
+    """Whether an entry is about a sheet or about a column of one."""
+    scope = entry.scope
+    return scope is not None and SHEET in (scope[0], (scope_within(scope) or ("",))[0])
 
 
 def part_tree(entries: Iterable[Entry]) -> List[Part]:
@@ -150,13 +169,17 @@ def _placed(scope: tuple, parts: Dict[tuple, Part], top: List[Part]) -> Part:
     return parts[scope]
 
 
-def part_from(fields: Mapping[str, List[str]], column: bool) -> Optional[Part]:
+def part_from(fields: Mapping[str, List[str]], kind: Optional[str],
+              outer: Scope = None) -> Optional[Part]:
     """The part a description is about, given its keys and their values, or
-    None when it does not name exactly one part."""
-    labels = (COLUMN_NAME,) if column else (PART_TYPE, PART_NAME)
+    None when it does not name exactly one part.  `kind` is COLUMN or SHEET
+    for a description found where columns or sheets are described, None for
+    one that says itself what kind of part it is about; `outer` is the part
+    the description was found inside."""
+    labels = label_keys((kind, "")) if kind else (PART_TYPE, PART_NAME)
     if any(len(fields.get(label, [])) != 1 for label in labels):
         return None
-    scope = (COLUMN if column else fields[PART_TYPE][0], fields[labels[-1]][0])
+    scope = scope_in(outer, kind or fields[PART_TYPE][0], fields[labels[-1]][0])
     part = Part(scope)
     for key, values in fields.items():
         if key not in labels:

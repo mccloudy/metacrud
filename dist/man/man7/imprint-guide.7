@@ -733,9 +733,12 @@ in a key is not in the workbook.
 In the window the column views have a "Sheet" box beside "Short names" that
 chooses the sheet whose columns are shown.
 .PP
-On export a sheet whose columns are described is a table of CSV on the Web's
-group of tables: \fBcsvw:table\fR, named by \fBrdfs:label\fR, with its columns in
-its own \fBcsvw:tableSchema\fR.
+As RDF, on export and in the RDF forms a file can store, a sheet is a table
+of CSV on the Web's group of tables: \fBcsvw:table\fR, with its columns in its
+own \fBcsvw:tableSchema\fR. CSV on the Web was written for CSV files and has no
+word for a workbook or a sheet, so this is imprint's use of it and not
+something it lays down; it also gives a table no property for a name, and
+the sheet's name is an \fBrdfs:label\fR.
 .PP
 .SH "8. TEMPLATES: THE FIELDS EVERY FILE SHOULD HAVE"
 .PP
@@ -1636,21 +1639,26 @@ csvw:tableSchema
   csvw:column            a sequence, one item for each column
     csvw:name            depth
     qudt:hasUnit         a link to http://qudt.org/vocab/unit/M
-imprint:part             one item for each other part
-  imprint:partType       sheet
-  imprint:partName       Summary
+csvw:table               one item for each sheet
+  rdfs:label             Summary
   local:reviewed         yes
+  csvw:tableSchema       the sheet's columns, as above
+imprint:part             one item for each other part
+  imprint:partType       page
+  imprint:partName       2
+  local:checked          yes
 .fi
 .RE
 .PP
 Each part is a description of its own, which other software reads as it
 reads any XMP structure and an RDF tool as statements. Columns are in
-\fBcsvw:tableSchema\fR, the term CSV on the Web has for them, and other parts in
-\fBimprint:part\fR. A value that names a term, or is a web address, is a link
-by its full address, on a part and on the file itself, so an RDF tool is
-given the unit and not the letters \fBunit:M\fR. A key about a part of a part,
-such as a column of a sheet, stays a line in \fBimprint:scoped\fR in this form
-too; \fBimprint export\fR writes it out in full.
+\fBcsvw:tableSchema\fR, the term CSV on the Web has for them, sheets in
+\fBcsvw:table\fR, each with its own columns, and other parts in \fBimprint:part\fR.
+A value that names a term, or is a web address, is a link by its full
+address, on a part and on the file itself, so an RDF tool is given the unit
+and not the letters \fBunit:M\fR. A key about any other part of a part stays a
+line in \fBimprint:scoped\fR in this form too; \fBimprint export\fR writes it out
+in full.
 .PP
 Plain is the default because it can be read by eye and holds nothing other
 XMP software has not met: lists of text. Choose RDF when RDF tools read the

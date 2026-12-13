@@ -1007,12 +1007,12 @@ class FormerBareKeyTests(Base):
                                  ["imprint:" + term])
         path = self.copy("sample.png")
         md = imprint.read(path)
-        md.set("local:reviewed", ["yes"], ("sheet", "Summary"))
+        md.set("local:reviewed", ["yes"], ("page", "2"))
         imprint.write(path, md)
         self.assertIn(b'xmlns:imprint="urn:imprint:1.0/"', rb(path))
         self.assertIn(b"<imprint:scoped>", rb(path))
         imprint.write(path, md, xmp_form="rdf", keep_form=False)
-        self.assertIn(b"<imprint:partType>sheet</imprint:partType>", rb(path))
+        self.assertIn(b"<imprint:partType>page</imprint:partType>", rb(path))
 
     def test_a_file_that_gives_either_prefix_a_namespace_of_its_own_is_left_alone(self):
         for prefix in ("imprint", "local"):
@@ -2028,6 +2028,8 @@ class NestedScopedTests(Base):
         md.set("dc:subject", ["reef", "unit:M", "https://example.org/b"], ("column", "depth"))
         md.set("local:note", ["a <b> & \"c\""], ("column", "temp ]"))
         md.set("local:reviewed", ["yes"], ("sheet", "Summary"))
+        md.set("qudt:hasUnit", ["unit:FT"], ("column", "depth", ("sheet", "Summary")))
+        md.set("local:checked", ["yes"], ("page", "2"))
         md.form = xmp.RDF
         return md
 
@@ -2053,7 +2055,8 @@ class NestedScopedTests(Base):
                 self.assertEqual(imprint.read(path).form, "rdf")
                 stored = rb(path)
                 self.assertIn(b"<csvw:name>depth</csvw:name>", stored)
-                self.assertIn(b"<imprint:partName>Summary</imprint:partName>", stored)
+                self.assertIn(b"<rdfs:label>Summary</rdfs:label>", stored)
+                self.assertIn(b"<imprint:partName>2</imprint:partName>", stored)
                 self.assertNotIn(b"imprint:scoped", stored)
 
     def test_the_shape_of_the_packet(self):
@@ -2080,15 +2083,83 @@ class NestedScopedTests(Base):
             "     </rdf:Seq>\n"
             "    </csvw:column>\n"
             "   </csvw:tableSchema>\n"
+            "   <csvw:table>\n"
+            "    <rdf:Bag>\n"
+            '     <rdf:li rdf:parseType="Resource">\n'
+            "      <rdfs:label>Summary</rdfs:label>\n"
+            "      <local:reviewed>yes</local:reviewed>\n"
+            '      <csvw:tableSchema rdf:parseType="Resource">\n'
+            "       <csvw:column>\n"
+            "        <rdf:Seq>\n"
+            '         <rdf:li rdf:parseType="Resource">\n'
+            "          <csvw:name>depth</csvw:name>\n"
+            '          <qudt:hasUnit rdf:resource="http://qudt.org/vocab/unit/FT"/>\n'
+            "         </rdf:li>\n"
+            "        </rdf:Seq>\n"
+            "       </csvw:column>\n"
+            "      </csvw:tableSchema>\n"
+            "     </rdf:li>\n"
+            "    </rdf:Bag>\n"
+            "   </csvw:table>\n"
             "   <imprint:part>\n"
             "    <rdf:Bag>\n"
             '     <rdf:li rdf:parseType="Resource">\n'
-            "      <imprint:partType>sheet</imprint:partType>\n"
-            "      <imprint:partName>Summary</imprint:partName>\n"
-            "      <local:reviewed>yes</local:reviewed>\n"
+            "      <imprint:partType>page</imprint:partType>\n"
+            "      <imprint:partName>2</imprint:partName>\n"
+            "      <local:checked>yes</local:checked>\n"
             "     </rdf:li>\n"
             "    </rdf:Bag>\n"
             "   </imprint:part>\n", packet)
+
+    def test_a_sheet_is_a_table_with_or_without_columns(self):
+        md = self.linked()
+        md.set("local:note", ["no columns"], ("sheet", "Notes"))
+        md.set("qudt:hasUnit", ["unit:M"], ("column", "depth", ("sheet", "Readings")))
+        packet = xmp.update_packet(None, md)
+        self.assertEqual(packet.count(b"<rdfs:label>"), 2)
+        self.assertNotIn(b"imprint:part", packet)
+        self.assertNotIn(b"imprint:scoped", packet)
+        back = xmp.read_packet(packet)
+        self.assertEqual((back, back.form), (md, "rdf"))
+        self.assertEqual(xmp.update_packet(packet, back), packet)
+
+    def test_a_sheet_stored_as_a_part_is_still_read(self):
+        """What was written before a sheet became a table: the sheet as a
+        part, its columns as lines."""
+        md = self.linked()
+        md.set("local:reviewed", ["yes"], ("sheet", "Summary"))
+        md.set("qudt:hasUnit", ["unit:M"], ("column", "depth", ("sheet", "Summary")))
+        former = self.packet(
+            "   <imprint:scoped><rdf:Bag>\n"
+            "    <rdf:li>sheet[Summary].column[depth].qudt:hasUnit = unit:M</rdf:li>\n"
+            "   </rdf:Bag></imprint:scoped>\n"
+            "   <imprint:part><rdf:Bag>\n"
+            '    <rdf:li rdf:parseType="Resource">\n'
+            "     <imprint:partType>sheet</imprint:partType>\n"
+            "     <imprint:partName>Summary</imprint:partName>\n"
+            "     <local:reviewed>yes</local:reviewed>\n"
+            "    </rdf:li>\n"
+            "   </rdf:Bag></imprint:part>\n")
+        back = xmp.read_packet(former)
+        self.assertEqual((set(back.entries), back.form), (set(md.entries), "rdf"))
+        again = xmp.update_packet(former, back)
+        self.assertIn(b"<rdfs:label>Summary</rdfs:label>", again)
+        self.assertNotIn(b"imprint:part", again)
+        self.assertNotIn(b"imprint:scoped", again)
+        self.assertEqual(set(xmp.read_packet(again).entries), set(md.entries))
+
+    def test_tables_in_another_shape_are_left_alone(self):
+        theirs = self.packet(
+            '   <csvw:table rdf:parseType="Resource">\n'
+            "    <csvw:url>readings.csv</csvw:url>\n"
+            "   </csvw:table>\n")
+        md = xmp.read_packet(theirs)
+        self.assertEqual((md.entries, md.opaque), ([], ["csvw:table"]))
+        md.form = xmp.RDF
+        md.set("local:reviewed", ["yes"], ("sheet", "Summary"))
+        with self.assertRaises(ImprintError) as caught:
+            xmp.update_packet(theirs, md)
+        self.assertEqual(str(caught.exception), xmp.NOT_OUR_PARTS)
 
     def test_values_of_one_key_keep_their_order(self):
         md = xmp.read_packet(xmp.update_packet(None, self.described()))
@@ -2126,10 +2197,16 @@ class NestedScopedTests(Base):
         md = self.linked()
         md.set("csvw:name", ["Depth"], ("column", "depth"))
         md.set("csvw:titles", ["Depth (m)"], ("column", "depth"))
-        md.set("imprint:partName", ["x"], ("sheet", "Summary"))
+        md.set("imprint:partName", ["x"], ("page", "2"))
+        md.set("rdfs:label", ["Totals"], ("sheet", "Summary"))
+        md.set("csvw:tableSchema", ["s"], ("sheet", "Summary"))
+        md.set("local:k", ["v"], ("row", "3", ("sheet", "Summary")))
         packet = xmp.update_packet(None, md)
         self.assertIn(b"<rdf:li>column[depth].csvw:name = Depth</rdf:li>", packet)
-        self.assertIn(b"<rdf:li>sheet[Summary].imprint:partName = x</rdf:li>", packet)
+        self.assertIn(b"<rdf:li>page[2].imprint:partName = x</rdf:li>", packet)
+        self.assertIn(b"<rdf:li>sheet[Summary].rdfs:label = Totals</rdf:li>", packet)
+        self.assertIn(b"<rdf:li>sheet[Summary].csvw:tableSchema = s</rdf:li>", packet)
+        self.assertIn(b"<rdf:li>sheet[Summary].row[3].local:k = v</rdf:li>", packet)
         self.assertIn(b"<csvw:titles>Depth (m)</csvw:titles>", packet)
         self.assertEqual(xmp.read_packet(packet), md)
 
@@ -2233,12 +2310,11 @@ class NestedScopedTests(Base):
         path = self.copy("sample.png")
         md = self.described()
         self.write(path, md)
-        for scope in (("column", "depth"), ("column", "temp ]"), ("sheet", "Summary")):
-            for entry in [e for e in md.entries if e.scope == scope]:
-                md.delete(entry.key, scope)
+        for entry in [e for e in md.entries if e.scope is not None]:
+            md.delete(entry.key, entry.scope)
         self.write(path, md)
         stored = rb(path)
-        for gone in (b"csvw", b"urn:imprint:1.0/", b"hasUnit", b"partName"):
+        for gone in (b"csvw", b"rdf-schema", b"urn:imprint:1.0/", b"hasUnit", b"partName"):
             self.assertNotIn(gone, stored)
         imprint.write(path, Metadata())
         self.assertEqual(rb(path), rb(os.path.join(FIXTURES, "sample.png")))
@@ -7035,6 +7111,8 @@ class JsonTests(Base):
         md.set("dc:subject", ["reef", "unit:M"], ("column", "depth"))
         md.set("local:note", ["warm"], ("column", "temp"))
         md.set("local:reviewed", ["yes"], ("sheet", "Summary"))
+        md.set("qudt:hasUnit", ["unit:FT"], ("column", "depth", ("sheet", "Summary")))
+        md.set("local:checked", ["yes"], ("page", "2"))
         return md
 
     def document(self, path):
@@ -7053,6 +7131,7 @@ class JsonTests(Base):
                 "qudt": "http://qudt.org/schema/qudt/",
                 "unit": "http://qudt.org/vocab/unit/",
                 "csvw": "http://www.w3.org/ns/csvw#",
+                "rdfs": "http://www.w3.org/2000/01/rdf-schema#",
                 "imprint": "urn:imprint:1.0/",
             },
             "@id": "",
@@ -7066,9 +7145,38 @@ class JsonTests(Base):
                  "dc:subject": ["reef", {"@id": "unit:M"}]},
                 {"csvw:name": "temp", "note": "warm"},
             ]}},
+            "csvw:table": [{"rdfs:label": "Summary", "reviewed": "yes",
+                            "csvw:tableSchema": {"csvw:column": {"@list": [
+                                {"csvw:name": "depth", "qudt:hasUnit": {"@id": "unit:FT"}}]}}}],
+            "imprint:part": [{"imprint:partType": "page", "imprint:partName": "2",
+                              "checked": "yes"}],
+        })
+        self.assertEqual(imprint.read(path), self.described())
+
+    def test_a_sheet_stored_as_a_part_is_still_read(self):
+        """What was written before a sheet became a table."""
+        path = os.path.join(self.dir, "former.json")
+        member = {
+            "@context": {"@vocab": self.LOCAL, "qudt": "http://qudt.org/schema/qudt/",
+                         "unit": "http://qudt.org/vocab/unit/", "imprint": "urn:imprint:1.0/"},
+            "@id": "",
             "imprint:part": [{"imprint:partType": "sheet", "imprint:partName": "Summary",
                               "reviewed": "yes"}],
-        })
+            "imprint:scoped": ["sheet[Summary].column[depth].qudt:hasUnit = unit:M"]}
+        wb(path, json.dumps({"rows": 3, "imprint": member}).encode("utf-8"))
+        md = imprint.read(path)
+        self.assertEqual(md.get("local:reviewed", ("sheet", "Summary")), ["yes"])
+        depth = ("column", "depth", ("sheet", "Summary"))
+        self.assertEqual(md.get("qudt:hasUnit", depth), ["unit:M"])
+        md.set("local:reviewed", ["twice"], ("sheet", "Summary"))
+        imprint.write(path, md)
+        stored = self.document(path)["imprint"]
+        self.assertEqual(stored["csvw:table"], [{
+            "rdfs:label": "Summary", "reviewed": "twice",
+            "csvw:tableSchema": {"csvw:column": {"@list": [
+                {"csvw:name": "depth", "qudt:hasUnit": {"@id": "unit:M"}}]}}}])
+        self.assertNotIn("imprint:part", stored)
+        self.assertNotIn("imprint:scoped", stored)
 
     def test_the_plain_form(self):
         path = self.copy("sample.json")
@@ -8821,20 +8929,28 @@ class WorkbookColumnTests(Base):
                                               "sheet[Summary].column[depth].qudt:hasUnit"),
                                  (0, "unit:M\n", ""))
 
-    def test_forms_stored_as_rdf_keep_a_column_of_a_sheet_as_a_line(self):
-        for name, form in (("sample.png", ["--xmp-form", "rdf"]),
-                           ("sample.json", ["--json-form", "json-ld"])):
+    def test_forms_stored_as_rdf_describe_a_sheets_columns_in_its_table(self):
+        for name, form, written in (
+                ("sample.png", ["--xmp-form", "rdf"], b"<rdfs:label>Summary</rdfs:label>"),
+                ("sample.json", ["--json-form", "json-ld"], b'"rdfs:label": "Summary"')):
             with self.subTest(file=name):
                 path = self.copy(name)
                 self.assertEqual(self.run_cli(
                     "set", path, "sheet[Summary].column[depth].qudt:hasUnit=unit:M",
-                    "column[depth].qudt:hasUnit=unit:M", *form), (0, "", ""))
-                self.assertIn(b"sheet[Summary].column[depth].qudt:hasUnit = unit:M", rb(path))
-                self.assertEqual(imprint.read(path).get("qudt:hasUnit", self.DEPTH), ["unit:M"])
-                self.assertEqual(imprint.read(path).get("qudt:hasUnit", ("column", "depth")),
-                                 ["unit:M"])
+                    "column[depth].qudt:hasUnit=unit:FT",
+                    "sheet[Summary].row[3].local:checked=yes", *form), (0, "", ""))
+                stored = rb(path)
+                self.assertIn(written, stored)
+                self.assertNotIn(b"sheet[Summary].column[depth]", stored)
+                # Anything deeper than a sheet's column stays a line.
+                self.assertIn(b"sheet[Summary].row[3].local:checked = yes", stored)
+                md = imprint.read(path)
+                self.assertEqual(md.get("qudt:hasUnit", self.DEPTH), ["unit:M"])
+                self.assertEqual(md.get("qudt:hasUnit", ("column", "depth")), ["unit:FT"])
+                self.assertEqual(md.get("local:checked", ("row", "3", ("sheet", "Summary"))),
+                                 ["yes"])
 
-    def test_export_describes_a_sheet_with_columns_as_a_table(self):
+    def test_export_describes_a_sheet_as_a_table(self):
         md = Metadata()
         md.set("dc:title", ["Survey"])
         md.set("qudt:hasUnit", ["unit:M"], self.DEPTH)
@@ -8853,12 +8969,11 @@ class WorkbookColumnTests(Base):
             '              dc:description "Depth" ]',
             '            [ csvw:name "temp" ;',
             '              qudt:hasUnit unit:DEG_C ]',
-            '          ) ] ] ;']), turtle)
+            '          ) ] ] ,',
+            '      [ rdfs:label "Notes" ;',
+            '        local:note "no columns" ] ;']), turtle)
         self.assertIn("\n".join([
-            '   imprint:part [ imprint:partType "sheet" ;',
-            '        imprint:partName "Notes" ;',
-            '        local:note "no columns" ] ,',
-            '      [ imprint:partType "group" ;',
+            '   imprint:part [ imprint:partType "group" ;',
             '        imprint:partName "g" ;',
             '        imprint:part [ imprint:partType "dataset" ;',
             '              imprint:partName "d" ;',
