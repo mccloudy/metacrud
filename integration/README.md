@@ -70,21 +70,29 @@ above allow it for that one run with `-ExecutionPolicy Bypass` and change no
 setting.
 
 For Tab completion in PowerShell, `imprint` has to be a command on your path
-(install with `-AddToPath`, then open a new terminal). The completion is loaded
-from your PowerShell profile, a script whose path PowerShell keeps in
-`$PROFILE` (a PowerShell variable, not an environment variable; Windows
-PowerShell and PowerShell 7 each have their own). The file, and often its
-folder, does not exist until you make it. In PowerShell:
+(install with `-AddToPath`, then open a new terminal). The line that loads it
+is `imprint completion powershell | Out-String | Invoke-Expression`, and there
+are three ways to have it run:
 
-```powershell
-if (-not (Test-Path $PROFILE)) { New-Item -ItemType File -Path $PROFILE -Force }
-Add-Content $PROFILE 'imprint completion powershell | Out-String | Invoke-Expression'
-Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
-```
+- **In one window:** type the line there.
+- **In every window from a shortcut or a Windows Terminal profile:** start
+  PowerShell as
+  `powershell -NoExit -Command "imprint completion powershell | Out-String | Invoke-Expression"`.
+- **In every window, from your profile:** a script whose path PowerShell keeps
+  in `$PROFILE` (a PowerShell variable, not an environment variable; Windows
+  PowerShell and PowerShell 7 each have their own). The file, and often its
+  folder, does not exist until you make it:
 
-The last line lets Windows PowerShell load the profile at all; it runs no
-scripts of your own otherwise, and PowerShell 7 allows them already. Open a new
-PowerShell window afterwards.
+  ```powershell
+  if (-not (Test-Path $PROFILE)) { New-Item -ItemType File -Path $PROFILE -Force }
+  Add-Content $PROFILE 'imprint completion powershell | Out-String | Invoke-Expression'
+  ```
+
+  PowerShell 7 loads it as it is. Windows PowerShell loads no script, the
+  profile included, until scripts are allowed for your account
+  (`Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`); where that is not
+  wanted or not permitted, use one of the first two ways, which run no script
+  file and so need no change.
 
 ## Upgrading from filemeta
 
