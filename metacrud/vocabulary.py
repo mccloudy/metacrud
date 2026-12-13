@@ -70,7 +70,28 @@ _BUNDLED = tuple(sorted(_BUNDLED_KEYS + tuple(_BUNDLED_VALUES)))
 
 @dataclass(frozen=True)
 class Term:
-    """One term of a vocabulary.  Fields the vocabulary does not supply are empty."""
+    """One term of a vocabulary.  What the vocabulary does not say is empty.
+
+    Attributes:
+        prefix: The vocabulary's prefix, such as ``"dc"``.
+        name: The term's name, the part after the prefix.
+        label: Its name in words.
+        definition: What it means, in the vocabulary's own words.
+        value: For a key, the kind of value the vocabulary expects:
+            ``"text"``, ``"date"``, ``"resource"``, or ``""``.
+        symbol: For a unit, its symbol.
+        quantity_kinds: For a unit, the names of the kinds of quantity it
+            measures.
+        ucum_codes: For a unit, its UCUM codes, exactly as the vocabulary
+            gives them.
+
+    Example:
+        >>> term = metacrud.find_term("unit:M")
+        >>> term.label, term.symbol, term.ucum_codes
+        ('Metre', 'm', ('m',))
+        >>> "Length" in term.quantity_kinds
+        True
+    """
 
     prefix: str
     name: str
@@ -82,7 +103,15 @@ class Term:
     ucum_codes: Tuple[str, ...] = ()
 
     def key(self) -> str:
-        """The term as it is written in a key or a value, such as "dc:title"."""
+        """The term as it is written in a key or a value.
+
+        Returns:
+            The prefix and the name, with a colon between.
+
+        Example:
+            >>> metacrud.find_term("dc:title").key()
+            'dc:title'
+        """
         return "%s:%s" % (self.prefix, self.name)
 
 
@@ -95,7 +124,18 @@ def _either(document: dict, name: str, older: str, default: Any = "") -> Any:
 
 @dataclass(frozen=True)
 class PartLicense:
-    """The license of one part of a vocabulary's index that is not under the vocabulary's own."""
+    """The license of a part of a vocabulary that is not under the vocabulary's own.
+
+    Attributes:
+        covers: What the license covers, in a few words.
+        license: The license's name.
+        license_url: Where the license is.
+
+    Example:
+        >>> part = metacrud.load_vocabulary("unit").other_licenses[0]
+        >>> part.covers, part.license, part.license_url
+        ('UCUM codes', 'UCUM License 1.1', 'https://unitsofmeasure.org/license')
+    """
 
     covers: str
     license: str
@@ -103,10 +143,32 @@ class PartLicense:
 
 
 class Vocabulary:
-    """A vocabulary: its source, version and license, and its terms in name order.
+    """A vocabulary: where it comes from, its license, and its terms.
 
-    `path` is the file of a local vocabulary, None for a bundled one.  What
-    a local vocabulary does not say about its source or license is ''.
+    Get one with :func:`load_vocabulary`.  A vocabulary says which of its
+    terms are keys and which are the values of some key; a file may use
+    any key and any value all the same.
+
+    Attributes:
+        prefix: The prefix its terms are written under.
+        namespace: The address the prefix stands for.
+        title: Its name in words.
+        path: The file of a local vocabulary; None for a bundled one.
+        version: Its version, ``""`` when it does not say.
+        source: Where it was taken from.
+        license: The name of its license.
+        license_url: Where the license is.
+        other_licenses: Parts under another license
+            (:class:`PartLicense`).
+        attribution: The notices its license requires to be shown.
+        terms: Every term (:class:`Term`), in order of name.
+
+    Example:
+        >>> dc = metacrud.load_vocabulary("dc")
+        >>> dc.title, dc.license
+        ('Dublin Core Metadata Element Set, Version 1.1', 'CC BY 4.0')
+        >>> len(dc.terms)
+        15
     """
 
     def __init__(self, document: dict) -> None:
@@ -130,24 +192,85 @@ class Vocabulary:
             key: tuple(names) for key, names in document.get("values", {}).items()}
 
     def term(self, name: str) -> Optional[Term]:
-        """The term with this name (the part after the prefix), or None."""
+        """Find a term by its name.
+
+        Args:
+            name: The name, the part after the prefix.
+
+        Returns:
+            The term, or None when the vocabulary has none of that name.
+
+        Example:
+            >>> dc = metacrud.load_vocabulary("dc")
+            >>> dc.term("title").definition
+            'A name given to the resource.'
+            >>> dc.term("nothing") is None
+            True
+        """
         return self._by_name.get(name)
 
     def keys(self) -> List[Term]:
-        """The terms that are keys, in name order."""
+        """The terms that are keys.
+
+        Returns:
+            The keys, in order of name; empty for a vocabulary of values
+            alone, such as the units.
+
+        Example:
+            >>> [term.name for term in metacrud.load_vocabulary("dc").keys()][:3]
+            ['contributor', 'coverage', 'creator']
+            >>> metacrud.load_vocabulary("unit").keys()
+            []
+        """
         wanted = set(self._keys)
         return [term for term in self.terms if term.name in wanted]
 
     def is_key(self, name: str) -> bool:
-        """Whether the term with this name is one of the vocabulary's keys."""
+        """Whether a term is one of the vocabulary's keys.
+
+        Args:
+            name: The term's name, the part after the prefix.
+
+        Returns:
+            True for a term of the vocabulary that is a key.
+
+        Example:
+            >>> metacrud.load_vocabulary("dc").is_key("title")
+            True
+            >>> metacrud.load_vocabulary("unit").is_key("M")
+            False
+        """
         return name in self._keys and name in self._by_name
 
     def value_keys(self) -> List[str]:
-        """The keys, of this vocabulary or another, that take terms of this one as values."""
+        """The keys that take terms of this vocabulary as their values.
+
+        Returns:
+            The keys in full; they may be another vocabulary's.
+
+        Example:
+            >>> metacrud.load_vocabulary("unit").value_keys()
+            ['qudt:hasUnit']
+            >>> metacrud.load_vocabulary("dcmitype").value_keys()
+            ['dc:type', 'dcterms:type']
+        """
         return list(self._values)
 
     def values_of(self, key: str) -> List[Term]:
-        """The terms offered as values of a key such as "qudt:hasUnit", in name order."""
+        """The terms offered as values of a key.
+
+        Args:
+            key: The key in full, such as ``"qudt:hasUnit"``.
+
+        Returns:
+            The terms, in order of name; empty for a key this vocabulary has
+            no values for.
+
+        Example:
+            >>> types = metacrud.load_vocabulary("dcmitype").values_of("dc:type")
+            >>> [term.key() for term in types][:3]
+            ['dcmitype:Collection', 'dcmitype:Dataset', 'dcmitype:Event']
+        """
         wanted = set(self._values.get(key, ()))
         return [term for term in self.terms if term.name in wanted]
 
@@ -190,23 +313,69 @@ def local_prefixes(config: Optional[Config] = None) -> Mapping[str, str]:
 
 
 def local_vocabularies(config: Optional[Config] = None) -> List[VocabularySource]:
-    """Every local vocabulary and its folder, in the order the folders are searched."""
+    """List every local vocabulary and where it is.
+
+    A local vocabulary is a folder inside a vocabulary folder that the
+    configuration names; one whose prefix a bundled vocabulary has is used
+    in its place.
+
+    Args:
+        config: The configuration to use; without it, the one in force in
+            the current folder is read (:func:`load_config`).
+
+    Returns:
+        The vocabularies, in the order their folders are searched.
+
+    Example:
+        >>> metacrud.local_vocabularies(metacrud.Config())
+        []
+    """
     return local_sources(config or load_config())
 
 
 def vocabulary_names(config: Optional[Config] = None) -> List[str]:
-    """The prefixes of the vocabularies there are: the local ones, then the bundled."""
+    """The prefixes of the vocabularies there are.
+
+    Args:
+        config: The configuration to use; without it, the one in force in
+            the current folder is read (:func:`load_config`).
+
+    Returns:
+        The local ones, then the bundled ones.
+
+    Example:
+        >>> metacrud.vocabulary_names(metacrud.Config())
+        ['csvw', 'dc', 'dcmitype', 'dcterms', 'quantitykind', 'unit']
+    """
     local = list(_local_in_use(config or load_config()))
     return local + [name for name in _BUNDLED if name not in local]
 
 
 def load_vocabulary(prefix: str, config: Optional[Config] = None) -> Vocabulary:
-    """Return the vocabulary for a prefix such as "dc" or "unit".
+    """Get the vocabulary of a prefix.
 
     A local vocabulary is used before a bundled one of the same prefix.
-    `config` is the configuration to use; without it the current folder's is
-    read.  Raises MetacrudError if there is no vocabulary under that prefix,
-    or a local one cannot be read.
+
+    Args:
+        prefix: The prefix, with or without its colon.
+        config: The configuration to use; without it, the one in force in
+            the current folder is read (:func:`load_config`).
+
+    Returns:
+        The vocabulary.
+
+    Raises:
+        MetacrudError: There is no vocabulary under that prefix, or a
+            local one cannot be read.
+
+    Example:
+        >>> units = metacrud.load_vocabulary("unit", metacrud.Config())
+        >>> units.title
+        'QUDT Units of Measure'
+        >>> metacrud.load_vocabulary("nope", metacrud.Config())
+        Traceback (most recent call last):
+            ...
+        metacrud.model.MetacrudError: no vocabulary 'nope' (vocabularies: csvw, dc, ...
     """
     name = prefix.rstrip(":")
     local = _local_in_use(config or load_config())
@@ -278,7 +447,20 @@ def _with_roles(document: dict) -> dict:
 
 
 def ucum_license_text() -> str:
-    """The full UCUM license, under which the UCUM codes of the units are distributed."""
+    """The full text of the UCUM license.
+
+    The UCUM codes that come with the units are distributed under it.
+
+    Returns:
+        The license, word for word, as Markdown.
+
+    Raises:
+        MetacrudError: The text that comes with metacrud cannot be read.
+
+    Example:
+        >>> metacrud.ucum_license_text().splitlines()[0]
+        '# UCUM Copyright Notice and License'
+    """
     return _bundled_text("UCUM-LICENSE.md", "UCUM license")
 
 
@@ -301,10 +483,23 @@ def _no_vocabulary(name: str, local: List[str]) -> str:
 
 
 def find_term(key: str, config: Optional[Config] = None) -> Optional[Term]:
-    """Look up a prefixed name such as "dc:title" or "unit:DEG_C".
+    """Look up a term by its prefixed name.
 
-    Returns None when the prefix has no vocabulary or the vocabulary has no
-    such term.
+    Args:
+        key: The name with its prefix, such as ``"dc:title"`` or
+            ``"unit:DEG_C"``.
+        config: The configuration to use; without it, the one in force in
+            the current folder is read (:func:`load_config`).
+
+    Returns:
+        The term; None when the prefix has no vocabulary or the vocabulary
+        has no such term.
+
+    Example:
+        >>> metacrud.find_term("unit:DEG_C").label
+        'Degree Celsius'
+        >>> metacrud.find_term("unit:NoSuchUnit") is None
+        True
     """
     config = config or load_config()
     prefix, colon, name = key.partition(":")

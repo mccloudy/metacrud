@@ -106,8 +106,15 @@ _TEXT_VALUES = re.compile(r"^values\s+of\s+(\S+)\s*=\s*(.*)$")
 class VocabularySource:
     """A local vocabulary and where it is.
 
-    `folder` is the vocabulary's own folder.  `hidden_by` is the folder of an
-    earlier vocabulary with the same prefix, which is the one used.
+    Attributes:
+        prefix: The prefix its terms are written under.
+        folder: The vocabulary's own folder.
+        hidden_by: The folder of an earlier vocabulary with the same
+            prefix, which is the one used; ``""`` when this one is used.
+
+    Example:
+        >>> metacrud.VocabularySource("weather", "/data/vocabularies/weather")
+        VocabularySource(prefix='weather', folder='/data/vocabularies/weather', hidden_by='')
     """
 
     prefix: str

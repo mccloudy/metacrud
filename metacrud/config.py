@@ -119,7 +119,20 @@ _SHORT_NAME = re.compile(r"^[a-z_][a-z0-9_-]*$")
 
 @dataclass(frozen=True)
 class ConfigFile:
-    """One place a configuration file is looked for, and whether one is there."""
+    """One place a configuration file is looked for.
+
+    Attributes:
+        level: Whose file it is: ``"user"``, ``"project"`` or ``"system"``,
+            or ``"METACRUD_CONFIG"`` for the one that variable names.
+        path: Where the file is, or would be.
+        found: Whether a file is there.
+
+    Example:
+        >>> import os
+        >>> config = metacrud.load_config(environ={"METACRUD_CONFIG": os.devnull})
+        >>> [(file.level, file.found) for file in config.files]
+        [('METACRUD_CONFIG', True)]
+    """
 
     level: str
     path: str
@@ -130,19 +143,39 @@ class ConfigFile:
 class Config:
     """The settings in force, after every configuration file has had its say.
 
-    `libraries` are the template library folders in the order they are
-    searched, and `vocabulary_folders` the folders of local vocabularies.
-    `default_templates` are the templates used on every file, in
-    order, empty when no file names any; `default_template_file` is the file
-    that names them.  `split` is None when values are not to be split.
-    `compact` says whether a write to a PDF drops the metadata updates
-    earlier writes left in it.  `json_form` is the form a JSON file or
-    notebook that has no metadata yet gets it in, `xmp_form` the form a
-    file that keeps its metadata as XMP and shows neither form gets.  `column_fields` holds what the files
-    say about the usual fields of a column, as (short name, key) pairs in the
-    order they are written, the winning file's first; a blank key takes the
-    short name away.  `files` lists where configuration was looked for, the
-    one that wins first.
+    ``Config()`` is what applies when no file says anything.  A user's file
+    wins over a project's, and a project's over the system's.
+
+    Attributes:
+        libraries: The template library folders, in the order they are
+            searched.
+        vocabulary_folders: The folders of local vocabularies.
+        default_templates: The templates used on every file, in order;
+            empty when no file names any.
+        default_template_file: The file that names them, if one does.
+        short_names: Whether the window's column views start with short
+            names shown.
+        view: The view the window opens with, by the words on its button.
+        sections: How the sections of the sectioned view start:
+            ``"expanded"`` or ``"collapsed"``.
+        split: The text several values typed as one are split at; None
+            when they are not split.
+        compact: Whether a write to a PDF drops the metadata updates
+            earlier writes left in it.
+        json_form: The form a JSON file or notebook that has no metadata
+            yet gets it in: ``"json-ld"`` or ``"plain"``.
+        xmp_form: The same for a file that keeps its metadata as XMP:
+            ``"plain"`` or ``"rdf"``.
+        column_fields: What the files say about the usual fields of a
+            column, as (short name, key) pairs, the winning file's first;
+            a blank key takes the short name away.
+        files: Where configuration was looked for (:class:`ConfigFile`),
+            the place that wins first.
+
+    Example:
+        >>> config = metacrud.Config()
+        >>> config.compact, config.split, config.json_form, config.xmp_form
+        (True, None, 'json-ld', 'plain')
     """
 
     libraries: Tuple[str, ...] = ()
@@ -162,12 +195,34 @@ class Config:
 
 def load_config(path: Optional[str] = None,
                 environ: Optional[Mapping[str, str]] = None) -> Config:
-    """Read the configuration that applies to a file, or to the current folder.
+    r"""Read the configuration that applies to a file, or to the current folder.
 
-    `path` is the file being worked on: the project's metacrud.conf is looked
-    for from its folder upwards.  `environ` stands in for the environment
-    variables.  Raises MetacrudError for a file that cannot be read, or that
-    holds a setting the tool does not have.
+    Three files are looked for: the user's, the project's (the nearest
+    ``metacrud.conf`` at or above the folder of the file being worked on)
+    and the system's.  ``METACRUD_CONFIG`` names one file to read in place of
+    all three.
+
+    Args:
+        path: The file being worked on; without it, the current folder is
+            where the project's file is looked for.
+        environ: What to use in place of the environment variables.
+
+    Returns:
+        The settings in force.
+
+    Raises:
+        MetacrudError: A configuration file cannot be read or holds a
+            setting the tool does not have, or ``METACRUD_CONFIG`` names a
+            file that is not there.  The message names the file.
+
+    Example:
+        >>> import os, tempfile
+        >>> path = os.path.join(tempfile.mkdtemp(), "metacrud.conf")
+        >>> with open(path, "w") as settings:
+        ...     _ = settings.write("[values]\nsplit = ;\n\n[pdf]\ncompact = no\n")
+        >>> config = metacrud.load_config(environ={"METACRUD_CONFIG": path})
+        >>> config.split, config.compact
+        (';', False)
     """
     environ = os.environ if environ is None else environ
     files = config_files(path, environ)

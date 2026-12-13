@@ -63,7 +63,30 @@ def shell_names() -> List[str]:
 
 
 def completion_script(shell: str) -> str:
-    """Return the completion script for a shell.  Raises MetacrudError for an unknown one."""
+    """Get the Tab-completion script for a shell.
+
+    The script holds no knowledge of its own: it asks ``metacrud complete``
+    for what to offer.  It serves the command under both of its names,
+    ``metacrud`` and ``mcrud``.
+
+    Args:
+        shell: ``"bash"``, ``"zsh"`` or ``"powershell"``.
+
+    Returns:
+        The script's text.
+
+    Raises:
+        MetacrudError: There is no script for that shell, or the script
+            that comes with metacrud cannot be read.
+
+    Example:
+        >>> "complete -o default -F _metacrud_complete" in metacrud.completion_script("bash")
+        True
+        >>> metacrud.completion_script("fish")
+        Traceback (most recent call last):
+            ...
+        metacrud.model.MetacrudError: no completion script for 'fish' (shells: ...
+    """
     for name, filename in SHELLS:
         if name == shell:
             return _read(filename)

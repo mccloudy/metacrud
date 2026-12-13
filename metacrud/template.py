@@ -63,23 +63,62 @@ _BUILT_IN: Dict[str, Tuple[str, ...]] = {
 
 @dataclass(frozen=True)
 class TemplateField:
-    """One field of a template: a key, and the value the template suggests ("" for none)."""
+    """One field of a template: a key a file is expected to have.
+
+    Attributes:
+        scope: The part of the file the key is about, None for the whole
+            file (see :class:`Entry`).
+        key: The key in full.
+        suggestion: The value the template suggests, ``""`` for none.
+
+    Example:
+        >>> field = metacrud.TemplateField(None, "dc:publisher", "Marine Lab")
+        >>> field.label(), field.suggestion
+        ('dc:publisher', 'Marine Lab')
+    """
 
     scope: Scope
     key: str
     suggestion: str = ""
 
     def label(self) -> str:
-        """The key as a user reads and types it, including any scope."""
+        """The field's key as a user reads and types it, with its scope.
+
+        Returns:
+            The key, as :func:`format_key` writes it.
+
+        Example:
+            >>> metacrud.TemplateField(("column", "depth"), "qudt:hasUnit").label()
+            'column[depth].qudt:hasUnit'
+        """
         return format_key(self.scope, self.key)
 
 
 class Template:
-    """An ordered list of expected fields, with the prefixes they need declared.
+    """The fields a file is expected to have, in order.
 
-    `title` is the heading its fields are shown under: what the template
-    says, else its name.  `parts` are the templates it was combined from, in
-    order; a template that was not combined is its own only part.
+    A template says what to expect of a file; it does not limit what a file
+    may hold, and nothing about it is stored in a file.  Get one with
+    :func:`load_template`, :func:`load_templates` or :meth:`from_lines`.
+
+    Attributes:
+        name: The name it was asked for by, or its file's path.
+        fields: Its fields (:class:`TemplateField`), in order.
+        prefixes: The prefixes it declares, each with its address.
+        title: The heading its fields are shown under: what the template
+            says, else its name.
+        parts: The templates it was combined from, in order; a template
+            that was not combined is its own only part.
+
+    Example:
+        >>> template = metacrud.Template.from_lines("team", [
+        ...     "@title Team fields",
+        ...     "dc:title",
+        ...     "dc:publisher = Marine Lab"])
+        >>> template.title
+        'Team fields'
+        >>> [field.label() for field in template.fields]
+        ['dc:title', 'dc:publisher']
     """
 
     def __init__(self, name: str, fields: List[TemplateField], prefixes: Dict[str, str],
@@ -93,10 +132,36 @@ class Template:
     @classmethod
     def from_lines(cls, name: str, lines: Iterable[str],
                    offered: Optional[Mapping[str, str]] = None) -> "Template":
-        """Parse a template from its text form.  Raises MetacrudError naming the line.
+        """Read a template from its text form.
 
-        `offered` are prefixes the template may use without declaring them,
-        each with its address, such as those of local vocabularies.
+        A line is a key, or ``key = suggested value``.  ``@title TEXT`` gives the
+        heading and ``@prefix NAME = ADDRESS`` declares a prefix; a line that
+        begins with ``#`` is a comment.
+
+        Args:
+            name: The name to give the template.
+            lines: The lines, with or without their line endings.
+            offered: Prefixes the template may use without declaring them,
+                each with its address, such as those of local vocabularies.
+
+        Returns:
+            The template.
+
+        Raises:
+            MetacrudError: A line is not understood or uses a prefix that is
+                neither declared, well known nor offered.  The message gives
+                the line's number.
+
+        Example:
+            >>> template = metacrud.Template.from_lines("team", [
+            ...     "# What every data set of the team should say",
+            ...     "@prefix lab = http://lab.example/ns#",
+            ...     "lab:campaign",
+            ...     "dc:rights = CC BY 4.0"])
+            >>> [(field.key, field.suggestion) for field in template.fields]
+            [('lab:campaign', ''), ('dc:rights', 'CC BY 4.0')]
+            >>> template.prefixes
+            {'lab': 'http://lab.example/ns#'}
         """
         parser = _TemplateParser(name)
         for number, line in enumerate(lines, 1):
@@ -107,8 +172,17 @@ class Template:
     def sections(self) -> List[Tuple[str, List[TemplateField]]]:
         """The fields under the heading of the part that lists them first.
 
-        One pair per part that brings a field of its own: its title, then
-        those fields.
+        Returns:
+            A pair for each part that brings a field of its own: the part's
+            title, then those fields.  One pair for a template that was not
+            combined.
+
+        Example:
+            >>> basic = metacrud.Template.from_lines("basic", ["dc:title", "dc:creator"])
+            >>> team = metacrud.Template.from_lines("team", ["dc:title", "dc:publisher"])
+            >>> both = metacrud.combine_templates([basic, team])
+            >>> [(title, [field.key for field in fields]) for title, fields in both.sections()]
+            [('basic', ['dc:title', 'dc:creator']), ('team', ['dc:publisher'])]
         """
         placed: List[Tuple[Scope, str]] = []
         found = []
@@ -123,14 +197,48 @@ class Template:
         return found
 
     def missing(self, md: Metadata) -> List[TemplateField]:
-        """The fields md holds no value for, in template order.
+        """The fields some metadata has no value for.
 
-        A blank value that is stored in the file counts as present.
+        A value that is stored but blank counts as there.
+
+        Args:
+            md: The metadata to look in.
+
+        Returns:
+            The fields without a value, in the template's order.
+
+        Example:
+            >>> template = metacrud.Template.from_lines("team", ["dc:title", "dc:publisher"])
+            >>> md = metacrud.Metadata()
+            >>> md.set("dc:title", ["Harbor survey"])
+            >>> [field.key for field in template.missing(md)]
+            ['dc:publisher']
         """
         return [field for field in self.fields if not md.get(field.key, field.scope)]
 
     def fill(self, md: Metadata, field: TemplateField, value: str) -> None:
-        """Set one template field in md, declaring the template's prefix if md lacks it."""
+        """Set one field of the template in some metadata.
+
+        A prefix the template declares is declared in the metadata when it
+        lacks it.
+
+        Args:
+            md: The metadata to change.
+            field: The field to set, one of ``fields``.
+            value: The value to give it, in place of any it has.
+
+        Raises:
+            MetacrudError: The metadata gives the field's prefix another
+                address than the template does, or as :meth:`Metadata.set`.
+
+        Example:
+            >>> template = metacrud.Template.from_lines("team", [
+            ...     "@prefix lab = http://lab.example/ns#", "lab:campaign"])
+            >>> md = metacrud.Metadata()
+            >>> template.fill(md, template.fields[0], "Spring 2026")
+            >>> md.lines()
+            ['@prefix lab = http://lab.example/ns#', 'lab:campaign = Spring 2026']
+        """
         prefix = field.key.split(":", 1)[0]
         wanted = self.prefixes.get(prefix)
         current = md.prefixes.get(prefix)
@@ -144,10 +252,29 @@ class Template:
         md.set(field.key, [value], field.scope)
 
     def apply_suggestions(self, md: Metadata) -> List[TemplateField]:
-        """Write the suggested value of every field md lacks.  Returns the fields written.
+        """Give every field that has no value the value the template suggests.
 
-        Existing values are never replaced, and fields without a suggestion are
-        left unset.
+        A value already there is never replaced, and a field with no suggestion
+        is left unset.
+
+        Args:
+            md: The metadata to change.
+
+        Returns:
+            The fields that were written.
+
+        Raises:
+            MetacrudError: As for :meth:`fill`.
+
+        Example:
+            >>> template = metacrud.Template.from_lines("team", [
+            ...     "dc:title", "dc:publisher = Marine Lab", "dc:rights = CC BY 4.0"])
+            >>> md = metacrud.Metadata()
+            >>> md.set("dc:rights", ["All rights reserved"])
+            >>> [field.key for field in template.apply_suggestions(md)]
+            ['dc:publisher']
+            >>> md.get("dc:publisher"), md.get("dc:rights")
+            (['Marine Lab'], ['All rights reserved'])
         """
         applied = [field for field in self.missing(md) if field.suggestion]
         for field in applied:
@@ -227,11 +354,30 @@ def _title_of(name: str) -> str:
 
 
 def combine_templates(templates: Sequence[Template]) -> Template:
-    """One template that stands for several used together, in the order given.
+    """Make one template that stands for several used together.
 
     A field listed by more than one is kept once, where it is first listed,
-    with the value the last of them suggests.  Raises MetacrudError when two
-    give one prefix different addresses, or when there are none to combine.
+    with the value the last of them suggests.
+
+    Args:
+        templates: The templates, in the order they apply.
+
+    Returns:
+        The combined template, whose ``parts`` are the originals.  One
+        template alone is returned as it is.
+
+    Raises:
+        MetacrudError: There is no template to combine, or two of them
+            give one prefix different addresses.
+
+    Example:
+        >>> basic = metacrud.Template.from_lines("basic", ["dc:title", "dc:rights"])
+        >>> team = metacrud.Template.from_lines("team", ["dc:rights = CC BY 4.0"])
+        >>> both = metacrud.combine_templates([basic, team])
+        >>> both.name
+        'basic, team'
+        >>> [(field.key, field.suggestion) for field in both.fields]
+        [('dc:title', ''), ('dc:rights', 'CC BY 4.0')]
     """
     parts = [part for template in templates for part in template.parts]
     if not parts:
@@ -275,8 +421,15 @@ def _split_field(text: str) -> Tuple[str, str]:
 class TemplateSource:
     """A template that can be used by name, and where it comes from.
 
-    `location` is its library folder, or "built-in".  `hidden_by` is the
-    location of an earlier template of the same name, which is the one used.
+    Attributes:
+        name: The name to ask for it by.
+        location: Its library folder, or ``"built-in"``.
+        hidden_by: The location of an earlier template of the same name,
+            which is the one used; ``""`` when this one is used.
+
+    Example:
+        >>> metacrud.TemplateSource("dublin-core", "built-in")
+        TemplateSource(name='dublin-core', location='built-in', hidden_by='')
     """
 
     name: str
@@ -285,10 +438,22 @@ class TemplateSource:
 
 
 def available_templates(config: Optional[Config] = None) -> List[TemplateSource]:
-    """Every template that has a name, in the order the names are looked up.
+    """List every template that has a name, in the order names are looked up.
 
     Those of the configured library folders come first, folder by folder,
     then the built-in ones.  A folder that cannot be read holds nothing.
+
+    Args:
+        config: The configuration to use; without it, the one in force in
+            the current folder is read (:func:`load_config`).
+
+    Returns:
+        The templates, each with where it comes from.
+
+    Example:
+        >>> config = metacrud.Config()
+        >>> [(source.name, source.location) for source in metacrud.available_templates(config)]
+        [('dublin-core', 'built-in')]
     """
     config = config or load_config()
     found: List[TemplateSource] = []
@@ -302,21 +467,50 @@ def available_templates(config: Optional[Config] = None) -> List[TemplateSource]
 
 
 def template_names(config: Optional[Config] = None) -> List[str]:
-    """The names a template can be asked for by: the libraries' and the built-in ones."""
+    """The names a template can be asked for by.
+
+    Args:
+        config: The configuration to use; without it, the one in force in
+            the current folder is read (:func:`load_config`).
+
+    Returns:
+        The names of the libraries' templates and the built-in ones, in
+        order of name, each once.
+
+    Example:
+        >>> metacrud.template_names(metacrud.Config())
+        ['dublin-core']
+    """
     return sorted({source.name for source in available_templates(config)})
 
 
 def load_template(name_or_path: Optional[str] = None,
                   config: Optional[Config] = None) -> Template:
-    """Return a template by name, or read one from a file.
+    """Get a template by name, or read one from a file.
 
     A name is looked for in the configured library folders, in order, then
-    among the built-in templates; anything else is the path of a template
-    file.  With no argument, returns the default: the templates the
-    configuration names, combined, else the 15 Dublin Core elements.
-    `config` is the configuration to use; without it the current folder's is
-    read.  Raises MetacrudError if the file cannot be read or is not a valid
-    template.
+    among the built-in templates; anything else is taken as the path of a
+    template file.
+
+    Args:
+        name_or_path: The name or the path.  Without it, the default
+            templates are returned, as by :func:`load_templates`.
+        config: The configuration to use; without it, the one in force in
+            the current folder is read (:func:`load_config`).
+
+    Returns:
+        The template.
+
+    Raises:
+        MetacrudError: There is no such template, or the file cannot be
+            read or is not a template.
+
+    Example:
+        >>> template = metacrud.load_template("dublin-core", metacrud.Config())
+        >>> len(template.fields)
+        15
+        >>> [field.key for field in template.fields[:3]]
+        ['dc:title', 'dc:creator', 'dc:subject']
     """
     config = config or load_config()
     if not name_or_path:
@@ -326,12 +520,37 @@ def load_template(name_or_path: Optional[str] = None,
 
 def load_templates(names: Sequence[str] = (), config: Optional[Config] = None,
                    include_default: bool = True) -> Template:
-    """Return several templates combined: the default ones, then those named.
+    r"""Get several templates combined: the default ones, then those named.
 
     The default ones are those the configuration names, else the built-in
-    one; `include_default` False leaves them out.  A template named twice is
-    used once.  Each name is looked up as load_template does.  Raises
-    MetacrudError as load_template and combine_templates do.
+    ``dublin-core``.  A template named twice is used once.
+
+    Args:
+        names: Names or paths, each looked up as by :func:`load_template`.
+        config: The configuration to use; without it, the one in force in
+            the current folder is read (:func:`load_config`).
+        include_default: False leaves the default templates out.
+
+    Returns:
+        One template, combined as by :func:`combine_templates`.
+
+    Raises:
+        MetacrudError: As :func:`load_template` and
+            :func:`combine_templates`.
+
+    Example:
+        >>> import os, tempfile
+        >>> path = os.path.join(tempfile.mkdtemp(), "team.template")
+        >>> with open(path, "w") as team:
+        ...     _ = team.write("@title Team fields\ndc:title\nlocal:campaign\n")
+        >>> both = metacrud.load_templates([path], metacrud.Config())
+        >>> [part.title for part in both.parts]
+        ['dublin-core', 'Team fields']
+        >>> len(both.fields)
+        16
+        >>> only = metacrud.load_templates([path], metacrud.Config(), include_default=False)
+        >>> [field.key for field in only.fields]
+        ['dc:title', 'local:campaign']
     """
     config = config or load_config()
     defaults = list(config.default_templates or (DEFAULT_TEMPLATE,)) if include_default else []
