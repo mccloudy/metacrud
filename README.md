@@ -57,7 +57,7 @@ imprint check  FILE ...               report likely slips: mistyped keys and val
 imprint prefix FILE [NAME=IRI ...]    list or declare prefixes
 imprint compact FILE ...              drop the earlier metadata updates kept in PDFs
 imprint copy   SOURCE TARGET          copy metadata between files, any formats
-imprint export FILE --format turtle   Turtle, json or lines
+imprint export FILE --format turtle   Turtle, RDF/XML (rdfxml), json or lines
 imprint templates [FILE]              the templates that can be used by name, and their folders
 imprint config [FILE]                 the configuration files and the settings in force
 imprint config --example DIR          write an example configuration, template and vocabulary

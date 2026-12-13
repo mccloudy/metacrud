@@ -513,6 +513,9 @@ $ imprint export weather.csv
     ) ] .
 ```
 
+`imprint export weather.csv --format rdfxml` prints the same statements as
+RDF/XML, for software that reads RDF in that form only.
+
 `imprint list weather.csv --flat` prints one entry on each line with the full
 key, `column[air_temp].qudt:hasUnit`, which is easier for a script to read.
 
@@ -1559,7 +1562,7 @@ imprint apply  FILE [--template NAME]     write a template's suggested values
 imprint check  FILE ... [--strict]        report what looks like a slip
 imprint compact FILE ...                  drop a PDF's earlier changes
 imprint copy   SOURCE TARGET              copy from one file to another
-imprint export FILE [--format turtle|json|lines]
+imprint export FILE [--format turtle|rdfxml|json|lines]
 imprint terms  [PREFIX [SEARCH]]          look up vocabulary terms
 imprint terms  unit --kind NAME           the units of one quantity kind
 imprint templates                         the templates usable by name

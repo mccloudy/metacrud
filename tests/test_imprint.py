@@ -285,6 +285,121 @@ class ModelTests(unittest.TestCase):
         self.assertIn("@prefix unit: <http://qudt.org/vocab/unit/> .", ttl)
 
 
+class RdfXmlExportTests(Base):
+    """`imprint export --format rdfxml`: the statements of the Turtle export as RDF/XML."""
+
+    BASE = "http://example.org/file"
+
+    def workbook(self):
+        """Metadata with every kind of part: columns, sheets with columns, parts in parts."""
+        md = Metadata()
+        md.set("dc:title", ["Survey"])
+        md.set("dc:creator", ["Jane Doe", "Bob Roe"])
+        md.set("dc:source", ["https://example.org/data?a=1&b=2"])
+        md.set("qudt:hasUnit", ["unit:FT"], ("column", "height"))
+        md.set("qudt:hasUnit", ["unit:M"], ("column", "depth", ("sheet", "Summary")))
+        md.set("dc:description", ["Depth"], ("column", "depth", ("sheet", "Summary")))
+        md.set("local:reviewed", ["yes"], ("sheet", "Summary"))
+        md.set("local:note", ["no columns"], ("sheet", "Notes"))
+        md.set("local:k", ["v"], ("dataset", "d", ("group", "g")))
+        return md
+
+    def graphs(self, md):
+        """What an RDF reader makes of the RDF/XML export and of the Turtle export."""
+        rdflib = importlib.import_module("rdflib")
+        return (rdflib.Graph().parse(data=export.to_rdfxml(md), format="xml",
+                                     publicID=self.BASE),
+                rdflib.Graph().parse(data=export.to_turtle(md), format="turtle",
+                                     publicID=self.BASE))
+
+    def test_document(self):
+        md = Metadata()
+        md.set("dc:title", ["Wind & <rain>"])
+        md.set("qudt:hasUnit", ["unit:DEG_C"], ("column", "air_temp"))
+        md.set("local:checked", ["yes"], ("page", "2"))
+        rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+        self.assertEqual(export.to_rdfxml(md), "\n".join([
+            '<?xml version="1.0" encoding="UTF-8"?>',
+            '<rdf:RDF xmlns:rdf="%s"' % rdf,
+            '         xmlns:dc="http://purl.org/dc/elements/1.1/"',
+            '         xmlns:qudt="http://qudt.org/schema/qudt/"',
+            '         xmlns:unit="http://qudt.org/vocab/unit/"',
+            '         xmlns:local="urn:imprint:local/"',
+            '         xmlns:csvw="http://www.w3.org/ns/csvw#"',
+            '         xmlns:imprint="urn:imprint:1.0/">',
+            '  <rdf:Description rdf:about="">',
+            '    <dc:title>Wind &amp; &lt;rain&gt;</dc:title>',
+            '    <csvw:tableSchema rdf:parseType="Resource">',
+            '      <csvw:column rdf:parseType="Collection">',
+            '        <rdf:Description>',
+            '          <csvw:name>air_temp</csvw:name>',
+            '          <qudt:hasUnit rdf:resource="http://qudt.org/vocab/unit/DEG_C"/>',
+            '        </rdf:Description>',
+            '      </csvw:column>',
+            '    </csvw:tableSchema>',
+            '    <imprint:part rdf:parseType="Resource">',
+            '      <imprint:partType>page</imprint:partType>',
+            '      <imprint:partName>2</imprint:partName>',
+            '      <local:checked>yes</local:checked>',
+            '    </imprint:part>',
+            '  </rdf:Description>',
+            '</rdf:RDF>', '']))
+
+    def test_documents_are_well_formed(self):
+        for md in (Metadata(), self.workbook()):
+            root = ET.fromstring(export.to_rdfxml(md).encode("utf-8"))
+            self.assertEqual(root.tag,
+                             "{http://www.w3.org/1999/02/22-rdf-syntax-ns#}RDF")
+        self.assertEqual(len(ET.fromstring(export.to_rdfxml(Metadata()))), 0)
+
+    @unittest.skipUnless(have("rdflib"), "rdflib not installed")
+    def test_an_rdf_reader_gets_the_statements_of_the_turtle_export(self):
+        compare = importlib.import_module("rdflib.compare")
+        xml, turtle = self.graphs(self.workbook())
+        self.assertEqual(len(xml), len(turtle))
+        self.assertTrue(compare.isomorphic(xml, turtle))
+        for name in ALL:
+            with self.subTest(name=name):
+                path = self.copy(name)
+                self.fill(path)
+                xml, turtle = self.graphs(imprint.read(path))
+                self.assertTrue(len(xml))
+                self.assertTrue(compare.isomorphic(xml, turtle))
+
+    @unittest.skipUnless(have("rdflib"), "rdflib not installed")
+    def test_text_is_kept_character_for_character(self):
+        rdflib = importlib.import_module("rdflib")
+        md = Metadata()
+        for value in ("  two  spaces  ", "line\nbreak", "carriage\r\nreturn", "tab\there",
+                      "caf\u00e9 \u65e5\u672c", "a < b & c > d \"quoted\" 'single'",
+                      "not:declared", "]]>"):
+            with self.subTest(value=value):
+                md.set("dc:title", [value])
+                xml, turtle = self.graphs(md)
+                self.assertEqual(list(xml.objects()), [rdflib.Literal(value)])
+                self.assertEqual(list(turtle.objects()), [rdflib.Literal(value)])
+
+    def test_a_character_xml_cannot_hold_is_refused(self):
+        # No command stores such a value; a file written by something else may hold one.
+        for scope in (None, ("column", "depth")):
+            with self.subTest(scope=scope):
+                md = Metadata()
+                md.set("dc:title", ["Survey"], scope)
+                md.entries.append(imprint.Entry(scope, "dc:description", "bell\x07"))
+                with self.assertRaises(ImprintError) as caught:
+                    export.to_rdfxml(md)
+                self.assertEqual(str(caught.exception),
+                                 "dc:description: value has a character XML cannot hold")
+
+    def test_command(self):
+        path = self.copy("sample.csv")
+        md = self.fill(path)
+        code, out, err = self.run_cli("export", path, "--format", "rdfxml")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out, export.to_rdfxml(imprint.read(path)))
+        self.assertTrue(md.entries)
+
+
 class SplitValuesTests(unittest.TestCase):
     def test_split_values(self):
         for key, value, separator, expected in [
@@ -11832,7 +11947,7 @@ class ManualPageTests(Base):
                       "[\\-\\-json\\-form FORM] [\\-\\-xmp\\-form FORM] "
                       "[\\-\\-remove NAME] FILE [NAME=IRI ...]",
                       "\\fBimprint compact\\fR [\\-\\-backup] FILE ...",
-                      "\\fBimprint export\\fR [\\-\\-format turtle|json|lines] FILE",
+                      "\\fBimprint export\\fR [\\-\\-format turtle|rdfxml|json|lines] FILE",
                       "\\fBimprint terms\\fR [\\-\\-kind NAME] [\\-\\-json] [\\-\\-ucum\\-license] "
                       "[PREFIX] [SEARCH]",
                       "\\fBimprint formats\\fR"):
@@ -12244,7 +12359,7 @@ class KeyTests(Base):
             (["add", "--split", ""], []),
             (["list", path, "--template", ""], ["dublin-core"]),
             (["apply", path, "--template", "d"], ["dublin-core"]),
-            (["export", path, "--format", ""], ["turtle", "json", "lines"]),
+            (["export", path, "--format", ""], ["turtle", "rdfxml", "json", "lines"]),
             (["export", path, "--format", "j"], ["json"]),
             (["terms", ""], ["csvw", "dc", "dcmitype", "dcterms", "quantitykind", "unit"]),
             (["terms", "dc", ""], []),

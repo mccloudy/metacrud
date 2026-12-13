@@ -33,7 +33,7 @@
                                                       report likely slips; changes nothing
     imprint compact FILE [FILE ...]                   drop the earlier metadata updates of PDFs
     imprint copy   SOURCE TARGET
-    imprint export FILE [--format turtle|json|lines]
+    imprint export FILE [--format turtle|rdfxml|json|lines]
     imprint templates [FILE] [--json]                 the templates that can be used by name
     imprint config [FILE] [--json]                    the configuration files and settings in force
     imprint config --example DIR                      write the example set into DIR
@@ -531,12 +531,22 @@ def cmd_copy(args) -> int:
     return 0
 
 
+def _rdfxml(path: str, md: Metadata) -> str:
+    """A file's metadata as RDF/XML; a refusal names the file."""
+    try:
+        return export.to_rdfxml(md)
+    except ImprintError as error:
+        raise ImprintError("%s: %s" % (path, error))
+
+
 def cmd_export(args) -> int:
     md = _read(args.file)
     if args.format == "json":
         print(export.to_json(md))
     elif args.format == "turtle":
         sys.stdout.write(export.to_turtle(md))
+    elif args.format == "rdfxml":
+        sys.stdout.write(_rdfxml(args.file, md))
     else:
         for line in md.lines():
             print(line)
@@ -1019,8 +1029,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.set_defaults(func=cmd_copy)
 
     sp = _add_file_command(sub, "export", cmd_export,
-                           "convert metadata to Turtle, JSON or plain lines")
-    sp.add_argument("--format", choices=("turtle", "json", "lines"), default="turtle",
+                           "convert metadata to Turtle, RDF/XML, JSON or plain lines")
+    sp.add_argument("--format", choices=("turtle", "rdfxml", "json", "lines"), default="turtle",
                     help="the form to write (default: turtle)")
 
     sp = sub.add_parser("templates", help="list the templates that can be used by name, "
