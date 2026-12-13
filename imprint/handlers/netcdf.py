@@ -19,23 +19,31 @@ is a header and then the data.  The header lists the dimensions, the
 attributes of the file as a whole (the global attributes) and the variables,
 each with attributes of its own and the place its data begins.
 
-    dc:title, dc:publisher, dc:source,      the global attributes the CF and
-    dc:description, dc:creator              ACDD conventions name: title,
-                                            institution, source, summary (or
-                                            comment), creator_name
-    any other key                           a global attribute named by the
-                                            key in full: dcterms:license
-    a key about a column that is a          an attribute of that variable,
-    variable: column[depth].qudt:hasUnit    named by the key: qudt:hasUnit
-    a key about any other part              a global attribute named by the
-                                            key in full
+    any key                                 a global attribute named by the
+                                            key in full: dc:title,
+                                            column[depth].qudt:hasUnit
     the prefixes in use                     the global attribute
                                             imprint:prefixes
+    dc:title, dc:publisher, dc:source,      also the global attributes the CF
+    dc:description, dc:creator              and ACDD conventions name: title,
+                                            institution, source, summary (or
+                                            comment), creator_name
 
-Every such attribute is text (NC_CHAR, UTF-8).  A convention's attribute is
-used only for one value; a key with several is an attribute named by the
-key, and the convention's attribute goes.  Attributes imprint does not
-write, and those in another type, stay as they are.
+Every such attribute is text (NC_CHAR, UTF-8).  The attribute named by the
+key is the record, as in every data format; a convention's attribute is a
+copy of it, so that NetCDF tools show the value, written while the key has
+one value and taken away when it has none or several.  When another program
+has changed the copy, the key's own attribute is what is read and the
+reader is told that they differ.  In a file that has only the convention's
+attribute it is read as the key, which gets its own attribute when its
+value is first changed.  Conventions' attributes that say nearly
+but not exactly what a key says (keywords, license, date_created, a
+variable's units and long_name) are not imprint's and stay as they are, as
+does every other attribute.
+
+A variable is not taken for a column.  An earlier version kept a key about
+a column named as a variable in that variable's attributes; that is still
+read, and moved to the global attributes on the next write.
 
 Only the header is rebuilt, and of it only the attributes that change.  The
 header nearly always grows, so the data after it moves and the place each
@@ -55,8 +63,9 @@ from typing import Dict, List, Optional, Tuple
 
 from ..model import ImprintError, Metadata
 from ..registry import Handler, register
-from .nativeattrs import (COLUMN, NativeNames, Wanted, declared_among, entries_among,
-                          newly_read, not_ours, part_entries, part_keys, placed)
+from .nativeattrs import (COLUMN, NativeNames, Wanted, copy_notes, declared_among, entries_among,
+                          newly_read, not_ours, part_entries, part_keys, placed,
+                          with_those_of_parts)
 from . import hdf5
 
 MAGIC = b"CDF"
@@ -67,8 +76,8 @@ _CHAR = 2
 _SIZES = {1: 1, 2: 1, 3: 2, 4: 4, 5: 4, 6: 8, 7: 1, 8: 2, 9: 4, 10: 8, 11: 8}
 _NAME_LIMIT = 256
 
-# The keys kept in attributes the conventions name, with those names: the
-# first is written, any is read.
+# The keys the conventions name attributes for, with those names: the copy
+# is kept under the first that is there, else the first.
 NATIVE_NAMES: NativeNames = (
     ("dc:title", ("title",)),
     ("dc:publisher", ("institution",)),
@@ -76,7 +85,6 @@ NATIVE_NAMES: NativeNames = (
     ("dc:description", ("summary", "comment")),
     ("dc:creator", ("creator_name",)),
 )
-_NATIVE_PREFIXES = ("dc",)
 
 DAMAGED = "NetCDF file is truncated or damaged"
 MOVED = "the data was moved and the variables' offsets rewritten"
@@ -324,25 +332,26 @@ class NetcdfHandler(Handler):
         header = _Header(data)
         header.data_start()
         md = Metadata()
-        entries, foreign = entries_among(_named(header.globals), NATIVE_NAMES)
-        md.entries.extend(entries)
-        declared = declared_among(_named(header.globals))
-        for variable in header.variables:
-            md.entries.extend(part_entries(_named(variable.attributes), declared,
-                                           (COLUMN, variable.name)))
+        present = _named(header.globals)
+        entries, foreign = entries_among(present, NATIVE_NAMES)
+        declared = declared_among(present)
+        md.entries.extend(with_those_of_parts(entries, [
+            entry for variable in header.variables
+            for entry in part_entries(_named(variable.attributes), declared,
+                                      (COLUMN, variable.name))]))
         md.prefixes.update(declared)
         md.opaque = foreign
+        md.notes.extend(copy_notes(present, NATIVE_NAMES))
         return md
 
     def write_bytes(self, data: bytes, md: Metadata) -> bytes:
         if data.startswith(hdf5.SIGNATURE):
-            return hdf5.write(data, md, NATIVE_NAMES, _NATIVE_PREFIXES)
+            return hdf5.write(data, md, NATIVE_NAMES)
         header = _Header(data)
         data_start = header.data_start()
         present = _named(header.globals)
-        wanted = Wanted(md, [variable.name for variable in header.variables], present,
-                        NATIVE_NAMES, _NATIVE_PREFIXES)
-        for name in wanted.names():
+        wanted = Wanted(md, present, NATIVE_NAMES)
+        for name in wanted.globals:
             _checked_name(name)
         _check_against(wanted, header)
         foreign = entries_among(present, NATIVE_NAMES)[1]
@@ -351,7 +360,7 @@ class NetcdfHandler(Handler):
         declared = declared_among(present)
         lists = [_updated(variable.attributes,
                           list(part_keys(_named(variable.attributes), declared)),
-                          wanted.of_column.get(variable.name, {}), header.layout)
+                          {}, header.layout)
                  for variable in header.variables]
         new = header.built(globals_raw, lists, 0)
         if new == data[:header.end]:

@@ -70,6 +70,7 @@ from imprint.handlers import notebook as notebook_mod    # noqa: E402
 from imprint.handlers import ziparchive as zip_mod    # noqa: E402
 from imprint.handlers import tar as tar_mod      # noqa: E402
 from imprint.handlers import netcdf as netcdf_mod    # noqa: E402
+from imprint.handlers import nativeattrs    # noqa: E402
 from imprint.handlers import hdf5 as hdf5_mod    # noqa: E402
 from imprint.handlers import parquet as parquet_mod, thriftcompact    # noqa: E402
 from imprint.handlers import jsonfile as json_mod, jsonmember    # noqa: E402
@@ -8221,6 +8222,23 @@ class NetcdfTests(Base):
                 self.assertEqual(self.dataset(path).data_model,
                                  self.dataset(os.path.join(FIXTURES, name)).data_model)
 
+    def with_attributes(self, name, added=(), of_variable=None):
+        """A copy of a sample with text attributes added by hand: to the
+        file, or to the variable named."""
+        path = self.copy(name)
+        data = rb(path)
+        header = netcdf_mod._Header(data)
+        layout = header.layout
+        new = [layout.attribute(key, text) for key, text in added]
+        globals_raw = header.globals.raw if of_variable else layout.attribute_list(
+            header.globals.attributes + new)
+        lists = [layout.attribute_list(variable.attributes.attributes + new)
+                 if variable.name == of_variable else variable.attributes.raw
+                 for variable in header.variables]
+        grown = len(header.built(globals_raw, lists, 0)) - header.end
+        wb(path, header.built(globals_raw, lists, grown) + data[header.end:])
+        return path
+
     @unittest.skipUnless(have("scipy"), "scipy is not installed")
     def test_scipy_reads_a_filled_file(self):
         from scipy.io import netcdf_file
@@ -8228,11 +8246,12 @@ class NetcdfTests(Base):
         self.run_cli("set", path, "title=Reef survey", "column[depth].qudt:hasUnit=unit:M")
         with netcdf_file(path, "r", mmap=False) as dataset:
             self.assertEqual(dataset.title, b"Reef survey")
+            self.assertEqual(getattr(dataset, "dc:title"), b"Reef survey")
             self.assertEqual(dataset.variables["depth"][:].tolist(), [0.5, 5.0, 12.5])
-            self.assertEqual(getattr(dataset.variables["depth"], "qudt:hasUnit"), b"unit:M")
+            self.assertEqual(getattr(dataset, "column[depth].qudt:hasUnit"), b"unit:M")
 
     @unittest.skipUnless(have("netCDF4"), "netCDF4 is not installed")
-    def test_keys_the_conventions_name_are_their_attributes(self):
+    def test_every_key_is_an_attribute_under_its_own_name(self):
         path = self.copy("sample.nc")
         self.assertEqual(self.run_cli(
             "set", path, "title=Reef survey", "publisher=Marine Lab", "dc:source=CTD casts",
@@ -8241,19 +8260,27 @@ class NetcdfTests(Base):
             "subject=reef", "subject=a \\ b", "project=Apollo")[0], 0)
         found = self.attributes(path)
         self.assertEqual(list(found), self.FOREIGN + [
-            "title", "institution", "source", "summary", "creator_name", "dcterms:license",
-            "dc:subject", "local:project", "imprint:prefixes"])
-        self.assertEqual([found[name] for name in ("title", "institution", "source", "summary",
-                                                   "creator_name")],
-                         ["Reef survey", "Marine Lab", "CTD casts", "Line one\nLine two",
-                          "Ann Lee"])
+            "dc:title", "dc:publisher", "dc:source", "dc:description", "dc:creator",
+            "dcterms:license", "dc:subject", "local:project", "imprint:prefixes",
+            "title", "institution", "source", "summary", "creator_name"])
+        # The record, as in every data format, and the convention's copy of it.
+        for key, name, value in (("dc:title", "title", "Reef survey"),
+                                 ("dc:publisher", "institution", "Marine Lab"),
+                                 ("dc:source", "source", "CTD casts"),
+                                 ("dc:creator", "creator_name", "Ann Lee")):
+            self.assertEqual((found[key], found[name]), (value, value))
+        self.assertEqual((found["dc:description"], found["summary"]),
+                         ("Line one\\nLine two", "Line one\nLine two"))
         # Several values are one to a line, a backslash doubled as in the text form.
         self.assertEqual(found["dc:subject"], "reef\na \\\\ b")
         self.assertEqual(found["imprint:prefixes"],
                          "dc = http://purl.org/dc/elements/1.1/\n"
                          "dcterms = http://purl.org/dc/terms/\n"
                          "local = urn:imprint:local/")
-        self.assertEqual(imprint.read(path).get("dc:subject"), ["reef", "a \\ b"])
+        md = imprint.read(path)
+        self.assertEqual((md.get("dc:subject"), md.get("dc:title"), md.notes),
+                         (["reef", "a \\ b"], ["Reef survey"], []))
+        self.assertEqual(md.opaque, self.FOREIGN)
         # A second creator is more than the convention's attribute holds.
         self.run_cli("add", path, "creator=Bo Chen")
         found = self.attributes(path)
@@ -8261,43 +8288,54 @@ class NetcdfTests(Base):
         self.assertEqual(found["dc:creator"], "Ann Lee\nBo Chen")
         self.run_cli("set", path, "creator=Bo Chen")
         found = self.attributes(path)
+        self.assertEqual((found["dc:creator"], found["creator_name"]), ("Bo Chen", "Bo Chen"))
+        self.run_cli("delete", path, "dc:creator")
+        found = self.attributes(path)
         self.assertNotIn("dc:creator", found)
-        self.assertEqual(found["creator_name"], "Bo Chen")
+        self.assertNotIn("creator_name", found)
 
     @unittest.skipUnless(have("netCDF4"), "netCDF4 is not installed")
-    def test_attributes_already_there_are_changed_in_place(self):
+    def test_a_file_with_only_the_conventions_attributes_is_read_by_them(self):
         path = self.copy("sample_cf.nc")
-        self.run_cli("set", path, "title=Reef survey, second pass",
-                     "description=Checked")
+        md = imprint.read(path)
+        self.assertEqual((md.get("dc:title"), md.get("dc:description"), md.notes),
+                         (["Reef survey"], ["Provisional"], []))
+        self.run_cli("set", path, "title=Reef survey, second pass", "description=Checked")
         found = self.attributes(path)
+        # What was not changed stays where the file had it, and only there.
         self.assertEqual(list(found), self.FOREIGN + [
-            "title", "institution", "source", "comment", "creator_name", "revision"])
-        # The description was in `comment`, so it stays there.
-        self.assertEqual((found["title"], found["comment"], int(found["revision"])),
-                         ("Reef survey, second pass", "Checked", 3))
+            "title", "institution", "source", "comment", "creator_name", "revision",
+            "dc:title", "dc:description", "imprint:prefixes"])
+        self.assertEqual(found["imprint:prefixes"], "dc = http://purl.org/dc/elements/1.1/")
+        # The description's copy was in `comment`, so it stays there.
+        self.assertEqual((found["title"], found["dc:title"], found["comment"],
+                          found["dc:description"], int(found["revision"])),
+                         ("Reef survey, second pass", "Reef survey, second pass", "Checked",
+                          "Checked", 3))
         self.run_cli("delete", path, "dc:source")
-        self.assertNotIn("source", self.attributes(path))
+        found = self.attributes(path)
+        self.assertNotIn("source", found)
+        self.assertNotIn("dc:source", found)
         self.assertEqual(self.run_cli("clear", path)[0], 0)
         self.assertEqual(list(self.attributes(path)), self.FOREIGN + ["revision"])
 
-    def test_a_key_under_both_names_is_read_once(self):
-        path = self.copy("sample_cf.nc")
-        data = rb(path)
-        header = netcdf_mod._Header(data)
-        both = header.globals.attributes + [header.layout.attribute("dc:title", "By its key")]
-        lists = [variable.attributes.raw for variable in header.variables]
-        new = header.built(header.layout.attribute_list(both), lists, 0)
-        wb(path, header.built(header.layout.attribute_list(both), lists,
-                              len(new) - header.end) + data[header.end:])
+    @unittest.skipUnless(have("netCDF4"), "netCDF4 is not installed")
+    def test_a_copy_someone_changed_loses_to_the_key_and_the_reader_is_told(self):
+        path = self.with_attributes("sample_cf.nc", [("dc:title", "By its key")])
         md = imprint.read(path)
         self.assertEqual(md.get("dc:title"), ["By its key"])
-        self.assertIn("title", md.opaque)
-        # Summary is read before comment when a file has both.
+        self.assertNotIn("title", md.opaque)
+        self.assertEqual(md.notes, [nativeattrs.DIFFERS % ("title", "dc:title")])
+        self.assertEqual(self.run_cli("get", path, "dc:title"), (
+            0, "By its key\n", self.printed(path, nativeattrs.DIFFERS % ("title", "dc:title"))))
+        # The next write puts the copy right again.
         self.run_cli("set", path, "local:x=1")
-        self.assertEqual(imprint.read(path).get("dc:title"), ["By its key"])
+        md = imprint.read(path)
+        self.assertEqual((md.get("dc:title"), md.notes), (["By its key"], []))
+        self.assertEqual(self.attributes(path)["title"], "By its key")
 
     @unittest.skipUnless(have("netCDF4"), "netCDF4 is not installed")
-    def test_a_column_that_is_a_variable_keeps_its_keys_on_the_variable(self):
+    def test_a_key_about_a_column_is_an_attribute_of_the_file(self):
         path = self.copy("sample.nc")
         self.assertEqual(self.run_cli(
             "set", path, "column[depth].qudt:hasUnit=unit:M",
@@ -8305,20 +8343,34 @@ class NetcdfTests(Base):
             "column[salinity].qudt:hasUnit=unit:PSU",
             "sheet[Summary].local:reviewed=yes")[0], 0)
         dataset = self.dataset(path)
-        depth = dataset.variables["depth"]
-        self.assertEqual(depth.ncattrs(), ["units", "long_name", "qudt:hasUnit",
-                                           "dc:description"])
-        self.assertEqual((depth.getncattr("qudt:hasUnit"), depth.getncattr("dc:description"),
-                          depth.units), ("unit:M", "Below datum", "m"))
-        # No variable is called salinity, and a sheet is no variable.
-        self.assertEqual(dataset.getncattr("column[salinity].qudt:hasUnit"), "unit:PSU")
-        self.assertEqual(dataset.getncattr("sheet[Summary].local:reviewed"), "yes")
+        # A variable is not taken for a column: its attributes are its own.
+        self.assertEqual(dataset.variables["depth"].ncattrs(), ["units", "long_name"])
+        for name, value in (("column[depth].qudt:hasUnit", "unit:M"),
+                            ("column[depth].dc:description", "Below datum"),
+                            ("column[salinity].qudt:hasUnit", "unit:PSU"),
+                            ("sheet[Summary].local:reviewed", "yes")):
+            self.assertEqual(dataset.getncattr(name), value)
         md = imprint.read(path)
         self.assertEqual(md.get("qudt:hasUnit", ("column", "depth")), ["unit:M"])
         self.assertEqual(md.get("qudt:hasUnit", ("column", "salinity")), ["unit:PSU"])
-        self.run_cli("delete", path, "column[depth].qudt:hasUnit")
-        self.assertEqual(self.dataset(path).variables["depth"].ncattrs(),
-                         ["units", "long_name", "dc:description"])
+
+    @unittest.skipUnless(have("netCDF4"), "netCDF4 is not installed")
+    def test_keys_an_earlier_version_kept_on_a_variable_are_read_and_moved(self):
+        path = self.with_attributes(
+            "sample.nc", [("qudt:hasUnit", "unit:M"), ("dc:description", "Below datum")],
+            of_variable="depth")
+        md = imprint.read(path)
+        depth = ("column", "depth")
+        self.assertEqual((md.get("qudt:hasUnit", depth), md.get("dc:description", depth)),
+                         (["unit:M"], ["Below datum"]))
+        self.assertEqual(self.run_cli("set", path, "column[depth].qudt:hasUnit=unit:FT")[0], 0)
+        dataset = self.dataset(path)
+        self.assertEqual(dataset.variables["depth"].ncattrs(), ["units", "long_name"])
+        self.assertEqual((dataset.getncattr("column[depth].qudt:hasUnit"),
+                          dataset.getncattr("column[depth].dc:description")),
+                         ("unit:FT", "Below datum"))
+        self.assertEqual(self.run_cli("clear", path)[0], 0)
+        self.assertEqual(rb(path), rb(os.path.join(FIXTURES, "sample.nc")))
 
     def test_an_attribute_named_like_a_key_of_an_unknown_prefix_is_left_alone(self):
         path = self.copy("sample.nc")
@@ -8350,7 +8402,7 @@ class NetcdfTests(Base):
                 self.assertEqual(imprint.write(path, imprint.read(path)), [])
                 self.assertEqual(rb(path), original)
 
-    def test_a_name_someone_else_uses_for_a_number_is_not_taken(self):
+    def test_a_copy_is_not_put_where_someone_keeps_a_number(self):
         path = self.copy("sample.nc")
         data = rb(path)
         header = netcdf_mod._Header(data)
@@ -8362,11 +8414,15 @@ class NetcdfTests(Base):
         new = header.built(layout.attribute_list(added), lists, 0)
         wb(path, header.built(layout.attribute_list(added), lists, len(new) - header.end)
            + data[header.end:])
-        before = rb(path)
         self.assertEqual(imprint.read(path).opaque, self.FOREIGN + ["title"])
-        self.assertEqual(self.run_cli("set", path, "title=Reef survey"),
-                         (2, "", self.printed(path, netcdf_mod.THEIR_OWN % "title")))
-        self.assertEqual(rb(path), before)
+        self.assertEqual(self.run_cli("set", path, "title=Reef survey")[0], 0)
+        md = imprint.read(path)
+        self.assertEqual((md.get("dc:title"), md.opaque, md.notes),
+                         (["Reef survey"], self.FOREIGN + ["title"], []))
+        header = netcdf_mod._Header(rb(path))
+        theirs = [each for each in header.globals.attributes if each.name == "title"]
+        self.assertEqual([(each.kind, each.values) for each in theirs],
+                         [(4, struct.pack(">i", 7))])
 
     def test_the_user_is_told_when_the_data_moves(self):
         path = self.copy("sample.nc")
@@ -8729,32 +8785,49 @@ class Hdf5Tests(Base):
                 self.assertEqual(self.content(path), before)
 
     @unittest.skipUnless(have("h5py"), "h5py is not installed")
-    def test_keys_are_attributes_of_the_root_and_of_datasets(self):
+    def test_every_key_is_an_attribute_of_the_root_group(self):
         path = self.copy("sample.h5")
         self.assertEqual(self.run_cli(
             "set", path, "title=Reef survey", "creator=Ann Lee", "creator=Bo Chen",
             "column[depth].qudt:hasUnit=unit:M", "column[casts/temp].dc:description=Temperature",
-            "column[salinity].qudt:hasUnit=unit:PSU", "sheet[Summary].local:reviewed=yes"),
-            (0, "", ""))
+            "sheet[Summary].local:reviewed=yes"), (0, "", ""))
         root = self.attributes(path)
         self.assertEqual({name: value for name, value in root.items()
                           if name not in ("owner", "revision")}, {
             "dc:title": "Reef survey",
             "dc:creator": "Ann Lee\nBo Chen",
-            "column[salinity].qudt:hasUnit": "unit:PSU",
+            "column[depth].qudt:hasUnit": "unit:M",
+            "column[casts/temp].dc:description": "Temperature",
             "sheet[Summary].local:reviewed": "yes",
             "imprint:prefixes": "dc = http://purl.org/dc/elements/1.1/\n"
                                 "qudt = http://qudt.org/schema/qudt/\n"
                                 "unit = http://qudt.org/vocab/unit/\n"
                                 "local = urn:imprint:local/"})
         self.assertEqual((root["owner"], int(root["revision"])), ("Marine Lab", 3))
-        self.assertEqual(self.attributes(path, "depth"), {"units": "m", "qudt:hasUnit": "unit:M"})
-        self.assertEqual(self.attributes(path, "casts/temp"), {"dc:description": "Temperature"})
+        # A dataset is not taken for a column: its attributes are its own.
+        self.assertEqual(self.attributes(path, "depth"), {"units": "m"})
+        self.assertEqual(self.attributes(path, "casts/temp"), {})
         md = imprint.read(path)
         self.assertEqual(md.get("dc:description", ("column", "casts/temp")), ["Temperature"])
-        self.assertEqual(md.get("qudt:hasUnit", ("column", "salinity")), ["unit:PSU"])
-        self.run_cli("delete", path, "column[depth].qudt:hasUnit")
+        self.assertEqual(md.get("qudt:hasUnit", ("column", "depth")), ["unit:M"])
+
+    @unittest.skipUnless(have("h5py"), "h5py is not installed")
+    def test_keys_an_earlier_version_kept_on_a_dataset_are_read_and_moved(self):
+        import h5py
+        path = self.copy("sample.h5")
+        with h5py.File(path, "r+") as file:
+            file["depth"].attrs["qudt:hasUnit"] = "unit:M"
+            file["casts/temp"].attrs["dc:description"] = "Temperature"
+        md = imprint.read(path)
+        self.assertEqual(md.get("qudt:hasUnit", ("column", "depth")), ["unit:M"])
+        self.assertEqual(md.get("dc:description", ("column", "casts/temp")), ["Temperature"])
+        self.assertEqual(self.run_cli("set", path, "column[depth].qudt:hasUnit=unit:FT"),
+                         (0, "", ""))
         self.assertEqual(self.attributes(path, "depth"), {"units": "m"})
+        self.assertEqual(self.attributes(path, "casts/temp"), {})
+        root = self.attributes(path)
+        self.assertEqual((root["column[depth].qudt:hasUnit"],
+                          root["column[casts/temp].dc:description"]), ("unit:FT", "Temperature"))
 
     @unittest.skipUnless(have("h5py"), "h5py is not installed")
     def test_an_attribute_someone_else_wrote_is_not_taken(self):
@@ -8777,7 +8850,7 @@ class Hdf5Tests(Base):
         self.assertEqual(self.run_cli("set", path, "description=Fine"), (0, "", ""))
 
     @unittest.skipUnless(have("h5py") and have("netCDF4"), "h5py or netCDF4 is not installed")
-    def test_a_netcdf4_file_keeps_its_conventions_names(self):
+    def test_a_netcdf4_file_has_the_conventions_names_as_copies(self):
         import netCDF4
         path = self.copy("sample_nc4.nc")
         with netCDF4.Dataset(path) as dataset:
@@ -8788,17 +8861,21 @@ class Hdf5Tests(Base):
             "column[temp].qudt:hasUnit=unit:DEG_C"), (0, "", ""))
         with netCDF4.Dataset(path) as dataset:
             found = {name: dataset.getncattr(name) for name in dataset.ncattrs()}
+            # The institution was not changed, so it stays where the file had it.
             self.assertEqual(found, {
-                "title": "Reef survey, second pass", "institution": "Marine Lab",
-                "history": "made for the imprint tests", "summary": "A summary",
-                "creator_name": "Ann Lee",
+                "title": "Reef survey, second pass", "dc:title": "Reef survey, second pass",
+                "institution": "Marine Lab", "history": "made for the imprint tests",
+                "summary": "A summary", "dc:description": "A summary",
+                "creator_name": "Ann Lee", "dc:creator": "Ann Lee",
                 "dcterms:license": "https://creativecommons.org/licenses/by/4.0/",
-                "imprint:prefixes": "dcterms = http://purl.org/dc/terms/\n"
+                "column[temp].qudt:hasUnit": "unit:DEG_C",
+                "imprint:prefixes": "dc = http://purl.org/dc/elements/1.1/\n"
+                                    "dcterms = http://purl.org/dc/terms/\n"
                                     "qudt = http://qudt.org/schema/qudt/\n"
                                     "unit = http://qudt.org/vocab/unit/"})
             temp = dataset.variables["temp"]
             self.assertEqual({name: temp.getncattr(name) for name in temp.ncattrs()},
-                             {"units": "degC", "qudt:hasUnit": "unit:DEG_C"})
+                             {"units": "degC"})
             self.assertEqual(temp.filters()["zlib"], True)
             self.assertEqual({name: variable[:].tolist()
                               for name, variable in dataset.variables.items()}, before)
@@ -8807,6 +8884,15 @@ class Hdf5Tests(Base):
         with netCDF4.Dataset(path) as dataset:
             self.assertNotIn("creator_name", dataset.ncattrs())
             self.assertEqual(dataset.getncattr("dc:creator"), "Ann Lee\nBo Chen")
+        # Another program changes the copy: the key's own attribute is read.
+        with netCDF4.Dataset(path, "a") as dataset:
+            dataset.title = "Changed elsewhere"
+        md = imprint.read(path)
+        self.assertEqual((md.get("dc:title"), md.notes), (
+            ["Reef survey, second pass"], [nativeattrs.DIFFERS % ("title", "dc:title")]))
+        self.run_cli("set", path, "local:x=1")
+        with netCDF4.Dataset(path) as dataset:
+            self.assertEqual(dataset.title, "Reef survey, second pass")
 
     @unittest.skipUnless(have("h5py"), "h5py is not installed")
     def test_a_file_h5py_cannot_open_is_refused(self):
