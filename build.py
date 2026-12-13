@@ -12,19 +12,19 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Build dist/imprint.pyz, the whole tool as one file runnable with
-`python imprint.pyz`, and dist/man/, its manual pages for Linux."""
+"""Build dist/metacrud.pyz, the whole tool as one file runnable with
+`python metacrud.pyz`, and dist/man/, its manual pages for Linux."""
 import os
 import shutil
 import tempfile
 import zipapp
 from typing import List
 
-from imprint.cli import build_parser
-from imprint.manpage import manual_pages
+from metacrud.cli import build_parser
+from metacrud.manpage import manual_pages
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-DEFAULT_TARGET = os.path.join(HERE, "dist", "imprint.pyz")
+DEFAULT_TARGET = os.path.join(HERE, "dist", "metacrud.pyz")
 DEFAULT_MANUAL = os.path.join(HERE, "dist", "man")
 # The license and the credit it requires to be passed on, which go wherever the program goes.
 LICENSE_FILES = ("LICENSE", "NOTICE")
@@ -34,12 +34,12 @@ def build(target: str = DEFAULT_TARGET) -> str:
     """Write the single-file application to target and return its path."""
     stage = tempfile.mkdtemp()
     try:
-        shutil.copytree(os.path.join(HERE, "imprint"), os.path.join(stage, "imprint"),
+        shutil.copytree(os.path.join(HERE, "metacrud"), os.path.join(stage, "metacrud"),
                         ignore=shutil.ignore_patterns("__pycache__"))
         for name in LICENSE_FILES:
             shutil.copyfile(os.path.join(HERE, name), os.path.join(stage, name))
         with open(os.path.join(stage, "__main__.py"), "w") as fh:
-            fh.write("import sys\nfrom imprint.cli import main\nsys.exit(main())\n")
+            fh.write("import sys\nfrom metacrud.cli import main\nsys.exit(main())\n")
         os.makedirs(os.path.dirname(target), exist_ok=True)
         zipapp.create_archive(stage, target, interpreter="/usr/bin/env python3", compressed=True)
     finally:
@@ -49,7 +49,7 @@ def build(target: str = DEFAULT_TARGET) -> str:
 
 def build_manual(target_dir: str = DEFAULT_MANUAL) -> List[str]:
     """Write the manual pages under target_dir, each in the folder of its
-    section (man1/imprint.1, man7/imprint-guide.7), and return their paths."""
+    section (man1/metacrud.1, man7/metacrud-guide.7), and return their paths."""
     paths = []
     for filename, text in sorted(manual_pages(build_parser()).items()):
         folder = os.path.join(target_dir, "man" + filename.rsplit(".", 1)[1])

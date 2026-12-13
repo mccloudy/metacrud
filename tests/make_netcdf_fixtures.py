@@ -44,7 +44,7 @@ SAMPLES = (
 def write(path, kind, attributes):
     with netCDF4.Dataset(path, "w", format=kind) as dataset:
         dataset.Conventions = "CF-1.8"
-        dataset.history = "made for the imprint tests"
+        dataset.history = "made for the metacrud tests"
         dataset.setncatts(attributes)
         dataset.createDimension("time", None)
         dataset.createDimension("depth", 3)

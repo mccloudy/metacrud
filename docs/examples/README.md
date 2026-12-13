@@ -1,9 +1,9 @@
 # Example files
 
 The files that the worked examples act on. The examples themselves, with every
-command and its output, are in [`imprint/help/examples.md`](../../imprint/help/examples.md)
-(`imprint help examples`), and the guide is
-[`imprint/help/guide.md`](../../imprint/help/guide.md) (`imprint help syntax`).
+command and its output, are in [`metacrud/help/examples.md`](../../metacrud/help/examples.md)
+(`metacrud help examples`), and the guide is
+[`metacrud/help/guide.md`](../../metacrud/help/guide.md) (`metacrud help syntax`).
 
 | File | What the example shows |
 |---|---|

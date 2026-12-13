@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE catalog>
+<?imprint ---imprint 1.0---
+@prefix ex = http://example.org/ns#
+@prefix dc = http://purl.org/dc/elements/1.1/
+@prefix local = urn:imprint:local/
+@prefix qudt = http://qudt.org/schema/qudt/
+@prefix unit = http://qudt.org/vocab/unit/
+dc:title = Harbor survey
+local:project = reef
+ex:station = K7
+column[air_temp].qudt:hasUnit = unit:DEG_C
+column[air_temp].ex:probe = P2
+---end--- ?>
+
+<!-- a comment before the outer element -->
+<catalog xmlns="http://example.org/catalog" updated="2026-12-01">
+  <item id="a1" note="x &gt; y">Café ☃ &amp; more</item>
+  <item id="a2"><![CDATA[<raw> text ]]></item>
+  <?keep this instruction?>
+</catalog>

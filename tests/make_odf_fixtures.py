@@ -93,7 +93,7 @@ def save_with_password(profile):
 
 
 def main():
-    with tempfile.TemporaryDirectory(prefix="imprint-fixtures-") as profile:
+    with tempfile.TemporaryDirectory(prefix="metacrud-fixtures-") as profile:
         convert(profile)
         save_with_password(profile)
     print(sorted(name for name in os.listdir(FIXTURES) if ".od" in name))

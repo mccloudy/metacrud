@@ -12,17 +12,17 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Try compressed tar archives with imprint's header as a first member.
+"""Try compressed tar archives with metacrud's header as a first member.
 
-A development tool, not part of the application: imprint does not handle
+A development tool, not part of the application: metacrud does not handle
 compressed archives. This tries the way of doing it explored on GitHub
-issue 98. The pax global header that holds imprint's block is compressed
+issue 98. The pax global header that holds metacrud's block is compressed
 as a member of its own and put before the archive's original compressed
 stream, which gzip, bzip2 and xz all allow. The tool builds such an
 archive in each of the three forms, and in a fourth, the uncompressed tar
-imprint writes today, which shows a reader's trouble with imprint's header
+metacrud writes today, which shows a reader's trouble with metacrud's header
 apart from trouble with compression. It builds a control archive in each
-form without imprint's header, and has each reader named list and extract them,
+form without metacrud's header, and has each reader named list and extract them,
 comparing the files with the originals. A reader that fails on a control
 archive is at fault itself, whatever it does with the others.
 
@@ -52,7 +52,7 @@ from typing import Callable, Dict, List, NamedTuple, Tuple
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-import imprint  # noqa: E402  (found through ROOT, added above)
+import metacrud  # noqa: E402  (found through ROOT, added above)
 
 # The files in the trial archive.
 MEMBERS = {
@@ -310,25 +310,25 @@ def plain_archive() -> bytes:
     return out.getvalue()
 
 
-def imprint_header(plain: bytes, folder: str) -> bytes:
-    """The bytes imprint puts before a plain archive when it is given a title."""
+def metacrud_header(plain: bytes, folder: str) -> bytes:
+    """The bytes metacrud puts before a plain archive when it is given a title."""
     path = os.path.join(folder, "plain.tar")
     with open(path, "wb") as handle:
         handle.write(plain)
-    md = imprint.read(path)
+    md = metacrud.read(path)
     md.set("dc:title", ["Trial"])
-    imprint.write(path, md)
+    metacrud.write(path, md)
     with open(path, "rb") as handle:
         whole = handle.read()
     if not whole.endswith(plain):
-        raise SystemExit("try_compressed_tar: imprint changed the archive itself")
+        raise SystemExit("try_compressed_tar: metacrud changed the archive itself")
     return whole[:len(whole) - len(plain)]
 
 
 def build(folder: str) -> List[str]:
     """Write the trial archives into folder and return their paths."""
     plain = plain_archive()
-    header = imprint_header(plain, folder)
+    header = metacrud_header(plain, folder)
     paths = []
     for suffix, compress in FORMS.items():
         path = os.path.join(folder, "trial" + suffix)
@@ -339,7 +339,7 @@ def build(folder: str) -> List[str]:
 
 
 def controls(folder: str) -> List[str]:
-    """Write the trial files without imprint's header, in each form, into
+    """Write the trial files without metacrud's header, in each form, into
     folder and return their paths."""
     plain = plain_archive()
     paths = []

@@ -13,8 +13,8 @@
 # limitations under the License.
 
 $ErrorActionPreference = 'SilentlyContinue'
-[Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree('Software\Classes\*\shell\imprint', $false)
-$dir = Join-Path $env:LOCALAPPDATA 'imprint'
+[Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree('Software\Classes\*\shell\metacrud', $false)
+$dir = Join-Path $env:LOCALAPPDATA 'metacrud'
 Remove-Item -Recurse -Force $dir
 $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
 if ($userPath) {

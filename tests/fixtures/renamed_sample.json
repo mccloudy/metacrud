@@ -1,0 +1,33 @@
+{
+  "station": "A7",
+  "place": "café ☃",
+  "readings": [1.2, 1.4],
+  "nested": {"imprint": "not ours"},
+  "imprint": {
+    "@context": {
+      "@vocab": "urn:imprint:local/",
+      "ex": "http://example.org/ns#",
+      "dc": "http://purl.org/dc/elements/1.1/",
+      "qudt": "http://qudt.org/schema/qudt/",
+      "unit": "http://qudt.org/vocab/unit/",
+      "csvw": "http://www.w3.org/ns/csvw#"
+    },
+    "@id": "",
+    "dc:title": "Harbor survey",
+    "project": "reef",
+    "ex:station": "K7",
+    "csvw:tableSchema": {
+      "csvw:column": {
+        "@list": [
+          {
+            "csvw:name": "air_temp",
+            "qudt:hasUnit": {
+              "@id": "unit:DEG_C"
+            },
+            "ex:probe": "P2"
+          }
+        ]
+      }
+    }
+  }
+}
