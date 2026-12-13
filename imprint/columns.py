@@ -19,7 +19,13 @@ about a column is stored as ordinary entries scoped to it, such as
 `column[air_temp].qudt:hasUnit = unit:DEG_C`.  This module reads the header
 row, gathers those entries into one description per column, and sets the
 keys of a column: the usual fields by short names, any other key by its full
-name.  The usual fields are the four of COLUMN_FIELDS unless the
+name.
+
+A workbook (.xlsx, .ods) has a table on each sheet, whose header row is the
+sheet's first row with content.  A column of a sheet is a part of that
+sheet: `sheet[Summary].column[depth].qudt:hasUnit = unit:M`.  The functions
+here take the sheet's name for such a column, and None for a column of a
+file that is one table.  The usual fields are the four of COLUMN_FIELDS unless the
 configuration adds to them or takes some away (column_fields).
 
 Nothing here refuses an unfamiliar column, unit or quantity kind: it is
@@ -37,12 +43,14 @@ from typing import Dict, List, Mapping, Optional, Sequence, Tuple
 from .config import Config, load_config
 from .handlers.text import CsvHandler
 from .keys import closest_name, describe_key, value_note
-from .model import Entry, ImprintError, Metadata, normalize_key
+from .model import Entry, ImprintError, Metadata, Scope, normalize_key, scope_in, scope_within
 from .registry import handler_for
 from .values import term_prefix
 
 # The kind of part a column is, as written in a key: column[NAME].
 COLUMN_SCOPE = "column"
+# The kind of part a sheet of a workbook is: sheet[NAME].
+SHEET_SCOPE = "sheet"
 
 # How much of a file is read to find its header row.
 _HEADER_LIMIT = 1024 * 1024
@@ -188,41 +196,130 @@ def _added_field(name: str, key: str, config: Config) -> ColumnField:
 
 
 def is_table(path: str) -> bool:
-    """Whether the file is a table whose columns can be described (CSV or TSV)."""
+    """Whether the file holds tables whose columns can be described: a CSV
+    or TSV file, or a workbook."""
     try:
-        return isinstance(handler_for(path), CsvHandler)
+        sheets, header = _table_file(path)
     except ImprintError:
         return False
+    return header is not None or bool(sheets)
 
 
-def column_names(path: str) -> List[str]:
-    """The column headings of a CSV or TSV file, in order, each listed once.
+def workbook_sheets(path: str) -> Optional[List[Tuple[str, List[str]]]]:
+    """The sheets of a workbook in order, each as its name and the headings
+    of its columns; None for a file that is not a workbook.  Raises
+    ImprintError if the file cannot be read."""
+    return _table_file(path)[0]
 
-    The header row is the first row below the metadata block.  A file with no
-    rows gives an empty list.  Raises ImprintError for a file that is not a
-    CSV or TSV table.  The file is only read.
+
+def sheet_names(path: str) -> List[str]:
+    """The names of a workbook's sheets, in order; [] for a file that is
+    not a workbook.  Raises ImprintError if the file cannot be read."""
+    return [name for name, _ in workbook_sheets(path) or []]
+
+
+def column_names(path: str, sheet: Optional[str] = None) -> List[str]:
+    """The column headings of a table, in order, each listed once.
+
+    For a CSV or TSV file the header row is the first row below the metadata
+    block.  For a workbook it is the first row with content of the sheet
+    named, or of its only sheet when none is named.  A table with no rows
+    gives an empty list.  Raises ImprintError for a file that holds no
+    table, a sheet named for a file that is not a workbook, a sheet the
+    workbook does not have, and no sheet named for a workbook with several.
+    The file is only read.
     """
+    return table_header(path, sheet)[1]
+
+
+def table_header(path: str, sheet: Optional[str] = None) -> Tuple[Optional[str], List[str]]:
+    """The table of a file that is meant and its column headings: the name
+    of the sheet (None for a CSV or TSV file), then the headings as
+    column_names gives them.  Raises ImprintError as column_names does."""
+    sheets, header = _table_file(path)
+    if sheets is not None:
+        try:
+            name = chosen_sheet([each for each, _ in sheets], sheet)
+        except ImprintError as exc:
+            raise ImprintError("%s: %s" % (path, exc))
+        return name, dict(sheets)[name]
+    if header is None:
+        raise ImprintError(
+            "%s is not a table (.csv, .tsv, .tab, .xlsx, .ods); for other files use: "
+            "imprint set FILE \"column[NAME].KEY=VALUE\"" % path)
+    if sheet is not None:
+        raise ImprintError("%s: not a workbook" % path)
+    return None, header
+
+
+def chosen_sheet(names: Sequence[str], sheet: Optional[str]) -> str:
+    """The sheet of a workbook that is meant: the one named, or its only
+    sheet when none is.  Raises ImprintError when that settles nothing."""
+    listed = "sheets: %s" % ", ".join(names) if names else "no sheets"
+    if sheet is None:
+        if len(names) == 1:
+            return names[0]
+        raise ImprintError("no sheet named (%s)" % listed)
+    if sheet not in names:
+        close = closest_name(sheet, list(names))
+        raise ImprintError("no sheet %s%s" % (sheet, "; did you mean %s?" % close if close
+                                              else " (%s)" % listed))
+    return sheet
+
+
+def _table_file(path: str) -> Tuple[Optional[List[Tuple[str, List[str]]]], Optional[List[str]]]:
+    """What a file holds of tables: the sheets of a workbook with their
+    headings, else None; and the headings of a CSV or TSV file, else None."""
     try:
         with open(path, "rb") as handle:
             data = handle.read()
     except OSError as exc:
         raise ImprintError("cannot read %s: %s" % (path, exc.strerror or exc))
     handler = handler_for(path, data)
-    if not isinstance(handler, CsvHandler):
-        raise ImprintError(
-            "%s is not a CSV or TSV table (.csv, .tsv, .tab); for other files use: "
-            "imprint set FILE \"column[NAME].KEY=VALUE\"" % path)
-    return _headings(handler.table_head(data, _HEADER_LIMIT), _delimiter(path), path)
+    if isinstance(handler, CsvHandler):
+        return None, _headings(handler.table_head(data, _HEADER_LIMIT), _delimiter(path), path)
+    try:
+        return handler.sheets(data), None
+    except ImprintError as exc:
+        raise ImprintError("%s: %s" % (path, exc))
+
+
+def column_scope(name: str, sheet: Optional[str] = None) -> tuple:
+    """The scope of a column: of the file's one table, or of a sheet of a workbook."""
+    return scope_in(sheet_scope(sheet), COLUMN_SCOPE, name)
+
+
+def sheet_scope(sheet: Optional[str]) -> Scope:
+    """The scope of a sheet, or None for no sheet."""
+    return None if sheet is None else (SHEET_SCOPE, sheet)
+
+
+def sheet_of(scope: Scope) -> Optional[str]:
+    """The sheet whose column a scope is, or None for any other scope."""
+    outer = scope_within(scope)
+    if scope is None or scope[0] != COLUMN_SCOPE or outer is None:
+        return None
+    return outer[1] if outer[0] == SHEET_SCOPE and scope_within(outer) is None else None
+
+
+def described_sheets(md: Metadata) -> List[str]:
+    """The sheets the metadata describes a column of, in the order first met."""
+    names = [sheet_of(entry.scope) for entry in md.entries]
+    return list(dict.fromkeys(name for name in names if name is not None))
 
 
 def describe_columns(md: Metadata, header: Sequence[str],
-                     usual: Sequence[ColumnField] = COLUMN_FIELDS) -> List[ColumnDescription]:
+                     usual: Sequence[ColumnField] = COLUMN_FIELDS,
+                     sheet: Optional[str] = None) -> List[ColumnDescription]:
     """One description per column: those of the header row in order, then any
     described column that the header row does not have.
 
-    `usual` are the usual fields, as column_fields gives them."""
+    `usual` are the usual fields, as column_fields gives them, and `sheet`
+    the sheet of a workbook whose columns are meant."""
+    within = sheet_scope(sheet)
     described = {scope[1]: entries for scope, entries in md.by_scope()
-                 if scope is not None and scope[0] == COLUMN_SCOPE}
+                 if scope is not None and scope[0] == COLUMN_SCOPE
+                 and scope_within(scope) == within}
     names = list(header) + [name for name in described if name not in header]
     return [_description(name, name in header, described.get(name, []), tuple(usual))
             for name in names]
@@ -231,7 +328,8 @@ def describe_columns(md: Metadata, header: Sequence[str],
 def set_column_fields(md: Metadata, name: str, fields: Mapping[str, str],
                       header: Optional[Sequence[str]] = None,
                       usual: Sequence[ColumnField] = COLUMN_FIELDS,
-                      config: Optional[Config] = None) -> List[str]:
+                      config: Optional[Config] = None,
+                      sheet: Optional[str] = None) -> List[str]:
     """Set keys of one column; an empty value removes the key.
 
     `fields` maps names to values.  A name is a short name of a usual field
@@ -241,11 +339,12 @@ def set_column_fields(md: Metadata, name: str, fields: Mapping[str, str],
     and, when `header` is given, a column the header row does not have.
     Everything is stored as typed all the same.  Raises ImprintError for a
     name that is neither, before changing anything.  `config` is the
-    configuration whose vocabularies the values are checked against.
+    configuration whose vocabularies the values are checked against, and
+    `sheet` the sheet of a workbook whose column is meant.
     """
     config = config or load_config()
     chosen = [(_field(field_name, usual), value) for field_name, value in fields.items()]
-    scope = (COLUMN_SCOPE, name)
+    scope = column_scope(name, sheet)
     notes = []
     absent = column_note(name, header) if header is not None else None
     if absent:
@@ -262,15 +361,16 @@ def set_column_fields(md: Metadata, name: str, fields: Mapping[str, str],
 
 def column_notes(md: Metadata, header: Sequence[str],
                  usual: Sequence[ColumnField] = COLUMN_FIELDS,
-                 config: Optional[Config] = None) -> List[str]:
-    """The notes for the columns of a file as they stand, each said once.
+                 config: Optional[Config] = None,
+                 sheet: Optional[str] = None) -> List[str]:
+    """The notes for the columns of a table as they stand, each said once.
 
     A described column the header row does not have, and a unit or quantity
     kind that does not exist.  An empty list means nothing looks like a slip.
     """
     config = config or load_config()
     notes: List[str] = []
-    for column in describe_columns(md, header, usual):
+    for column in describe_columns(md, header, usual, sheet):
         absent = column_note(column.name, header)
         if absent:
             notes.append(absent)

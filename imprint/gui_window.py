@@ -609,6 +609,12 @@ class App(tk.Tk):
         self.short_button = ttk.Checkbutton(self.view_bar, text="Short names",
                                             variable=self.short, command=self._short_changed)
         self.short_button.pack(side="right")
+        # For a workbook: the sheet whose columns the column views show.
+        self.sheet = tk.StringVar()
+        self.sheet_label = ttk.Label(self.view_bar, text="Sheet:")
+        self.sheet_box = ttk.Combobox(self.view_bar, textvariable=self.sheet, state="readonly",
+                                      width=24)
+        self.sheet_box.bind("<<ComboboxSelected>>", lambda e: self.show_sheet())
         self.view_bar.pack(fill="x", padx=8)
         self.body = ttk.Frame(self)
         self.body.pack(fill="both", expand=True, padx=8, pady=4)
@@ -646,6 +652,22 @@ class App(tk.Tk):
         self.shown_view = self.view.get()
         self.views[self.shown_view].pack(fill="both", expand=True)
         self._refresh()
+
+    def show_sheet(self) -> None:
+        """Show the columns of the sheet chosen in the view bar, keeping what
+        was typed about the last one."""
+        self._commit_view()
+        self._apply(self.editor.choose_sheet, self.sheet.get())
+
+    def _refresh_sheets(self) -> None:
+        """Offer the sheets of an open workbook; for any other file the chooser is not shown."""
+        names = self.editor.sheet_names()
+        self.sheet_box.configure(values=names)
+        self.sheet.set(self.editor.sheet or "")
+        for widget in (self.sheet_box, self.sheet_label):
+            widget.pack_forget()
+            if names:
+                widget.pack(side="right", padx=(0, 8))
 
     def _commit_view(self) -> None:
         """Apply text typed in a column view that has not been applied yet."""
@@ -832,6 +854,7 @@ class App(tk.Tk):
         for name, button in self.view_buttons.items():
             button.state(["!disabled"] if name in offered else ["disabled"])
         self.short_button.state(["!disabled"] if self.editor.tabular else ["disabled"])
+        self._refresh_sheets()
         if self.shown_view in COLUMN_VIEWS:
             self.views[self.shown_view].refresh()
         for button in self.row_buttons:

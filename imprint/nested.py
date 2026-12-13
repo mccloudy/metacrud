@@ -23,6 +23,13 @@ the part is a description of its own, reached from the file's:
     another part  imprint:part -> one description for each part, with
                   imprint:partType and imprint:partName
 
+A part of a part (`sheet[Summary].column[depth]`) is described inside the
+description of the part it is in.  A sheet with columns is a table of CSV on
+the Web's group of tables: csvw:table -> one description for each sheet,
+named by rdfs:label, its columns under its own csvw:tableSchema.  Only the
+Turtle export nests that deep; the forms stored in a file keep such an entry
+as a line (see nests).
+
 This module is that mapping, both ways, for every form that can nest:
 Turtle, XMP, JSON-LD.  It also says which values are links to terms and not
 text.
@@ -32,15 +39,21 @@ from __future__ import annotations
 import re
 from typing import Dict, Iterable, List, Mapping, Optional, Tuple
 
-from .model import Entry, FM_NS, FM_PREFIX, KNOWN_PREFIXES, Scope
+from .model import Entry, FM_NS, FM_PREFIX, KNOWN_PREFIXES, Scope, scope_within
 
 COLUMN = "column"
+SHEET = "sheet"
 
 CSVW_PREFIX = "csvw"
 CSVW_NS = KNOWN_PREFIXES[CSVW_PREFIX]
 TABLE_SCHEMA = "%s:tableSchema" % CSVW_PREFIX
 COLUMNS = "%s:column" % CSVW_PREFIX
 COLUMN_NAME = "%s:name" % CSVW_PREFIX
+TABLES = "%s:table" % CSVW_PREFIX
+
+RDFS_PREFIX = "rdfs"
+RDFS_NS = KNOWN_PREFIXES[RDFS_PREFIX]
+TABLE_NAME = "%s:label" % RDFS_PREFIX
 
 PART_NS = FM_NS
 PARTS = "%s:part" % FM_PREFIX
@@ -57,18 +70,27 @@ class Part:
     """One named part of a file and what is said about it: each key with
     its values, in the order they were given."""
 
-    def __init__(self, scope: Tuple[str, str]) -> None:
+    def __init__(self, scope: tuple) -> None:
         self.scope = scope
         self.fields: Dict[str, List[str]] = {}
+        # The parts described inside this one, in the order first met.
+        self.inner: List["Part"] = []
 
     @property
     def is_column(self) -> bool:
         return self.scope[0] == COLUMN
 
+    @property
+    def is_table(self) -> bool:
+        """Whether this is a sheet whose columns are described."""
+        return self.scope[0] == SHEET and any(part.is_column for part in self.inner)
+
     def labels(self) -> List[Tuple[str, str]]:
         """The keys and values that say which part this is."""
         if self.is_column:
             return [(COLUMN_NAME, self.scope[1])]
+        if self.is_table:
+            return [(TABLE_NAME, self.scope[1])]
         return [(PART_TYPE, self.scope[0]), (PART_NAME, self.scope[1])]
 
     def add(self, key: str, value: str) -> None:
@@ -87,15 +109,17 @@ def label_keys(scope: Scope) -> Tuple[str, ...]:
 
 
 def nests(entry: Entry) -> bool:
-    """Whether an entry can be a statement in its part's description.  One
-    whose key is a key that names the part cannot: it would be taken for
-    the name."""
-    return entry.scope is not None and entry.key not in label_keys(entry.scope)
+    """Whether an entry can be a statement in its part's description, in a
+    form stored in a file.  One whose key is a key that names the part
+    cannot: it would be taken for the name.  Nor can one about a part of a
+    part: the stored forms describe the parts of the file and go no deeper."""
+    return (entry.scope is not None and scope_within(entry.scope) is None
+            and entry.key not in label_keys(entry.scope))
 
 
 def parts_of(entries: Iterable[Entry]) -> List[Part]:
     """The parts the scoped entries are about, in the order first met."""
-    parts: Dict[Tuple[str, str], Part] = {}
+    parts: Dict[tuple, Part] = {}
     for entry in entries:
         if entry.scope is None:
             continue
@@ -103,6 +127,27 @@ def parts_of(entries: Iterable[Entry]) -> List[Part]:
             parts[entry.scope] = Part(entry.scope)
         parts[entry.scope].add(entry.key, entry.value)
     return list(parts.values())
+
+
+def part_tree(entries: Iterable[Entry]) -> List[Part]:
+    """The parts of the file itself that the scoped entries are about, in
+    the order first met, each holding the parts inside it."""
+    parts: Dict[tuple, Part] = {}
+    top: List[Part] = []
+    for entry in entries:
+        if entry.scope is not None:
+            _placed(entry.scope, parts, top).add(entry.key, entry.value)
+    return top
+
+
+def _placed(scope: tuple, parts: Dict[tuple, Part], top: List[Part]) -> Part:
+    """The part of a scope, made and put inside the part it is in when new."""
+    if scope not in parts:
+        parts[scope] = Part(scope)
+        outer = scope_within(scope)
+        siblings = top if outer is None else _placed(outer, parts, top).inner
+        siblings.append(parts[scope])
+    return parts[scope]
 
 
 def part_from(fields: Mapping[str, List[str]], column: bool) -> Optional[Part]:

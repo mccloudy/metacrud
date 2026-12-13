@@ -17,7 +17,9 @@
 Metadata is a list of entries plus a table of prefix declarations.  An entry is
 (scope, key, value):
 
-    scope  None for "the file itself", or (type, name) such as ("column", "air_temp")
+    scope  None for "the file itself", or (type, name) such as ("column", "air_temp");
+           a part of a part has the part it is in as a third member:
+           ("column", "depth", ("sheet", "Summary"))
     key    a prefixed name such as "dc:title" or "qudt:hasUnit"
     value  a string
 
@@ -26,6 +28,7 @@ entry, used on the command line and in the text-file block, is
 
     dc:title = Station 12 weather observations
     column[air_temp].qudt:hasUnit = unit:DEG_C
+    sheet[Summary].column[depth].qudt:hasUnit = unit:M
 """
 from __future__ import annotations
 
@@ -34,7 +37,8 @@ import re
 from dataclasses import dataclass
 from typing import Iterable, List, Mapping, Optional, Sequence, Tuple, Dict
 
-Scope = Optional[Tuple[str, str]]
+# (type, name), or (type, name, the scope of the part it is in).
+Scope = Optional[tuple]
 
 
 class ImprintError(Exception):
@@ -134,7 +138,7 @@ def split_values(key: str, value: str, separator: str) -> List[str]:
 _NCNAME = r"[A-Za-z_][A-Za-z0-9_.\-]*"
 _KEY_RE = re.compile(r"^(?:(%s):)?(%s)$" % (_NCNAME, _NCNAME))
 _SCOPED_RE = re.compile(
-    r"^(?P<stype>[A-Za-z_][A-Za-z0-9_\-]*)\[(?P<sname>(?:[^\]\\]|\\.)*)\]\.(?P<rest>.*)$",
+    r"(?P<stype>[A-Za-z_][A-Za-z0-9_\-]*)\[(?P<sname>(?:[^\]\\]|\\.)*)\]\.(?P<rest>.*)$",
     re.S,
 )
 
@@ -189,14 +193,40 @@ def normalize_key(key: str) -> str:
     return key
 
 
+def scope_in(outer: Scope, kind: str, name: str) -> tuple:
+    """The scope of a part: ('column', 'depth'), or with the part it is in,
+    ('column', 'depth', ('sheet', 'Summary'))."""
+    return (kind, name) if outer is None else (kind, name, outer)
+
+
+def scope_within(scope: Scope) -> Scope:
+    """The scope of the part that a part is in: ('sheet', 'Summary') for a
+    column of that sheet, None for a part of the file itself."""
+    return scope[2] if scope is not None and len(scope) > 2 else None
+
+
+def _scope_and_rest(text: str) -> Tuple[Scope, int]:
+    """The scope a key as typed begins with, outermost part first, and where
+    the rest of the key starts."""
+    scope: Scope = None
+    start = 0
+    while True:
+        m = _SCOPED_RE.match(text, start)
+        if not m:
+            return scope, start
+        scope = scope_in(scope, m.group("stype"), _unesc_scope(m.group("sname")))
+        start = m.start("rest")
+
+
 def parse_key(text: str) -> Tuple[Scope, str]:
-    """Parse 'column[air_temp].qudt:hasUnit' -> (('column','air_temp'), 'qudt:hasUnit')."""
+    """Parse 'column[air_temp].qudt:hasUnit' -> (('column','air_temp'), 'qudt:hasUnit').
+
+    A part of a part is written outermost first:
+    'sheet[Summary].column[depth].qudt:hasUnit' ->
+    (('column', 'depth', ('sheet', 'Summary')), 'qudt:hasUnit')."""
     text = text.strip()
-    m = _SCOPED_RE.match(text)
-    if m:
-        scope = (m.group("stype"), _unesc_scope(m.group("sname")))
-        return scope, normalize_key(m.group("rest"))
-    return None, normalize_key(text)
+    scope, start = _scope_and_rest(text)
+    return scope, normalize_key(text[start:])
 
 
 def split_scope(text: str) -> Tuple[str, str]:
@@ -205,15 +235,16 @@ def split_scope(text: str) -> Tuple[str, str]:
     'column[air_temp].dc:de' gives ('column[air_temp].', 'dc:de'); a key with
     no scope gives ('', text).  Nothing is checked or normalized.
     """
-    m = _SCOPED_RE.match(text)
-    if not m:
-        return "", text
-    return text[:m.start("rest")], m.group("rest")
+    _, start = _scope_and_rest(text)
+    return text[:start], text[start:]
 
 
-def format_scope(scope: Tuple[str, str]) -> str:
-    """A part of a file as written in a key: ('column','air_temp') -> 'column[air_temp]'."""
-    return "%s[%s]" % (scope[0], _esc_scope(scope[1]))
+def format_scope(scope: tuple) -> str:
+    """A part of a file as written in a key: ('column','air_temp') -> 'column[air_temp]',
+    and a part of a part outermost first: 'sheet[Summary].column[depth]'."""
+    own = "%s[%s]" % (scope[0], _esc_scope(scope[1]))
+    outer = scope_within(scope)
+    return own if outer is None else "%s.%s" % (format_scope(outer), own)
 
 
 def format_key(scope: Scope, key: str) -> str:
@@ -247,10 +278,7 @@ def format_line(entry: Entry) -> str:
 
 def parse_line(line: str) -> Tuple[str, str]:
     """Split a 'key = value' line on the first '=' outside a [scope].  Returns raw (key, value)."""
-    m = _SCOPED_RE.match(line)
-    offset = 0
-    if m:
-        offset = m.start("rest")
+    _, offset = _scope_and_rest(line)
     eq = line.find("=", offset)
     if eq < 0:
         raise ImprintError("not a key = value line: %r" % line)

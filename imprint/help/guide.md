@@ -366,8 +366,16 @@ sheet[Summary].dc:description = Totals by month
 column's heading exactly as it appears in the file. Put quotes round the whole
 `key=value` on the command line, so the brackets reach imprint untouched.
 
-For the columns of a CSV or TSV table there is a shorter way, `imprint
-column`, which writes these keys for you. The next section uses it.
+A part may itself have parts. A workbook has sheets and each sheet has
+columns, so a column of a sheet is written with the sheet first:
+
+```text
+sheet[Summary].column[depth].qudt:hasUnit = unit:M
+```
+
+For the columns of a CSV or TSV table, and of the sheets of a workbook,
+there is a shorter way, `imprint column`, which writes these keys for you.
+The next section uses it.
 
 ## 7. A data table with units, start to finish
 
@@ -542,6 +550,45 @@ of saying "every number in this column is in this unit". That is this tool's
 shortcut, written out on export as a property of the column's description. It
 is enough to tell a reader or a program how to interpret the column; it is not
 QUDT's full description of each measurement.
+
+### The sheets of a workbook
+
+A workbook (`.xlsx`, `.ods`) has a table on each sheet. `imprint column`
+and `imprint columns` work on it as they do on a CSV file, with `--sheet`
+to say which sheet is meant:
+
+```text
+imprint column survey.xlsx depth unit=M desc="Below datum" --sheet Summary
+imprint columns survey.xlsx
+```
+
+```text
+sheet[Summary]
+Column  Unit    Kind  Type  Description
+site
+depth   unit:M              Below datum
+
+sheet[Readings]
+Column  Unit  Kind  Type  Description
+time
+depth
+```
+
+A workbook with one sheet needs no `--sheet`. With several sheets and none
+named, `imprint column` stops and lists them; `imprint columns` shows them
+all, or the one named. The header row of a sheet is its first row that has
+anything in it. What is stored is the key of the last section,
+`sheet[Summary].column[depth].qudt:hasUnit`, in the workbook's own
+properties; the cells are never changed. `imprint check` compares each
+sheet's described columns with its header row, and says when a sheet named
+in a key is not in the workbook.
+
+In the window the column views have a "Sheet" box beside "Short names" that
+chooses the sheet whose columns are shown.
+
+On export a sheet whose columns are described is a table of CSV on the Web's
+group of tables: `csvw:table`, named by `rdfs:label`, with its columns in
+its own `csvw:tableSchema`.
 
 ## 8. Templates: the fields every file should have
 
@@ -1200,7 +1247,9 @@ reads any XMP structure and an RDF tool as statements. Columns are in
 `csvw:tableSchema`, the term CSV on the Web has for them, and other parts in
 `imprint:part`. A value that names a term, or is a web address, is a link
 by its full address, on a part and on the file itself, so an RDF tool is
-given the unit and not the letters `unit:M`.
+given the unit and not the letters `unit:M`. A key about a part of a part,
+such as a column of a sheet, stays a line in `imprint:scoped` in this form
+too; `imprint export` writes it out in full.
 
 Plain is the default because it can be read by eye and holds nothing other
 XMP software has not met: lists of text. Choose RDF when RDF tools read the
@@ -1388,6 +1437,7 @@ imprint delete FILE KEY ...               remove keys
 imprint clear  FILE                       remove everything
 imprint column FILE NAME [FIELD=VALUE ...]   describe a column of a table
 imprint columns FILE                      the columns of a table
+                                          (both: --sheet NAME for a workbook)
 imprint prefix FILE [NAME=ADDRESS ...]    list or declare prefixes
 imprint apply  FILE [--template NAME]     write a template's suggested values
 imprint check  FILE ... [--strict]        report what looks like a slip

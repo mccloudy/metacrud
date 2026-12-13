@@ -146,4 +146,6 @@ Most formats fit one of three cases:
 - **The format has its own name and value store.** Map it to and from
   `Metadata` directly, as `ooxml.py` and `odf.py` do, using the same prefix
   declarations and scoped-key names as the text form. What ZIP packages
-  share is in `zippackage.py`.
+  share is in `zippackage.py`. `sheets.py` reads the sheet names and
+  header rows of a workbook (`.xlsx`, `.ods`) for `Handler.sheets`; it never
+  writes.

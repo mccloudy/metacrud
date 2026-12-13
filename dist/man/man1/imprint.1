@@ -14,9 +14,9 @@ imprint \- embed metadata inside files that survives transfer
 .br
 \fBimprint clear\fR [\-\-backup] [\-\-force] [\-\-compact] [\-\-no\-compact] [\-\-json\-form FORM] [\-\-xmp\-form FORM] FILE
 .br
-\fBimprint column\fR [\-\-backup] [\-\-force] [\-\-compact] [\-\-no\-compact] [\-\-json\-form FORM] [\-\-xmp\-form FORM] FILE NAME [FIELD=VALUE ...]
+\fBimprint column\fR [\-\-backup] [\-\-force] [\-\-compact] [\-\-no\-compact] [\-\-json\-form FORM] [\-\-xmp\-form FORM] [\-\-sheet NAME] FILE NAME [FIELD=VALUE ...]
 .br
-\fBimprint columns\fR [\-\-json] FILE
+\fBimprint columns\fR [\-\-json] [\-\-sheet NAME] FILE
 .br
 \fBimprint prefix\fR [\-\-backup] [\-\-force] [\-\-compact] [\-\-no\-compact] [\-\-json\-form FORM] [\-\-xmp\-form FORM] [\-\-remove NAME] FILE [NAME=IRI ...]
 .br
@@ -188,8 +188,8 @@ Write the metadata of a JSON file or notebook as json\-ld or plain, converting w
 .TP
 \fB\-\-xmp\-form FORM\fR
 Write metadata kept as XMP (pictures, PDF, sound, video) as plain or rdf, converting what is there.
-.SS "imprint column [\-\-backup] [\-\-force] [\-\-compact] [\-\-no\-compact] [\-\-json\-form FORM] [\-\-xmp\-form FORM] FILE NAME [FIELD=VALUE ...]"
-Describe one column of a CSV or TSV table.
+.SS "imprint column [\-\-backup] [\-\-force] [\-\-compact] [\-\-no\-compact] [\-\-json\-form FORM] [\-\-xmp\-form FORM] [\-\-sheet NAME] FILE NAME [FIELD=VALUE ...]"
+Describe one column of a table or of a workbook's sheet.
 .PP
 .TP
 \fB\-\-backup\fR
@@ -209,12 +209,18 @@ Write the metadata of a JSON file or notebook as json\-ld or plain, converting w
 .TP
 \fB\-\-xmp\-form FORM\fR
 Write metadata kept as XMP (pictures, PDF, sound, video) as plain or rdf, converting what is there.
-.SS "imprint columns [\-\-json] FILE"
-List the columns of a CSV or TSV table and their descriptions.
+.TP
+\fB\-\-sheet NAME\fR
+The sheet of a workbook; not needed when it has one sheet.
+.SS "imprint columns [\-\-json] [\-\-sheet NAME] FILE"
+List the columns of a table or workbook and their descriptions.
 .PP
 .TP
 \fB\-\-json\fR
 Output JSON.
+.TP
+\fB\-\-sheet NAME\fR
+The sheet of a workbook; not needed when it has one sheet.
 .SS "imprint prefix [\-\-backup] [\-\-force] [\-\-compact] [\-\-no\-compact] [\-\-json\-form FORM] [\-\-xmp\-form FORM] [\-\-remove NAME] FILE [NAME=IRI ...]"
 List or declare namespace prefixes.
 .PP

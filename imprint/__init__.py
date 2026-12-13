@@ -40,7 +40,7 @@ from .completion import completion_script
 from .values import ValueChoice, matching_values, unit_fits_kind, value_choices
 from .columns import (COLUMN_FIELDS, ColumnDescription, ColumnField, ColumnProperty,
                       column_fields, column_names, column_note, column_notes, describe_columns,
-                      is_table, set_column_fields)
+                      is_table, set_column_fields, sheet_names)
 from .checks import Finding, check, find_problems
 
 __version__ = "1.2.0"
@@ -61,7 +61,7 @@ __all__ = [
     "column_names",
     "column_note",
     "column_notes",
-    "describe_columns", "is_table", "set_column_fields",
+    "describe_columns", "is_table", "set_column_fields", "sheet_names",
     "Finding", "check", "find_problems",
     "__version__",
 ]

@@ -37,6 +37,7 @@ from typing import Dict, List, Optional, Set, Tuple
 
 from ..model import Metadata, Entry, ImprintError
 from ..registry import Handler, register
+from .sheets import Sheet, xlsx_sheets
 from .zippackage import (exact_in_xml, insert_before_close, named_properties, rewritten,
                          take_property)
 
@@ -288,6 +289,9 @@ class OoxmlHandler(Handler):
         md.prefixes.update(prefixes)
         md.opaque = [p.get("name", "") for p in foreign]
         return md
+
+    def sheets(self, data: bytes) -> Optional[List[Sheet]]:
+        return xlsx_sheets(_Package(data).zip)
 
     def write_bytes(self, data: bytes, md: Metadata) -> bytes:
         pkg = _Package(data)
