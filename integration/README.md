@@ -18,7 +18,7 @@ sh integration/linux/uninstall.sh
 |---|---|
 | Application | `~/.local/share/imprint/imprint.pyz` |
 | Command | `~/.local/bin/imprint` |
-| Manual pages | `~/.local/share/man/man1/imprint.1`, `~/.local/share/man/man7/imprint-guide.7`, `~/.local/share/man/man7/imprint-examples.7` |
+| Manual pages | `~/.local/share/man/man1/imprint.1`, `~/.local/share/man/man7/imprint-guide.7`, `~/.local/share/man/man7/imprint-examples.7`, `~/.local/share/man/man7/imprint-licenses.7` |
 | bash completion | `~/.local/share/bash-completion/completions/imprint` |
 | zsh completion | `~/.local/share/zsh/site-functions/_imprint` |
 | Example configuration, template and vocabulary | `~/.config/imprint/examples/` (not in use where it lies; left alone if already there, and by the uninstaller) |
@@ -31,7 +31,8 @@ Ubuntu, `python3-tkinter` on Fedora). If `~/.local/bin` is not on your `PATH`,
 the installer says so. Restart the file manager if the entry does not appear.
 
 `man imprint` describes every command and option, `man imprint-guide` is the
-guide and `man imprint-examples` the worked examples; they hold the same text
+guide, `man imprint-examples` the worked examples and `man imprint-licenses`
+the licenses of the bundled vocabularies; they hold the same text
 as `imprint help`. `~/.local/share/man` is the per-user counterpart of
 `/usr/share/man`, and `man` searches it by itself once `~/.local/bin` is on
 your `PATH`. Until then, `man -M ~/.local/share/man imprint` reads the page.

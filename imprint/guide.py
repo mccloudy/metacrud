@@ -42,6 +42,7 @@ import textwrap
 from typing import List, Tuple
 
 from .model import ImprintError
+from .vocabulary import Vocabulary, bundled_vocabularies
 
 _EXAMPLE_FOLDER = "example/"
 # The files of the example set, as paths inside imprint/example/.
@@ -51,6 +52,16 @@ EXAMPLE_FILES: Tuple[str, ...] = (
     "vocabularies/weather/vocabulary.conf",
     "vocabularies/weather/weather.ttl",
 )
+
+# Stands for the one help document that is not a file: it is made from the
+# bundled vocabularies, so their notices are written in one place only.
+_LICENSES = "licenses.md"
+_LICENSES_OPENING = """\
+# Licenses of the bundled vocabularies
+
+The vocabularies that come with imprint are each under a license of their
+own. This is what each license asks to be said, vocabulary by vocabulary.
+"""
 
 # Topic name, one-line description, file inside the package.
 HELP_TOPICS: Tuple[Tuple[str, str, str], ...] = (
@@ -62,6 +73,7 @@ HELP_TOPICS: Tuple[Tuple[str, str, str], ...] = (
      _EXAMPLE_FOLDER + "imprint.conf"),
     ("vocabulary", "an example vocabulary.conf, every setting explained",
      _EXAMPLE_FOLDER + "vocabularies/weather/vocabulary.conf"),
+    ("licenses", "the licenses and notices of the bundled vocabularies", _LICENSES),
 )
 
 
@@ -79,12 +91,39 @@ def help_text(topic: str, markdown: bool = False) -> str:
     """
     for name, _, filename in HELP_TOPICS:
         if name == topic:
-            text = _read(filename)
+            text = license_notices() if filename == _LICENSES else _read(filename)
             if markdown or not filename.endswith(".md"):
                 return text
             return plain_text(text)
     raise ImprintError("no help topic %r (topics: %s)"
                        % (topic, ", ".join(name for name, _, _ in HELP_TOPICS)))
+
+
+def license_notices() -> str:
+    """The licenses and notices of the bundled vocabularies, as a Markdown document.
+
+    Each notice is the vocabulary's own attribution, word for word, broken
+    into lines for a terminal.
+    """
+    lines = _LICENSES_OPENING.splitlines()
+    for vocabulary in bundled_vocabularies():
+        lines.extend(_license_section(vocabulary))
+    return "\n".join(lines) + "\n"
+
+
+def _license_section(vocabulary: Vocabulary) -> List[str]:
+    paragraphs = [
+        "Version %s, from %s" % (vocabulary.version, vocabulary.source),
+        "License: %s (%s)" % (vocabulary.license, vocabulary.license_url)]
+    paragraphs.extend("License of the %s: %s (%s)" % (part.covers, part.license, part.license_url)
+                      for part in vocabulary.other_licenses)
+    paragraphs.extend(vocabulary.attribution.split("\n\n"))
+    lines = ["", "## %s (`%s`)" % (vocabulary.title, vocabulary.prefix)]
+    for paragraph in paragraphs:
+        lines.append("")
+        lines.extend(textwrap.wrap(paragraph, _WIDTH, break_long_words=False,
+                                   break_on_hyphens=False))
+    return lines
 
 
 def example_files() -> List[Tuple[str, str]]:

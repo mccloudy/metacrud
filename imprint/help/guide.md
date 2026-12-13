@@ -11,11 +11,12 @@ The same text is available without a network connection:
 imprint help syntax      this guide
 imprint help examples    complete worked examples
 imprint help template    a starter template to save and edit
+imprint help licenses    the licenses and notices of the bundled vocabularies
 ```
 
 In a terminal these print plain text. Add `--markdown` to get the Markdown
 this page is written in. In the window, the Help button (or F1) shows the
-same three texts.
+same texts.
 
 Contents:
 
@@ -99,7 +100,8 @@ dc:creator  Creator: An entity primarily responsible for making the resource.
 
 `imprint terms` on its own lists the vocabularies that come with imprint,
 `imprint terms dc` lists every term of one, and a word after the name keeps
-only the terms that have it in their name or label.
+only the terms that have it in their name or label. The licenses the
+vocabularies are under, and their notices, are in `imprint help licenses`.
 
 ### Help while you type
 

@@ -640,14 +640,6 @@ def _print_vocabularies(vocabularies: List[Vocabulary], stream) -> None:
         print("%-13s %-46s %-11s %5d terms  %s"
               % (vocabulary.prefix, vocabulary.title, vocabulary.version,
                  len(vocabulary.terms), _license_names(vocabulary)), file=stream)
-    # Vocabularies from one publisher share a notice; show each notice once.
-    notices = []
-    for vocabulary in vocabularies:
-        if vocabulary.attribution and vocabulary.attribution not in notices:
-            notices.append(vocabulary.attribution)
-    for notice in notices:
-        print("", file=stream)
-        print(notice, file=stream)
 
 
 def _print_local_terms(vocabulary: Vocabulary, stream) -> None:
@@ -672,15 +664,6 @@ def _print_terms(vocabulary: Vocabulary, stream) -> None:
     if vocabulary.path:
         _print_local_terms(vocabulary, stream)
         return
-    print("%s (%s: = %s)" % (vocabulary.title, vocabulary.prefix, vocabulary.namespace),
-          file=stream)
-    print("Version %s, from %s" % (vocabulary.version, vocabulary.source), file=stream)
-    print("License: %s (%s)" % (vocabulary.license, vocabulary.license_url), file=stream)
-    for part in vocabulary.other_licenses:
-        print("License of the %s: %s (%s)" % (part.covers, part.license, part.license_url),
-              file=stream)
-    print(vocabulary.attribution, file=stream)
-    print("", file=stream)
     _print_term_lines(vocabulary.terms, stream)
 
 

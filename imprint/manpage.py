@@ -12,7 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Manual pages for Linux: imprint(1), imprint-guide(7) and imprint-examples(7).
+"""Manual pages for Linux: imprint(1), imprint-guide(7), imprint-examples(7) and
+imprint-licenses(7).
 
 The pages are generated, never written by hand, so they cannot fall behind:
 
@@ -21,6 +22,8 @@ The pages are generated, never written by hand, so they cannot fall behind:
                           exit status and a few examples
     imprint-guide.7       the guide, from the Markdown of `imprint help syntax`
     imprint-examples.7    the examples, from that of `imprint help examples`
+    imprint-licenses.7    the bundled vocabularies' licenses and notices, from
+                          that of `imprint help licenses`
 
 `python build.py` writes them to dist/man/, and the Linux installer copies
 them to where `man` looks.  The pages use only the basic man macros (.TH, .SH,
@@ -43,6 +46,8 @@ GUIDE_PAGES: Tuple[Tuple[str, str, str], ...] = (
                                   "scopes and templates"),
     ("imprint-examples.7", "examples", "worked examples for imprint, as commands with "
                                        "their output"),
+    ("imprint-licenses.7", "licenses", "the licenses and notices of the vocabularies "
+                                       "bundled with imprint"),
 )
 
 DESCRIPTION = """\
@@ -108,10 +113,10 @@ FILES = """\
 """
 
 SEE_ALSO = """\
-**imprint-guide**(7), **imprint-examples**(7)
+**imprint-guide**(7), **imprint-examples**(7), **imprint-licenses**(7)
 
-`imprint help` prints the same guide and examples in the terminal, and
-`imprint help template` a starter template to save and edit.
+`imprint help` prints the same guide, examples and licenses in the terminal,
+and `imprint help template` a starter template to save and edit.
 """
 
 _HEADING = re.compile(r"^(#{1,3}) (.*)$")

@@ -9197,18 +9197,15 @@ class VocabularyTests(Base):
             with self.subTest(prefix=prefix):
                 self.assertEqual(imprint.load_vocabulary(prefix).other_licenses,
                                  [ucum] if prefix == "unit" else [])
-        how_to_read_it = 'running "imprint terms --ucum-license".)\n'
         code, out, _ = self.run_cli("terms")
         line = [l for l in out.splitlines() if l.startswith("unit ")][0]
         self.assertTrue(line.endswith("terms  CC BY 4.0; UCUM codes: UCUM License 1.1"), line)
-        self.assertTrue(out.endswith(how_to_read_it))
-        code, out, _ = self.run_cli("terms", "unit")
-        self.assertIn("License: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)\n"
-                      "License of the UCUM codes: UCUM License 1.1 "
+        code, out, _ = self.run_cli("help", "licenses")
+        self.assertIn("License: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)\n\n"
+                      "License of the UCUM codes: UCUM License 1.1\n"
                       "(https://unitsofmeasure.org/license)\n", out)
-        self.assertIn(how_to_read_it, out)
-        code, out, _ = self.run_cli("terms", "quantitykind")
-        self.assertNotIn("UCUM", out)
+        self.assertIn('running "imprint terms --ucum-license".)\n', out)
+        self.assertEqual(out.count("UCUM License, Version 1.1"), 1)
         code, out, _ = self.run_cli("terms", "unit", "--json")
         self.assertEqual(json.loads(out)["other_licenses"], [
             {"covers": "UCUM codes", "license": "UCUM License 1.1",
@@ -9216,6 +9213,34 @@ class VocabularyTests(Base):
         code, out, _ = self.run_cli("terms", "--json")
         self.assertEqual([v["other_licenses"] for v in json.loads(out)["vocabularies"]
                           if v["prefix"] != "unit"], [[], [], [], [], []])
+
+    def test_license_topic_holds_every_notice_word_for_word(self):
+        plain = " ".join(imprint.help_text("licenses").split())
+        source = " ".join(imprint.help_text("licenses", markdown=True).split())
+        for prefix in ("csvw", "dc", "dcmitype", "dcterms", "quantitykind", "unit"):
+            vocabulary = imprint.load_vocabulary(prefix)
+            with self.subTest(prefix=prefix):
+                for text in (vocabulary.title, vocabulary.version, vocabulary.source,
+                             vocabulary.license, vocabulary.license_url,
+                             " ".join(vocabulary.attribution.split())):
+                    self.assertIn(text, plain)
+                    self.assertIn(text, source)
+        for line in imprint.help_text("licenses").splitlines():
+            if " " in line:
+                self.assertLessEqual(len(line), 78, line)
+
+    def test_license_topic_is_of_the_bundled_vocabularies_whatever_is_configured(self):
+        folder = os.path.join(self.dir, "vocabularies", "dc")
+        os.makedirs(folder)
+        with open(os.path.join(folder, "dc.vocabulary"), "w", encoding="utf-8") as handle:
+            handle.write("title\n")
+        conf = os.path.join(self.dir, "imprint.conf")
+        with open(conf, "w", encoding="utf-8") as handle:
+            handle.write("[vocabularies]\nlibrary = %s\n" % os.path.join(self.dir, "vocabularies"))
+        before = imprint.help_text("licenses")
+        with mock.patch.dict(os.environ, {"IMPRINT_CONFIG": conf}):
+            self.assertEqual(imprint.help_text("licenses"), before)
+        self.assertIn("Copyright © 2011 DCMI", " ".join(before.split()))
 
     def test_full_ucum_license_is_bundled(self):
         text = imprint.ucum_license_text()
@@ -9255,7 +9280,8 @@ class VocabularyTests(Base):
                 self.assertIn(vocabulary.version, line)
                 self.assertIn("%d terms" % len(vocabulary.terms), line)
                 self.assertIn(vocabulary.license, line)
-                self.assertEqual(out.count(vocabulary.attribution), 1)
+        # One line for each and nothing else: the notices are a help topic.
+        self.assertEqual(len(out.splitlines()), len(imprint.vocabulary_names()))
         code, out, _ = self.run_cli("terms", "--json")
         doc = json.loads(out)
         self.assertEqual([v["prefix"] for v in doc["vocabularies"]], imprint.vocabulary_names())
@@ -9267,10 +9293,8 @@ class VocabularyTests(Base):
                 vocabulary = imprint.load_vocabulary(prefix)
                 code, out, err = self.run_cli("terms", prefix)
                 self.assertEqual((code, err), (0, ""))
-                for text in (vocabulary.source, vocabulary.version, vocabulary.license_url,
-                             vocabulary.attribution):
-                    self.assertIn(text, out)
-                listed = [l.split(" ")[0] for l in out.splitlines() if l.startswith(prefix + ":")]
+                # The terms and nothing else.
+                listed = [l.split(" ")[0] for l in out.splitlines()]
                 self.assertEqual(listed, [term.key() for term in vocabulary.terms])
         code, out, _ = self.run_cli("terms", "dc")
         self.assertIn("dc:title        Title: A name given to the resource.\n", out)
@@ -10288,14 +10312,15 @@ class GuideTests(Base):
         for topic, _ in imprint.help_topics():
             named = set(re.findall(r"\b(?:%s):[A-Za-z][A-Za-z0-9_-]*" % bundled,
                                    imprint.help_text(topic)))
-            self.assertTrue(named, topic)
+            # The licenses are about whole vocabularies and name no term.
+            self.assertEqual(bool(named), topic != "licenses", topic)
             for key in sorted(named - self.SHOWN_AS_NOT_TERMS):
                 with self.subTest(topic=topic, key=key):
                     self.assertIsNotNone(imprint.find_term(key))
 
     def test_help_topics_and_text(self):
         self.assertEqual([name for name, _ in imprint.help_topics()],
-                         ["syntax", "examples", "template", "config", "vocabulary"])
+                         ["syntax", "examples", "template", "config", "vocabulary", "licenses"])
         for name, description in imprint.help_topics():
             with self.subTest(topic=name):
                 self.assertTrue(description)
@@ -10309,7 +10334,8 @@ class GuideTests(Base):
                          imprint.help_text("template", markdown=True))
         with self.assertRaises(ImprintError) as caught:
             imprint.help_text("nosuch")
-        self.assertIn("syntax, examples, template, config, vocabulary", str(caught.exception))
+        self.assertIn("syntax, examples, template, config, vocabulary, licenses",
+                      str(caught.exception))
 
     def test_help_is_plain_text_unless_markdown_is_asked_for(self):
         for topic in self.DOCUMENTS:
@@ -10400,7 +10426,7 @@ BASH_WORD_BREAKS = " \t\n\"'><=;|&(:"
 class ManualPageTests(Base):
     """The manual pages for Linux: generated from the parser and the help documents."""
 
-    PAGES = ("imprint.1", "imprint-guide.7", "imprint-examples.7")
+    PAGES = ("imprint.1", "imprint-guide.7", "imprint-examples.7", "imprint-licenses.7")
 
     def pages(self):
         return manpage.manual_pages(build_parser())
@@ -10417,7 +10443,9 @@ class ManualPageTests(Base):
                 ("imprint-guide.7", "the imprint guide: keys, prefixes, vocabularies, scopes "
                                     "and templates"),
                 ("imprint-examples.7", "worked examples for imprint, as commands with their "
-                                       "output")]:
+                                       "output"),
+                ("imprint-licenses.7", "the licenses and notices of the vocabularies bundled "
+                                       "with imprint")]:
             with self.subTest(filename=filename):
                 name, section = filename.rsplit(".", 1)
                 lines = pages[filename].splitlines()
@@ -10487,7 +10515,8 @@ class ManualPageTests(Base):
 
     def test_guide_pages_hold_the_text_of_the_help(self):
         pages = self.pages()
-        for filename, topic in (("imprint-guide.7", "syntax"), ("imprint-examples.7", "examples")):
+        for filename, topic in (("imprint-guide.7", "syntax"), ("imprint-examples.7", "examples"),
+                                ("imprint-licenses.7", "licenses")):
             source = imprint.help_text(topic, markdown=True)
             page = pages[filename]
             in_code = False
@@ -10535,7 +10564,7 @@ class ManualPageTests(Base):
             ".TP", "a", "B: b", ".br", "C: c", ".PP",
             '.SH "SEE ALSO"',
             "\\fBimprint\\fR(1), \\fBimprint\\-guide\\fR(7), "
-            "\\fBimprint\\-examples\\fR(7)"])
+            "\\fBimprint\\-examples\\fR(7), \\fBimprint\\-licenses\\fR(7)"])
 
     def test_build_writes_the_pages_and_the_built_ones_are_current(self):
         written = build.build_manual(os.path.join(self.dir, "man"))
@@ -10593,7 +10622,8 @@ class ManualPageTests(Base):
                 built = os.path.join(ROOT, "dist", "man", os.path.relpath(path, manual))
                 self.assertEqual(rb(path), rb(built))
         if shutil.which("man"):
-            found = subprocess.run(["man", "-w", "imprint", "imprint-guide", "imprint-examples"],
+            found = subprocess.run(["man", "-w", "imprint", "imprint-guide", "imprint-examples",
+                                    "imprint-licenses"],
                                    env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             self.assertEqual(found.stdout.decode("utf-8").splitlines(), installed, found.stderr)
         result = subprocess.run(["sh", os.path.join(linux, "uninstall.sh")], env=env,
@@ -10913,7 +10943,7 @@ class KeyTests(Base):
              ["column[pressure].dc:description"]),
             ("imprint get %s column[pressure].dc:d" % path, BASH_WORD_BREAKS, ["description"]),
             ("imprint help ", BASH_WORD_BREAKS,
-             ["syntax", "examples", "template", "config", "vocabulary"]),
+             ["syntax", "examples", "template", "config", "vocabulary", "licenses"]),
             ("imprint se", BASH_WORD_BREAKS, ["set"]),
         ]:
             with self.subTest(line=line, breaks=breaks):

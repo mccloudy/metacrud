@@ -214,6 +214,15 @@ def load_vocabulary(prefix: str, config: Optional[Config] = None) -> Vocabulary:
         return Vocabulary(_with_roles(local_document(local[name])))
     if name not in _BUNDLED:
         raise ImprintError(_no_vocabulary(name, list(local)))
+    return _bundled(name)
+
+
+def bundled_vocabularies() -> List[Vocabulary]:
+    """The vocabularies that come with imprint, in name order, whatever is configured."""
+    return [_bundled(name) for name in _BUNDLED]
+
+
+def _bundled(name: str) -> Vocabulary:
     document = json.loads(_bundled_text("%s.json" % name, "vocabulary " + name))
     return Vocabulary(_with_roles(document))
 
