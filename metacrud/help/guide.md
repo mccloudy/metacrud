@@ -588,8 +588,8 @@ properties; the cells are never changed. `metacrud check` compares each
 sheet's described columns with its header row, and says when a sheet named
 in a key is not in the workbook.
 
-In the window the column views have a "Sheet" box beside "Short names" that
-chooses the sheet whose columns are shown.
+In the window a workbook has a "Sheet" box, in a row of its own under the
+View bar, that chooses the sheet whose columns the column views show.
 
 As RDF, on export and in the RDF forms a file can store, a sheet is a table
 of CSV on the Web's group of tables: `csvw:table`, with its columns in its

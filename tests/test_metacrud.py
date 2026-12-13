@@ -9761,7 +9761,9 @@ class WorkbookColumnTests(Base):
         editor.load(self.copy("sample.docx"))
         self.assertEqual((editor.tabular, editor.sheet_names()), (False, []))
 
-    def test_window_has_a_chooser_for_the_sheet(self):
+    def workbook_window(self, view):
+        """The window on the sheets sample in a column view; skips without Tkinter
+        or a display."""
         try:
             from metacrud import gui_window
             import tkinter
@@ -9770,12 +9772,16 @@ class WorkbookColumnTests(Base):
         path = self.copy("sample_sheets.xlsx")
         self.run_cli("column", path, "depth", "unit=FT", "--sheet", "Readings")
         try:
-            app = gui_window.App(path, gui.StepTimer(False), load_template(), view="outline")
+            app = gui_window.App(path, gui.StepTimer(False), load_template(), view=view)
         except tkinter.TclError as exc:
             self.skipTest("no display: %s" % exc)
         self.addCleanup(app.destroy)
         app.update_idletasks()
-        self.assertTrue(app.sheet_box.winfo_manager())
+        return app
+
+    def test_window_has_a_chooser_for_the_sheet(self):
+        app = self.workbook_window("outline")
+        self.assertTrue(app.sheet_bar.winfo_manager())
         self.assertEqual(list(app.sheet_box.cget("values")), ["Summary", "Readings", "Empty"])
         self.assertEqual(app.sheet.get(), "Summary")
         self.assertEqual([column.name for column in app.editor.columns()],
@@ -9787,8 +9793,58 @@ class WorkbookColumnTests(Base):
         self.assertEqual(len(app.outline.tree.get_children()), 3)
         app.load(self.copy("sample.csv"))
         app.update_idletasks()
-        self.assertFalse(app.sheet_box.winfo_manager())
-        self.assertFalse(app.sheet_label.winfo_manager())
+        self.assertFalse(app.sheet_bar.winfo_manager())
+
+    def test_the_chooser_is_a_row_of_its_own_with_its_label(self):
+        app = self.workbook_window("outline")
+        # Under the view bar and above the views, whatever the window's width.
+        rows = [widget for widget in app.pack_slaves()
+                if widget in (app.view_bar, app.sheet_bar, app.body)]
+        self.assertEqual(rows, [app.view_bar, app.sheet_bar, app.body])
+        self.assertEqual(app.sheet_bar.pack_slaves(), [app.sheet_label, app.sheet_box])
+        self.assertEqual(app.sheet_label.cget("text"), "Sheet:")
+        # Showing the window again, as every change does, keeps the row where it is.
+        app.show_sheet()
+        app.update_idletasks()
+        rows = [widget for widget in app.pack_slaves()
+                if widget in (app.view_bar, app.sheet_bar, app.body)]
+        self.assertEqual(rows, [app.view_bar, app.sheet_bar, app.body])
+
+    def test_choosing_a_sheet_changes_it_in_both_column_views(self):
+        for view in ("outline", "form"):
+            with self.subTest(view=view):
+                app = self.workbook_window(view)
+                self.assertEqual(app.shown_view, view)
+                for sheet, columns in [("Readings", ["time", "depth", "2024"]),
+                                       ("Empty", []),
+                                       ("Summary", ["site", "depth", "temp ]"])]:
+                    # As the box does when a name is picked in it.
+                    app.sheet.set(sheet)
+                    app.show_sheet()
+                    app.update_idletasks()
+                    self.assertEqual(app.editor.sheet, sheet)
+                    self.assertEqual(app.sheet.get(), sheet)
+                    self.assertEqual([column.name for column in app.editor.columns()], columns)
+                    shown = app.views[view].tree.get_children()
+                    self.assertEqual(len(shown), len(columns))
+
+    def test_text_typed_in_the_form_is_kept_for_the_sheet_it_was_typed_on(self):
+        app = self.workbook_window("form")
+        form = app.views["form"]
+        self.assertEqual(form.selected_column(), "site")
+        typed = [box for box in form.boxes if box.key == "dc:description"][0]
+        typed.text.set("Where the reading was taken")
+        app.sheet.set("Readings")
+        app.show_sheet()
+        app.update_idletasks()
+        self.assertEqual(app.editor.sheet, "Readings")
+        self.assertEqual(form.selected_column(), "time")
+        self.assertEqual(
+            app.editor.md.get("dc:description", ("column", "site", ("sheet", "Summary"))),
+            ["Where the reading was taken"])
+        self.assertEqual(
+            app.editor.md.get("dc:description", ("column", "time", ("sheet", "Readings"))),
+            [])
 
 
 class ConfigTests(Base):

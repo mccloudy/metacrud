@@ -612,13 +612,17 @@ class App(tk.Tk):
         self.short_button = ttk.Checkbutton(self.view_bar, text="Short names",
                                             variable=self.short, command=self._short_changed)
         self.short_button.pack(side="right")
-        # For a workbook: the sheet whose columns the column views show.
-        self.sheet = tk.StringVar()
-        self.sheet_label = ttk.Label(self.view_bar, text="Sheet:")
-        self.sheet_box = ttk.Combobox(self.view_bar, textvariable=self.sheet, state="readonly",
-                                      width=24)
-        self.sheet_box.bind("<<ComboboxSelected>>", lambda e: self.show_sheet())
         self.view_bar.pack(fill="x", padx=8)
+        # For a workbook: the sheet whose columns the column views show, in a
+        # row of its own so that its label has room at any width.
+        self.sheet = tk.StringVar()
+        self.sheet_bar = ttk.Frame(self)
+        self.sheet_label = ttk.Label(self.sheet_bar, text="Sheet:")
+        self.sheet_label.pack(side="left")
+        self.sheet_box = ttk.Combobox(self.sheet_bar, textvariable=self.sheet, state="readonly",
+                                      width=24)
+        self.sheet_box.pack(side="left", padx=(8, 0))
+        self.sheet_box.bind("<<ComboboxSelected>>", lambda e: self.show_sheet())
         self.body = ttk.Frame(self)
         self.body.pack(fill="both", expand=True, padx=8, pady=4)
         self.outline = ColumnOutline(self.body, self.editor, self.short)
@@ -657,20 +661,23 @@ class App(tk.Tk):
         self._refresh()
 
     def show_sheet(self) -> None:
-        """Show the columns of the sheet chosen in the view bar, keeping what
+        """Show the columns of the sheet chosen in the Sheet box, keeping what
         was typed about the last one."""
+        # Applying what was typed shows the window again, which sets the
+        # box back to the sheet still shown: so the choice is read first.
+        chosen = self.sheet.get()
         self._commit_view()
-        self._apply(self.editor.choose_sheet, self.sheet.get())
+        self._apply(self.editor.choose_sheet, chosen)
 
     def _refresh_sheets(self) -> None:
-        """Offer the sheets of an open workbook; for any other file the chooser is not shown."""
+        """Offer the sheets of an open workbook, in a row under the view bar;
+        for any other file the row is not shown."""
         names = self.editor.sheet_names()
         self.sheet_box.configure(values=names)
         self.sheet.set(self.editor.sheet or "")
-        for widget in (self.sheet_box, self.sheet_label):
-            widget.pack_forget()
-            if names:
-                widget.pack(side="right", padx=(0, 8))
+        self.sheet_bar.pack_forget()
+        if names:
+            self.sheet_bar.pack(fill="x", padx=8, pady=(4, 0), after=self.view_bar)
 
     def _commit_view(self) -> None:
         """Apply text typed in a column view that has not been applied yet."""
