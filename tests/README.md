@@ -151,7 +151,16 @@ The full run also has a trial job for compressed tar archives (GitHub issue
 98), which imprint does not handle yet: `tools/try_compressed_tar.py` builds a
 `.tar.gz`, `.tar.bz2` and `.tar.xz` with imprint's header as a compressed
 member of its own in front of the original stream, and has each system's tar
-programs and 7-Zip list and extract them.
+programs and 7-Zip list and extract them. On Linux it also tries readers that
+may stop after the first compressed member: p7zip 16.02, and small programs
+using Apache Commons Compress (Java), Rust's `tar`, `flate2`, `bzip2` and `xz2`
+crates, node-tar, Go's standard library and .NET's `System.Formats.Tar`. That
+step may fail without failing the run, since which of them fail is what it is
+there to find out. To run the trial alone:
+
+```
+gh workflow run full.yml --ref BRANCH -f trial-only=true
+```
 
 The window tests do not ask the display whether a widget is drawn, where a row
 is on screen or which box has the keyboard: a display may answer late or not
