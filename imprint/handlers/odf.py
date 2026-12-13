@@ -43,6 +43,7 @@ from typing import Dict, List, Optional, Tuple
 
 from ..model import Metadata, Entry, ImprintError
 from ..registry import Handler, register
+from .sheets import Sheet, ods_sheets
 from .zippackage import (exact_in_xml, insert_before_close, named_properties, rewritten,
                          take_property)
 
@@ -126,8 +127,11 @@ class _Document:
         names = self.zip.namelist()
         if MIMETYPE_PATH not in names or MANIFEST_PATH not in names:
             raise ImprintError("not an OpenDocument file (missing mimetype or manifest)")
-        if not self.zip.read(MIMETYPE_PATH).startswith(MIMETYPE_PREFIX):
+        mimetype = self.zip.read(MIMETYPE_PATH)
+        if not mimetype.startswith(MIMETYPE_PREFIX):
             raise ImprintError("not an OpenDocument file (unexpected mimetype)")
+        # A spreadsheet or a spreadsheet template.
+        self.is_spreadsheet = mimetype[len(MIMETYPE_PREFIX):].startswith(b"spreadsheet")
         self.manifest = self.zip.read(MANIFEST_PATH)
         if _encrypted(self.manifest):
             raise ImprintError("OpenDocument file is encrypted")
@@ -242,6 +246,10 @@ class OdfHandler(Handler):
         md.prefixes.update(prefixes)
         md.opaque = [element.get(_NAME, "") for element in foreign]
         return md
+
+    def sheets(self, data: bytes) -> Optional[List[Sheet]]:
+        document = _Document(data)
+        return ods_sheets(document.zip) if document.is_spreadsheet else None
 
     def write_bytes(self, data: bytes, md: Metadata) -> bytes:
         document = _Document(data)

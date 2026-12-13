@@ -30,12 +30,13 @@ stored, and a finding only says that one of them looks like a slip.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Sequence
+from typing import Dict, List, Optional, Sequence, Tuple
 
-from .columns import COLUMN_SCOPE, column_names, describe_columns, is_table
+from .columns import (column_names, column_scope, describe_columns, described_sheets, is_table,
+                      sheet_scope, workbook_sheets)
 from .config import Config, load_config
 from .keys import closest_name, suggest_key
-from .model import Entry, Metadata, Scope, format_key, format_scope
+from .model import Entry, Metadata, Scope, format_key, format_scope, scope_within
 from .registry import handler_for, read
 from .template import Template, load_templates
 from .xmp import misfits
@@ -76,10 +77,11 @@ class Finding:
     def is_about(self, entry: Entry) -> bool:
         """Whether the finding is about this stored entry.
 
-        One about a column as a whole is about every entry of the column.
+        One about a column as a whole is about every entry of the column,
+        and one about a sheet about every entry of the sheet and its columns.
         """
         if not self.key:
-            return self.scope == entry.scope
+            return self.scope in (entry.scope, scope_within(entry.scope))
         if (self.scope, self.key) != (entry.scope, entry.key):
             return False
         return not self.value or self.value == entry.value
@@ -100,21 +102,25 @@ def check(path: str, templates: Sequence[str] = (), include_default: bool = True
     template = None
     if include_default or templates:
         template = load_templates(templates, config, include_default)
-    header = column_names(path) if is_table(path) else None
-    return find_problems(md, template, header, config, handler_for(path).form_kind)
+    sheets = workbook_sheets(path)
+    header = column_names(path) if sheets is None and is_table(path) else None
+    return find_problems(md, template, header, config, handler_for(path).form_kind, sheets)
 
 
 def find_problems(md: Metadata, template: Optional[Template] = None,
                   header: Optional[Sequence[str]] = None,
                   config: Optional[Config] = None,
-                  form_kind: str = "") -> List[Finding]:
+                  form_kind: str = "",
+                  sheets: Optional[Sequence[Tuple[str, Sequence[str]]]] = None
+                  ) -> List[Finding]:
     """What looks like a slip in some metadata; an empty list when nothing does.
 
-    `template` gives the fields that are expected to be set, and `header` the
-    column headings of a table; without one or the other, that is not
-    checked.  `config` is the configuration whose vocabularies are used;
-    without it the current folder's is read.  `form_kind` is "xmp" for
-    metadata kept as XMP, whose values are held to what XMP allows.
+    `template` gives the fields that are expected to be set, `header` the
+    column headings of a table, and `sheets` the sheets of a workbook, each
+    as its name and its column headings; what is not given is not checked.
+    `config` is the configuration whose vocabularies are used; without it
+    the current folder's is read.  `form_kind` is "xmp" for metadata kept
+    as XMP, whose values are held to what XMP allows.
     """
     config = config or load_config()
     findings = _unknown_keys(md, config)
@@ -124,6 +130,8 @@ def find_problems(md: Metadata, template: Optional[Template] = None,
         findings.extend(_xmp_misfits(md))
     if header is not None:
         findings.extend(_columns_not_in_header(md, header))
+    if sheets is not None:
+        findings.extend(_sheet_slips(md, sheets))
     if template is not None:
         findings.extend(_absent_fields(md, template))
     return findings
@@ -207,15 +215,30 @@ def _xmp_misfits(md: Metadata) -> List[Finding]:
             for misfit in misfits(md)]
 
 
-def _columns_not_in_header(md: Metadata, header: Sequence[str]) -> List[Finding]:
+def _columns_not_in_header(md: Metadata, header: Sequence[str],
+                           sheet: Optional[str] = None) -> List[Finding]:
     """An error for each described column the header row does not have."""
     findings = []
-    for column in describe_columns(md, header):
+    for column in describe_columns(md, header, sheet=sheet):
         if column.in_header:
             continue
         message = _with_hint("not a column in the header",
                              closest_name(column.name, list(header)))
-        findings.append(Finding(ERROR, (COLUMN_SCOPE, column.name), "", message))
+        findings.append(Finding(ERROR, column_scope(column.name, sheet), "", message))
+    return findings
+
+
+def _sheet_slips(md: Metadata, sheets: Sequence[Tuple[str, Sequence[str]]]) -> List[Finding]:
+    """An error for each sheet with a described column that the workbook
+    does not have, and for each described column its sheet does not have."""
+    names = [name for name, _ in sheets]
+    findings = []
+    for name in described_sheets(md):
+        if name not in names:
+            message = _with_hint("not a sheet in the workbook", closest_name(name, names))
+            findings.append(Finding(ERROR, sheet_scope(name), "", message))
+    for name, header in sheets:
+        findings.extend(_columns_not_in_header(md, header, name))
     return findings
 
 

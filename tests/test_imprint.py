@@ -80,6 +80,7 @@ from imprint.handlers import heif as heif_mod    # noqa: E402
 from imprint.handlers import epub as epub_mod    # noqa: E402
 from imprint.handlers import vorbiscomment      # noqa: E402
 from imprint.model import KNOWN_PREFIXES         # noqa: E402
+from imprint import model                         # noqa: E402
 from imprint import completion, keys, manpage     # noqa: E402
 from imprint import rdfterms, values              # noqa: E402
 from imprint.jsonld import read_jsonld            # noqa: E402
@@ -7687,13 +7688,13 @@ class ColumnTests(Base):
                 self.assertEqual(sha(path), before)
 
     def test_only_tables_have_columns(self):
-        for name in ("sample.txt", "sample.png", "sample.py", "sample.docx"):
+        for name in ("sample.txt", "sample.png", "sample.py", "sample.docx", "sample.odt"):
             with self.subTest(file=name):
                 path = self.copy(name)
                 self.assertFalse(imprint.is_table(path))
                 with self.assertRaises(ImprintError) as caught:
                     imprint.column_names(path)
-                self.assertIn("not a CSV or TSV table", str(caught.exception))
+                self.assertIn("is not a table", str(caught.exception))
                 self.assertIn("imprint set", str(caught.exception))
         missing = os.path.join(self.dir, "missing.csv")
         self.assertFalse(imprint.is_table(missing))
@@ -7891,8 +7892,8 @@ class ColumnTests(Base):
             (["column", path, "air_temp", "unit=DEG_C", "unit=K"], "unit is given twice"),
             (["column", path, "air_temp", "unit"], "expected KEY=VALUE"),
             (["column", path, "", "unit=K"], "the column name is empty"),
-            (["column", text, "air_temp", "unit=K"], "is not a CSV or TSV table"),
-            (["columns", text], "is not a CSV or TSV table"),
+            (["column", text, "air_temp", "unit=K"], "is not a table"),
+            (["columns", text], "is not a table"),
         ]:
             with self.subTest(argv=argv[2:]):
                 before = [sha(path), sha(text)]
@@ -8034,6 +8035,402 @@ class ColumnTests(Base):
             "dc:title                       Station 12\n"
             "column[air_temp].qudt:hasUnit  unit:DEG_C\n\nNot set (template dublin-core):\n"))
         self.assertEqual(grouped.split("Not set")[1], flat.split("Not set")[1])
+
+
+class WorkbookColumnTests(Base):
+    """Columns of the sheets of a workbook: a part of a part."""
+
+    WORKBOOKS = ("sample_sheets.xlsx", "sample_sheets.ods")
+    SHEETS = [("Summary", ["site", "depth", "temp ]"]),
+              ("Readings", ["time", "depth", "2024"]),
+              ("Empty", [])]
+    DEPTH = ("column", "depth", ("sheet", "Summary"))
+    MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    RELS = "http://schemas.openxmlformats.org/package/2006/relationships"
+    WORKBOOK_PARTS = [
+        ("[Content_Types].xml",
+         "<Types xmlns='http://schemas.openxmlformats.org/package/2006/content-types'/>"),
+        ("_rels/.rels",
+         "<Relationships xmlns='%s'><Relationship Id='rId1' Type='http://schemas."
+         "openxmlformats.org/officeDocument/2006/relationships/officeDocument' "
+         "Target='xl/workbook.xml'/></Relationships>" % RELS),
+        ("xl/workbook.xml",
+         "<workbook xmlns='%s' "
+         "xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>"
+         "<sheets><sheet name='Inline' sheetId='1' r:id='rId1'/>"
+         "<sheet name='Chart' sheetId='2' r:id='rId2'/>"
+         "<sheet name='Rich' sheetId='3' r:id='rId3'/></sheets></workbook>" % MAIN),
+        ("xl/_rels/workbook.xml.rels",
+         "<Relationships xmlns='%s'>"
+         "<Relationship Id='rId1' Type='http://x/worksheet' Target='worksheets/one.xml'/>"
+         "<Relationship Id='rId2' Type='http://x/chartsheet' Target='chartsheets/c.xml'/>"
+         "<Relationship Id='rId3' Type='http://x/worksheet' Target='/xl/worksheets/two.xml'/>"
+         "<Relationship Id='rId4' Type='http://x/sharedStrings' Target='sharedStrings.xml'/>"
+         "</Relationships>" % RELS),
+        ("xl/worksheets/one.xml",
+         "<worksheet xmlns='%s'>"
+         "<sheetData><row r='1'><c r='A1'/></row><row r='3'>"
+         "<c r='A3' t='inlineStr'><is><t>name</t></is></c>"
+         "<c r='B3' t='str'><f>1+1</f><v>made</v></c><c r='C3'><v>7</v></c>"
+         "<c r='D3' t='b'><v>1</v></c></row>"
+         "<row r='4'><c r='A4' t='inlineStr'><is><t>not a heading</t></is></c></row>"
+         "</sheetData></worksheet>" % MAIN),
+        ("xl/chartsheets/c.xml", "<chartsheet xmlns='%s'/>" % MAIN),
+        ("xl/worksheets/two.xml",
+         "<worksheet xmlns='%s'>"
+         "<sheetData><row r='1'><c r='A1' t='s'><v>2</v></c><c r='B1' t='s'><v>0</v></c>"
+         "<c r='C1' t='s'><v>9</v></c></row></sheetData></worksheet>" % MAIN),
+        ("xl/sharedStrings.xml",
+         "<sst xmlns='%s'>"
+         "<si><t>plain</t></si><si><t>unused</t></si>"
+         "<si><r><t>ri</t></r><r><rPr/><t>ch</t></r><rPh><t>reading</t></rPh></si>"
+         "<si><t>after</t></si></sst>" % MAIN),
+    ]
+
+    def package(self, name, parts):
+        """A ZIP package holding these parts, as a file."""
+        path = os.path.join(self.dir, name)
+        with zipfile.ZipFile(path, "w") as package:
+            for part, text in parts:
+                package.writestr(part, text)
+        return path
+
+    def refused(self, call, message):
+        with self.assertRaises(ImprintError) as caught:
+            call()
+        self.assertEqual(str(caught.exception), message)
+
+    def test_a_part_of_a_part_is_written_outermost_first(self):
+        text = "sheet[Summary].column[depth].qudt:hasUnit"
+        self.assertEqual(parse_key(text), (self.DEPTH, "qudt:hasUnit"))
+        self.assertEqual(format_key(self.DEPTH, "qudt:hasUnit"), text)
+        self.assertEqual(imprint.format_scope(self.DEPTH), "sheet[Summary].column[depth]")
+        awkward = ("column", "a ] b", ("sheet", "Q1.final [x]"))
+        self.assertEqual(parse_key(format_key(awkward, "dc:title")), (awkward, "dc:title"))
+        deep = ("field", "f", ("dataset", "d", ("group", "g")))
+        self.assertEqual(format_key(deep, "local:k"), "group[g].dataset[d].field[f].local:k")
+        self.assertEqual(parse_key("group[g].dataset[d].field[f].k"), (deep, "local:k"))
+        self.assertEqual(model.scope_within(self.DEPTH), ("sheet", "Summary"))
+        self.assertIsNone(model.scope_within(("sheet", "Summary")))
+        self.assertIsNone(model.scope_within(None))
+        self.assertEqual(model.split_scope(text[:-4]),
+                         ("sheet[Summary].column[depth].", "qudt:has"))
+        # A value that looks like a part is still a value.
+        self.assertEqual(model.parse_line("sheet[a].column[b].dc:title = sheet[c].column[d].x"),
+                         ("sheet[a].column[b].dc:title", "sheet[c].column[d].x"))
+
+    def test_every_format_keeps_a_column_of_a_sheet(self):
+        for name in ALL:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                md = imprint.read(path)
+                md.set("qudt:hasUnit", ["unit:M"], self.DEPTH)
+                md.set("dc:description", ["Depth = below ] datum"], self.DEPTH)
+                md.set("local:reviewed", ["yes"], ("sheet", "Summary"))
+                imprint.write(path, md)
+                back = imprint.read(path)
+                self.assertEqual(back.get("qudt:hasUnit", self.DEPTH), ["unit:M"])
+                self.assertEqual(back.get("dc:description", self.DEPTH),
+                                 ["Depth = below ] datum"])
+                self.assertEqual(back.get("local:reviewed", ("sheet", "Summary")), ["yes"])
+                self.assertEqual(self.run_cli("get", path,
+                                              "sheet[Summary].column[depth].qudt:hasUnit"),
+                                 (0, "unit:M\n", ""))
+
+    def test_forms_stored_as_rdf_keep_a_column_of_a_sheet_as_a_line(self):
+        for name, form in (("sample.png", ["--xmp-form", "rdf"]),
+                           ("sample.json", ["--json-form", "json-ld"])):
+            with self.subTest(file=name):
+                path = self.copy(name)
+                self.assertEqual(self.run_cli(
+                    "set", path, "sheet[Summary].column[depth].qudt:hasUnit=unit:M",
+                    "column[depth].qudt:hasUnit=unit:M", *form), (0, "", ""))
+                self.assertIn(b"sheet[Summary].column[depth].qudt:hasUnit = unit:M", rb(path))
+                self.assertEqual(imprint.read(path).get("qudt:hasUnit", self.DEPTH), ["unit:M"])
+                self.assertEqual(imprint.read(path).get("qudt:hasUnit", ("column", "depth")),
+                                 ["unit:M"])
+
+    def test_export_describes_a_sheet_with_columns_as_a_table(self):
+        md = Metadata()
+        md.set("dc:title", ["Survey"])
+        md.set("qudt:hasUnit", ["unit:M"], self.DEPTH)
+        md.set("dc:description", ["Depth"], self.DEPTH)
+        md.set("qudt:hasUnit", ["unit:DEG_C"], ("column", "temp", ("sheet", "Summary")))
+        md.set("local:reviewed", ["yes"], ("sheet", "Summary"))
+        md.set("local:note", ["no columns"], ("sheet", "Notes"))
+        md.set("local:k", ["v"], ("dataset", "d", ("group", "g")))
+        turtle = export.to_turtle(md)
+        self.assertIn("\n".join([
+            '   csvw:table [ rdfs:label "Summary" ;',
+            '        local:reviewed "yes" ;',
+            '        csvw:tableSchema [ csvw:column (',
+            '            [ csvw:name "depth" ;',
+            '              qudt:hasUnit unit:M ;',
+            '              dc:description "Depth" ]',
+            '            [ csvw:name "temp" ;',
+            '              qudt:hasUnit unit:DEG_C ]',
+            '          ) ] ] ;']), turtle)
+        self.assertIn("\n".join([
+            '   imprint:part [ imprint:partType "sheet" ;',
+            '        imprint:partName "Notes" ;',
+            '        local:note "no columns" ] ,',
+            '      [ imprint:partType "group" ;',
+            '        imprint:partName "g" ;',
+            '        imprint:part [ imprint:partType "dataset" ;',
+            '              imprint:partName "d" ;',
+            '              local:k "v" ] ] .']), turtle)
+        for prefix in ("csvw", "rdfs", "imprint"):
+            self.assertIn("@prefix %s: <%s> ." % (prefix, KNOWN_PREFIXES[prefix]), turtle)
+        document = export.to_document(md)
+        self.assertEqual(document["entries"][1]["scope"], {
+            "type": "column", "name": "depth", "within": {"type": "sheet", "name": "Summary"}})
+        self.assertEqual(document["entries"][4]["scope"], {"type": "sheet", "name": "Summary"})
+
+    @unittest.skipUnless(have("rdflib"), "rdflib is not installed")
+    def test_exported_tables_are_read_by_an_rdf_parser(self):
+        import rdflib
+        from rdflib.collection import Collection
+        md = Metadata()
+        md.set("qudt:hasUnit", ["unit:M"], self.DEPTH)
+        md.set("qudt:hasUnit", ["unit:DEG_C"], ("column", "temp", ("sheet", "Summary")))
+        md.set("qudt:hasUnit", ["unit:FT"], ("column", "depth", ("sheet", "Readings")))
+        graph = rdflib.Graph().parse(data=export.to_turtle(md), format="turtle",
+                                     publicID="file:///book.xlsx")
+        csvw = rdflib.Namespace(KNOWN_PREFIXES["csvw"])
+        qudt = rdflib.Namespace(KNOWN_PREFIXES["qudt"])
+        tables = {str(graph.value(table, rdflib.RDFS.label)): table
+                  for table in graph.objects(rdflib.URIRef("file:///book.xlsx"), csvw.table)}
+        self.assertEqual(sorted(tables), ["Readings", "Summary"])
+        schema = graph.value(tables["Summary"], csvw.tableSchema)
+        columns = list(Collection(graph, graph.value(schema, csvw.column)))
+        self.assertEqual([str(graph.value(column, csvw.name)) for column in columns],
+                         ["depth", "temp"])
+        self.assertEqual(graph.value(columns[0], qudt.hasUnit),
+                         rdflib.URIRef(KNOWN_PREFIXES["unit"] + "M"))
+
+    def test_sheets_and_headings_of_the_fixtures(self):
+        for name in self.WORKBOOKS:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                before = sha(path)
+                self.assertTrue(imprint.is_table(path))
+                self.assertEqual(imprint.sheet_names(path), [each for each, _ in self.SHEETS])
+                for sheet, header in self.SHEETS:
+                    self.assertEqual(imprint.column_names(path, sheet), header)
+                self.assertEqual(sha(path), before)
+                self.refused(lambda: imprint.column_names(path),
+                             "%s: no sheet named (sheets: Summary, Readings, Empty)" % path)
+                self.refused(lambda: imprint.column_names(path, "Sumary"),
+                             "%s: no sheet Sumary; did you mean Summary?" % path)
+                self.refused(lambda: imprint.column_names(path, "zzzzzz"),
+                             "%s: no sheet zzzzzz (sheets: Summary, Readings, Empty)" % path)
+        for name in ("sample.xlsx", "sample.ods"):
+            with self.subTest(file=name):
+                path = self.copy(name)
+                self.assertEqual(imprint.sheet_names(path), ["Sheet"])
+                # With one sheet there is nothing to name.
+                self.assertEqual(imprint.column_names(path), ["a", "b"])
+        for name in ("sample.docx", "sample.odt", "sample.csv", "sample.xls", "sample.png"):
+            with self.subTest(file=name):
+                self.assertEqual(imprint.sheet_names(self.copy(name)), [])
+        table = self.copy("sample.csv")
+        self.refused(lambda: imprint.column_names(table, "Summary"),
+                     "%s: not a workbook" % table)
+
+    def test_cells_of_every_kind_are_headings(self):
+        path = self.package("made.xlsx", self.WORKBOOK_PARTS)
+        self.assertEqual(imprint.sheet_names(path), ["Inline", "Chart", "Rich"])
+        self.assertEqual(imprint.column_names(path, "Inline"), ["name", "made", "7", "1"])
+        # A sheet that is a chart has no cells.
+        self.assertEqual(imprint.column_names(path, "Chart"), [])
+        # A string in several runs is one heading; its phonetic reading is no part of it.
+        self.assertEqual(imprint.column_names(path, "Rich"), ["rich", "plain"])
+
+    def test_a_workbook_that_cannot_be_read_is_refused(self):
+        parts = [(name, text.replace("</sheets>", "") if name == "xl/workbook.xml" else text)
+                 for name, text in self.WORKBOOK_PARTS]
+        path = self.package("broken.xlsx", parts)
+        self.refused(lambda: imprint.column_names(path, "Inline"),
+                     "%s: the sheets cannot be read" % path)
+        self.assertFalse(imprint.is_table(path))
+
+    def test_column_command_on_a_workbook(self):
+        for name in self.WORKBOOKS:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                self.assertEqual(self.run_cli("column", path, "depth", "unit=M",
+                                              "desc=Below datum", "--sheet", "Summary"),
+                                 (0, "", ""))
+                self.assertEqual(self.run_cli("column", path, "depth", "unit=FT",
+                                              "--sheet", "Readings"), (0, "", ""))
+                md = imprint.read(path)
+                self.assertEqual(md.get("qudt:hasUnit", self.DEPTH), ["unit:M"])
+                self.assertEqual(
+                    md.get("qudt:hasUnit", ("column", "depth", ("sheet", "Readings"))),
+                    ["unit:FT"])
+                self.assertEqual(self.run_cli("column", path, "depth", "--sheet", "Summary"),
+                                 (0, "sheet[Summary].column[depth]\n"
+                                     "  qudt:hasUnit    unit:M\n"
+                                     "  dc:description  Below datum\n", ""))
+                self.assertEqual(
+                    self.run_cli("column", path, "dept", "unit=M", "--sheet", "Summary"),
+                    (0, "", "imprint: note: dept is not a column in the header row; "
+                            "did you mean depth?\n"))
+                before = sha(path)
+                self.assertEqual(self.run_cli("column", path, "depth", "unit=M"),
+                                 (2, "", "imprint: %s: no sheet named "
+                                         "(sheets: Summary, Readings, Empty)\n" % path))
+                self.assertEqual(
+                    self.run_cli("column", path, "depth", "unit=M", "--sheet", "Nope"),
+                    (2, "", "imprint: %s: no sheet Nope "
+                            "(sheets: Summary, Readings, Empty)\n" % path))
+                self.assertEqual(sha(path), before)
+        one = self.copy("sample.xlsx")
+        self.assertEqual(self.run_cli("column", one, "a", "unit=M"), (0, "", ""))
+        self.assertEqual(imprint.read(one).get("qudt:hasUnit",
+                                               ("column", "a", ("sheet", "Sheet"))), ["unit:M"])
+        table = self.copy("sample.csv")
+        self.assertEqual(self.run_cli("column", table, "air_temp", "unit=K", "--sheet", "x"),
+                         (2, "", "imprint: %s: not a workbook\n" % table))
+
+    def test_columns_command_on_a_workbook(self):
+        path = self.copy("sample_sheets.xlsx")
+        self.run_cli("column", path, "depth", "unit=M", "--sheet", "Summary")
+        self.run_cli("set", path, "sheet[Gone].column[x].dc:description=Lost")
+        before = sha(path)
+        code, out, err = self.run_cli("columns", path)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out, "\n".join([
+            "sheet[Summary]",
+            "Column  Unit    Kind  Type  Description",
+            "site",
+            "depth   unit:M",
+            "temp ]",
+            "",
+            "sheet[Readings]",
+            "Column  Unit  Kind  Type  Description",
+            "time",
+            "depth",
+            "2024",
+            "",
+            "sheet[Empty]",
+            "(no columns)",
+            "",
+            "sheet[Gone] (not in the workbook)",
+            "Column                 Unit  Kind  Type  Description",
+            "x (not in the header)                    Lost",
+            "",
+        ]))
+        code, out, err = self.run_cli("columns", path, "--sheet", "Readings")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out, "sheet[Readings]\nColumn  Unit  Kind  Type  Description\n"
+                              "time\ndepth\n2024\n")
+        document = json.loads(self.run_cli("columns", path, "--json")[1])
+        self.assertEqual([(sheet["name"], sheet["in_workbook"]) for sheet in document["sheets"]],
+                         [("Summary", True), ("Readings", True), ("Empty", True),
+                          ("Gone", False)])
+        self.assertEqual(document["sheets"][0]["columns"][1], {
+            "name": "depth", "in_header": True, "fields": {"unit": ["unit:M"]},
+            "other_keys": []})
+        self.assertEqual(sha(path), before)
+
+    def test_check_compares_each_sheet_with_its_header(self):
+        path = self.copy("sample_sheets.ods")
+        self.run_cli("set", path, "sheet[Summary].column[depth].qudt:hasUnit=unit:M",
+                     "sheet[Summary].column[time].dc:description=On another sheet",
+                     "sheet[Readings].column[tim].dc:description=A slip",
+                     "sheet[Sumary].column[depth].dc:description=No such sheet",
+                     "sheet[Summary].local:reviewed=yes")
+        code, out, err = self.run_cli("check", path, "--no-default")
+        self.assertEqual((code, err), (1, ""))
+        self.assertEqual(out.splitlines(), [
+            "%s: sheet[Sumary]: error: not a sheet in the workbook; did you mean Summary?" % path,
+            "%s: sheet[Summary].column[time]: error: not a column in the header" % path,
+            "%s: sheet[Readings].column[tim]: error: not a column in the header; "
+            "did you mean time?" % path,
+        ])
+        finding = imprint.check(path, include_default=False)[0]
+        about = [format_key(entry.scope, entry.key) for entry in imprint.read(path).entries
+                 if finding.is_about(entry)]
+        self.assertEqual(about, ["sheet[Sumary].column[depth].dc:description"])
+
+    def test_completion_offers_the_columns_of_every_sheet(self):
+        path = self.copy("sample_sheets.xlsx")
+        self.run_cli("set", path, "sheet[Gone].column[lost].dc:description=x")
+        found = completion.complete_words(["column", path, ""], build_parser())
+        self.assertEqual(found, ["site", "depth", "time", "2024", "lost"])
+
+    def test_window_logic_shows_one_sheet_at_a_time(self):
+        for name in self.WORKBOOKS:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                self.run_cli("column", path, "depth", "unit=FT", "--sheet", "Readings")
+                editor = gui.MetadataEditor()
+                editor.load(path)
+                self.assertTrue(editor.tabular)
+                self.assertEqual(editor.sheet_names(), ["Summary", "Readings", "Empty"])
+                self.assertEqual((editor.sheet, editor.header),
+                                 ("Summary", ["site", "depth", "temp ]"]))
+                self.assertEqual(editor.views(), gui.VIEWS)
+                self.assertEqual([column.name for column in editor.columns()], editor.header)
+                self.assertEqual(editor.column_key_start("depth"),
+                                 "sheet[Summary].column[depth].")
+                editor.set_column_value("depth", "qudt:hasUnit", "M")
+                editor.set_column_value("nowhere", "dc:description", "A slip")
+                self.assertEqual(editor.md.get("qudt:hasUnit", self.DEPTH), ["unit:M"])
+                self.assertEqual(editor.unset_key("unset:0:csvw:datatype"),
+                                 "sheet[Summary].column[site].csvw:datatype")
+                self.assertEqual(editor.column_notes(),
+                                 ["nowhere is not a column in the header row"
+                                  " (to list them: imprint columns FILE)"])
+                self.assertEqual([finding.subject() for finding in editor.findings()],
+                                 ["sheet[Summary].column[nowhere]"])
+                self.assertIn("column:3", editor.row_findings())
+                editor.choose_sheet("Readings")
+                self.assertEqual((editor.sheet, editor.header),
+                                 ("Readings", ["time", "depth", "2024"]))
+                self.assertEqual(editor.columns()[1].text("unit"), "unit:FT")
+                self.assertEqual(editor.column_notes(), [])
+                editor.choose_sheet("Empty")
+                self.assertEqual(editor.columns(), [])
+                with self.assertRaises(ImprintError):
+                    editor.choose_sheet("Nope")
+                editor.save()
+                self.assertEqual(imprint.read(path).get("qudt:hasUnit", self.DEPTH), ["unit:M"])
+        editor = gui.MetadataEditor()
+        editor.load(self.copy("sample.csv"))
+        self.assertEqual((editor.sheet_names(), editor.sheet), ([], None))
+        editor.load(self.copy("sample.docx"))
+        self.assertEqual((editor.tabular, editor.sheet_names()), (False, []))
+
+    def test_window_has_a_chooser_for_the_sheet(self):
+        try:
+            from imprint import gui_window
+            import tkinter
+        except ImportError:
+            self.skipTest("Tkinter is not installed")
+        path = self.copy("sample_sheets.xlsx")
+        self.run_cli("column", path, "depth", "unit=FT", "--sheet", "Readings")
+        try:
+            app = gui_window.App(path, gui.StepTimer(False), load_template(), view="outline")
+        except tkinter.TclError as exc:
+            self.skipTest("no display: %s" % exc)
+        self.addCleanup(app.destroy)
+        app.update_idletasks()
+        self.assertTrue(app.sheet_box.winfo_manager())
+        self.assertEqual(list(app.sheet_box.cget("values")), ["Summary", "Readings", "Empty"])
+        self.assertEqual(app.sheet.get(), "Summary")
+        self.assertEqual([column.name for column in app.editor.columns()],
+                         ["site", "depth", "temp ]"])
+        app.sheet.set("Readings")
+        app.show_sheet()
+        app.update_idletasks()
+        self.assertEqual(app.editor.sheet, "Readings")
+        self.assertEqual(len(app.outline.tree.get_children()), 3)
+        app.load(self.copy("sample.csv"))
+        app.update_idletasks()
+        self.assertFalse(app.sheet_box.winfo_manager())
+        self.assertFalse(app.sheet_label.winfo_manager())
 
 
 class ConfigTests(Base):
@@ -10484,8 +10881,8 @@ class ManualPageTests(Base):
                       "[\\-\\-no\\-default] FILE",
                       "\\fBimprint column\\fR [\\-\\-backup] [\\-\\-force] [\\-\\-compact] [\\-\\-no\\-compact] "
                       "[\\-\\-json\\-form FORM] [\\-\\-xmp\\-form FORM] "
-                      "FILE NAME [FIELD=VALUE ...]",
-                      "\\fBimprint columns\\fR [\\-\\-json] FILE",
+                      "[\\-\\-sheet NAME] FILE NAME [FIELD=VALUE ...]",
+                      "\\fBimprint columns\\fR [\\-\\-json] [\\-\\-sheet NAME] FILE",
                       "\\fBimprint prefix\\fR [\\-\\-backup] [\\-\\-force] [\\-\\-compact] [\\-\\-no\\-compact] "
                       "[\\-\\-json\\-form FORM] [\\-\\-xmp\\-form FORM] "
                       "[\\-\\-remove NAME] FILE [NAME=IRI ...]",
@@ -10892,7 +11289,7 @@ class KeyTests(Base):
             (["set", path, "dc:type=dcmitype:Sof"], ["dc:type=dcmitype:Software"]),
             (["set", path, "dc:format="], []),
             (["set", path, "nosuch:key=x"], []),
-            (["columns", path, "--"], ["--help", "--json"]),
+            (["columns", path, "--"], ["--help", "--json", "--sheet"]),
             (["set", path, "--json-form", ""], ["json-ld", "plain"]),
             (["set", path, "--xmp-form", ""], ["plain", "rdf"]),
             (["set", path, "--"], ["--backup", "--compact", "--force", "--help", "--json-form",

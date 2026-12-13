@@ -23,7 +23,7 @@ from __future__ import annotations
 import os
 import shutil
 import tempfile
-from typing import Dict, List, Optional, Type
+from typing import Dict, List, Optional, Tuple, Type
 
 from . import xmp
 from .model import Metadata, ImprintError, STORED_FORMS
@@ -86,6 +86,11 @@ class Handler:
             return []
         held = xmp.misfits(self.read(data))
         return [misfit.sentence() for misfit in xmp.misfits(md) if misfit not in held]
+
+    def sheets(self, data: bytes) -> Optional[List[Tuple[str, List[str]]]]:
+        """The sheets of a workbook in order, each as its name and the
+        headings of its columns; None for a file that is not a workbook."""
+        return None
 
     def write_notes(self, old: bytes, new: bytes) -> List[str]:
         """What the user is to be told about a write that turned old into

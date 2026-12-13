@@ -38,7 +38,8 @@ import pkgutil
 import shlex
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
-from .columns import COLUMN_FIELDS, COLUMN_SCOPE, ColumnField, column_fields, column_names
+from .columns import (COLUMN_FIELDS, COLUMN_SCOPE, ColumnField, column_fields, column_names,
+                      workbook_sheets)
 from .config import load_config
 from .guide import help_topics
 from .keys import known_keys, matching_keys
@@ -257,9 +258,12 @@ def _one_key_in_file(current: str, before: List[str]) -> List[str]:
 
 
 def _columns_of(path: str) -> List[str]:
-    """The columns of the table being typed about: its header row's, then any described."""
+    """The columns of the table being typed about: its header row's (those
+    of every sheet of a workbook), then any described."""
     try:
-        names = column_names(path)
+        sheets = workbook_sheets(path)
+        names = column_names(path) if sheets is None \
+            else [name for _, header in sheets for name in header]
     except ImprintError:
         return []
     md = _stored(path)

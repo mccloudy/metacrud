@@ -45,7 +45,8 @@ imprint apply  FILE --template NAME   write the templates' suggested values
 imprint get    FILE KEY               print one key's values
 imprint delete FILE KEY ...           remove keys
 imprint clear  FILE                   remove all metadata
-imprint column FILE NAME [FIELD=VALUE ...]  describe a column of a CSV or TSV table
+imprint column FILE NAME [FIELD=VALUE ...]  describe a column of a table, or of a
+                                      workbook's sheet with --sheet NAME
 imprint columns FILE [--json]         the columns of a table and their descriptions
 imprint check  FILE ...               report likely slips: mistyped keys and values, a unit
                                       that does not fit its quantity kind, a described
@@ -163,7 +164,7 @@ imprint set photo.jpg acme:assetId=A-1042
 ```
 
 **Columns of a table.** `imprint column` describes one column of a CSV or TSV
-file by four fields: `unit` and `kind` (a QUDT unit and quantity kind), `type`
+file, or of a sheet of a workbook, by four fields: `unit` and `kind` (a QUDT unit and quantity kind), `type`
 (the kind of value) and `desc` (a description). It writes ordinary keys about
 that column, such as `column[air_temp].qudt:hasUnit = unit:DEG_C`, which
 `imprint set` can also write directly, in any format. A field with nothing
@@ -173,10 +174,16 @@ quantity kind that is not in the bundled QUDT lists, is stored as typed and
 reported with a note; the note is never written into the file.
 `imprint columns` lists every column of the header row with what is known
 about it, and marks a described column the header row no longer has.
-Workbooks are not covered: this works on `.csv`, `.tsv` and `.tab` files, read
-as comma-separated or, for the last two, tab-separated.
+This works on `.csv`, `.tsv` and `.tab` files, read as comma-separated or, for
+the last two, tab-separated, and on workbooks (`.xlsx`, `.ods`). A workbook
+has a table on each sheet, so a column there is a part of its sheet,
+`sheet[Summary].column[depth].qudt:hasUnit`, and both commands take
+`--sheet NAME` (not needed when the workbook has one sheet). A sheet's header
+row is its first row with content; the cells are never changed. On export
+such a sheet is a `csvw:table` of CSV on the Web's group of tables.
 
-In the window, a table has four views, chosen in the View bar. "Sectioned" and
+In the window, a table has four views, chosen in the View bar; for a workbook
+a "Sheet" box there chooses the sheet whose columns the column views show. "Sectioned" and
 "All entries" are the lists of keys and values that every file has: the first
 under a heading per template and vocabulary, with the fields not yet set, the
 second only what is stored. Both list keys in alphabetical order; under a

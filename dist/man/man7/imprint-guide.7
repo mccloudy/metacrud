@@ -461,8 +461,19 @@ sheet[Summary].dc:description = Totals by month
 column's heading exactly as it appears in the file. Put quotes round the whole
 \fBkey=value\fR on the command line, so the brackets reach imprint untouched.
 .PP
-For the columns of a CSV or TSV table there is a shorter way, `imprint
-column`, which writes these keys for you. The next section uses it.
+A part may itself have parts. A workbook has sheets and each sheet has
+columns, so a column of a sheet is written with the sheet first:
+.PP
+.PP
+.RS 4
+.nf
+sheet[Summary].column[depth].qudt:hasUnit = unit:M
+.fi
+.RE
+.PP
+For the columns of a CSV or TSV table, and of the sheets of a workbook,
+there is a shorter way, \fBimprint column\fR, which writes these keys for you.
+The next section uses it.
 .PP
 .SH "7. A DATA TABLE WITH UNITS, START TO FINISH"
 .PP
@@ -680,6 +691,51 @@ of saying "every number in this column is in this unit". That is this tool's
 shortcut, written out on export as a property of the column's description. It
 is enough to tell a reader or a program how to interpret the column; it is not
 QUDT's full description of each measurement.
+.PP
+.SS "The sheets of a workbook"
+.PP
+A workbook (\fB.xlsx\fR, \fB.ods\fR) has a table on each sheet. \fBimprint column\fR
+and \fBimprint columns\fR work on it as they do on a CSV file, with \fB\-\-sheet\fR
+to say which sheet is meant:
+.PP
+.PP
+.RS 4
+.nf
+imprint column survey.xlsx depth unit=M desc="Below datum" \-\-sheet Summary
+imprint columns survey.xlsx
+.fi
+.RE
+.PP
+.PP
+.RS 4
+.nf
+sheet[Summary]
+Column  Unit    Kind  Type  Description
+site
+depth   unit:M              Below datum
+\&
+sheet[Readings]
+Column  Unit  Kind  Type  Description
+time
+depth
+.fi
+.RE
+.PP
+A workbook with one sheet needs no \fB\-\-sheet\fR. With several sheets and none
+named, \fBimprint column\fR stops and lists them; \fBimprint columns\fR shows them
+all, or the one named. The header row of a sheet is its first row that has
+anything in it. What is stored is the key of the last section,
+\fBsheet[Summary].column[depth].qudt:hasUnit\fR, in the workbook's own
+properties; the cells are never changed. \fBimprint check\fR compares each
+sheet's described columns with its header row, and says when a sheet named
+in a key is not in the workbook.
+.PP
+In the window the column views have a "Sheet" box beside "Short names" that
+chooses the sheet whose columns are shown.
+.PP
+On export a sheet whose columns are described is a table of CSV on the Web's
+group of tables: \fBcsvw:table\fR, named by \fBrdfs:label\fR, with its columns in
+its own \fBcsvw:tableSchema\fR.
 .PP
 .SH "8. TEMPLATES: THE FIELDS EVERY FILE SHOULD HAVE"
 .PP
@@ -1504,7 +1560,9 @@ reads any XMP structure and an RDF tool as statements. Columns are in
 \fBcsvw:tableSchema\fR, the term CSV on the Web has for them, and other parts in
 \fBimprint:part\fR. A value that names a term, or is a web address, is a link
 by its full address, on a part and on the file itself, so an RDF tool is
-given the unit and not the letters \fBunit:M\fR.
+given the unit and not the letters \fBunit:M\fR. A key about a part of a part,
+such as a column of a sheet, stays a line in \fBimprint:scoped\fR in this form
+too; \fBimprint export\fR writes it out in full.
 .PP
 Plain is the default because it can be read by eye and holds nothing other
 XMP software has not met: lists of text. Choose RDF when RDF tools read the
@@ -1742,6 +1800,7 @@ imprint delete FILE KEY ...               remove keys
 imprint clear  FILE                       remove everything
 imprint column FILE NAME [FIELD=VALUE ...]   describe a column of a table
 imprint columns FILE                      the columns of a table
+                                          (both: \-\-sheet NAME for a workbook)
 imprint prefix FILE [NAME=ADDRESS ...]    list or declare prefixes
 imprint apply  FILE [\-\-template NAME]     write a template's suggested values
 imprint check  FILE ... [\-\-strict]        report what looks like a slip

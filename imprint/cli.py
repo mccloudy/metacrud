@@ -22,7 +22,8 @@
     imprint add    FILE KEY=VALUE [KEY=VALUE ...]     append another value
     imprint delete FILE KEY [KEY ...]
     imprint clear  FILE
-    imprint column FILE NAME [FIELD=VALUE ...]        describe a column of a CSV or TSV table;
+    imprint column FILE NAME [FIELD=VALUE ...]        describe a column of a table (CSV, TSV, or
+                                                      a workbook's sheet with --sheet NAME);
                                                       FIELD: unit, kind, type, desc or a full key
     imprint columns FILE [--json]                     the columns of a table and their descriptions
     imprint prefix FILE [NAME=IRI ...] [--remove NAME]
@@ -65,8 +66,9 @@ from .vocabulary import (Term, Vocabulary, load_vocabulary, local_prefixes,
 from .guide import help_text, help_topics, write_examples
 from .keys import closest_name, near_miss_note, value_note
 from .values import matching_terms, units_of_kind
-from .columns import (COLUMN_FIELDS, COLUMN_SCOPE, ColumnDescription, ColumnField, column_fields,
-                      column_names, column_note, describe_columns, set_column_fields)
+from .columns import (COLUMN_FIELDS, ColumnDescription, ColumnField, column_fields,
+                      column_note, column_scope, describe_columns, described_sheets,
+                      set_column_fields, sheet_scope, table_header, workbook_sheets)
 from .checks import ERROR, Finding, check
 from .completion import complete_bash_line, complete_words, completion_script, shell_names
 from . import export
@@ -234,8 +236,7 @@ def _sections_document(template: Template, missing: List[TemplateField]) -> List
 
 def _field_document(field: TemplateField) -> dict:
     return {
-        "scope": None if field.scope is None else {"type": field.scope[0],
-                                                   "name": field.scope[1]},
+        "scope": export.scope_document(field.scope),
         "key": field.key,
         "suggestion": field.suggestion or None,
     }
@@ -336,8 +337,8 @@ def _column_fields(items: List[str]) -> Dict[str, str]:
     return fields
 
 
-def _show_column(md: Metadata, name: str, stream) -> None:
-    scope = (COLUMN_SCOPE, name)
+def _show_column(md: Metadata, name: str, sheet: Optional[str], stream) -> None:
+    scope = column_scope(name, sheet)
     entries = [e for e in md.entries if e.scope == scope]
     if not entries:
         print(format_scope(scope), file=stream)
@@ -349,16 +350,16 @@ def _show_column(md: Metadata, name: str, stream) -> None:
 def cmd_column(args) -> int:
     if not args.name:
         raise ImprintError("the column name is empty")
-    header = column_names(args.file)
+    sheet, header = table_header(args.file, args.sheet)
     config = load_config(args.file)
     md = _read_to_change(args.file, config)
     if not args.fields:
-        _show_column(md, args.name, sys.stdout)
+        _show_column(md, args.name, sheet, sys.stdout)
         note = column_note(args.name, header)
         _print_notes([note] if note else [], sys.stderr)
         return 0
     notes = set_column_fields(md, args.name, _column_fields(args.fields), header,
-                              column_fields(config), config)
+                              column_fields(config), config, sheet)
     _write(args.file, md, args, config)
     _print_notes(notes, sys.stderr)
     return 0
@@ -405,13 +406,59 @@ def _columns_document(columns: List[ColumnDescription]) -> dict:
     }
 
 
+_NOT_IN_WORKBOOK = " (not in the workbook)"
+
+
+def _sheet_tables(path: str, sheet: Optional[str], md: Metadata
+                  ) -> Optional[List[Tuple[str, bool, List[str]]]]:
+    """The sheets `imprint columns` is to show: the one named, else every
+    sheet of the workbook and then any other sheet with a described column.
+    Each is (name, whether the workbook has it, its headings).  None for a
+    file that is not a workbook."""
+    sheets = workbook_sheets(path)
+    if sheets is None:
+        return None
+    if sheet is not None:
+        name, header = table_header(path, sheet)
+        return [(name, True, header)]
+    names = [name for name, _ in sheets]
+    absent = [name for name in described_sheets(md) if name not in names]
+    return [(name, True, header) for name, header in sheets] \
+        + [(name, False, []) for name in absent]
+
+
+def _print_sheets(md: Metadata, tables: List[Tuple[str, bool, List[str]]],
+                  usual: Sequence[ColumnField], stream) -> None:
+    """Each sheet under its name, its columns beneath as for a single table."""
+    for number, (name, present, header) in enumerate(tables):
+        if number:
+            print("", file=stream)
+        print(format_scope(sheet_scope(name)) + ("" if present else _NOT_IN_WORKBOOK),
+              file=stream)
+        _print_columns(describe_columns(md, header, usual, name), usual, stream)
+
+
+def _sheets_document(md: Metadata, tables: List[Tuple[str, bool, List[str]]],
+                     usual: Sequence[ColumnField]) -> dict:
+    return {"sheets": [dict(_columns_document(describe_columns(md, header, usual, name)),
+                            name=name, in_workbook=present)
+                       for name, present, header in tables]}
+
+
 def cmd_columns(args) -> int:
     usual = column_fields(load_config(args.file))
-    columns = describe_columns(_read(args.file), column_names(args.file), usual)
-    if args.json:
-        print(export.dump_json(_columns_document(columns)))
+    md = _read(args.file)
+    tables = _sheet_tables(args.file, args.sheet, md)
+    if tables is None:
+        columns = describe_columns(md, table_header(args.file, args.sheet)[1], usual)
+        if args.json:
+            print(export.dump_json(_columns_document(columns)))
+        else:
+            _print_columns(columns, usual, sys.stdout)
+    elif args.json:
+        print(export.dump_json(_sheets_document(md, tables, usual)))
     else:
-        _print_columns(columns, usual, sys.stdout)
+        _print_sheets(md, tables, usual, sys.stdout)
     return 0
 
 
@@ -873,15 +920,23 @@ def _add_column_commands(sub) -> None:
     """Add the commands that describe the columns of a table."""
     names = ", ".join(field.name for field in COLUMN_FIELDS)
     sp = _add_file_command(sub, "column", cmd_column,
-                           "describe one column of a CSV or TSV table", writes=True)
+                           "describe one column of a table or of a workbook's sheet",
+                           writes=True)
     sp.add_argument("name", metavar="NAME", help="the column's heading")
+    _add_sheet_option(sp)
     sp.add_argument("fields", metavar="FIELD=VALUE", nargs="*",
                     help="FIELD is one of: %s (unless imprint.conf changes them), or a "
                          "full key such as dcterms:source; an empty VALUE removes the field"
                          % names)
     sp = _add_file_command(sub, "columns", cmd_columns,
-                           "list the columns of a CSV or TSV table and their descriptions")
+                           "list the columns of a table or workbook and their descriptions")
     sp.add_argument("--json", action="store_true", help="output JSON")
+    _add_sheet_option(sp)
+
+
+def _add_sheet_option(sp) -> None:
+    sp.add_argument("--sheet", metavar="NAME",
+                    help="the sheet of a workbook; not needed when it has one sheet")
 
 
 def build_parser() -> argparse.ArgumentParser:

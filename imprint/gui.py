@@ -28,11 +28,11 @@ from typing import Dict, List, NamedTuple, Optional, Sequence, Tuple
 
 from .checks import ERROR, WARNING, Finding, find_problems
 from .columns import (COLUMN_FIELDS, COLUMN_SCOPE, ColumnDescription, ColumnField,
-                      ColumnProperty, column_fields, column_names, column_notes,
+                      ColumnProperty, column_fields, column_names, column_notes, column_scope,
                       describe_columns, field_for_key, is_table, set_column_fields)
 from .keys import KeyChoice, complete_key, describe_key, key_group, known_keys, \
     matching_keys, near_miss_note
-from .model import ImprintError, Metadata, parse_key, format_key, split_scope
+from .model import ImprintError, Metadata, Scope, parse_key, format_key, split_scope
 from .registry import objections, write, handler_for
 from .config import Config, load_config
 from .template import (Template, TemplateField, combine_templates, load_template,
@@ -308,6 +308,10 @@ class MetadataEditor:
         # Whether the open file is a table, and the headings of its header row.
         self.tabular = False
         self.header: List[str] = []
+        # The sheets of an open workbook with their headings, and the name
+        # of the one whose columns are shown; none for any other file.
+        self.sheets: List[Tuple[str, List[str]]] = []
+        self.sheet: Optional[str] = None
 
     def load(self, path: str) -> None:
         """Read a file's metadata, dropping any unsaved changes.
@@ -319,10 +323,24 @@ class MetadataEditor:
         handler = handler_for(path, data)
         md = handler.read(data)
         md.offered = local_prefixes(self.config)
-        tabular = is_table(path)
-        header = column_names(path) if tabular else []
+        sheets = handler.sheets(data) or []
+        tabular = bool(sheets) or is_table(path)
+        header = sheets[0][1] if sheets else column_names(path) if tabular else []
         self.path, self.md, self.storage, self.dirty = path, md, handler.storage, False
         self.tabular, self.header = tabular, header
+        self.sheets, self.sheet = sheets, sheets[0][0] if sheets else None
+
+    def sheet_names(self) -> List[str]:
+        """The sheets of the open workbook, in its order; none for any other file."""
+        return [name for name, _ in self.sheets]
+
+    def choose_sheet(self, name: str) -> None:
+        """Show the columns of another sheet of the open workbook.  Raises
+        ImprintError for a sheet it does not have."""
+        headers = dict(self.sheets)
+        if name not in headers:
+            raise ImprintError("no sheet %s" % name)
+        self.sheet, self.header = name, headers[name]
 
     def load_status(self) -> str:
         """The status line for a file just read: where its metadata is kept,
@@ -529,8 +547,9 @@ class MetadataEditor:
         """
         if not self.path:
             return []
-        return find_problems(self.md, None, self.header if self.tabular else None, self.config,
-                             handler_for(self.path).form_kind)
+        header = self.header if self.tabular and not self.sheets else None
+        return find_problems(self.md, None, header, self.config,
+                             handler_for(self.path).form_kind, self.sheets or None)
 
     def row_findings(self) -> Dict[str, List[Finding]]:
         """The findings about each row that has any, by row id.
@@ -545,7 +564,7 @@ class MetadataEditor:
         for number, column in enumerate(self.columns()):
             by_row[COLUMN_ROW + str(number)] = [
                 finding for finding in findings
-                if not finding.key and finding.scope == (COLUMN_SCOPE, column.name)]
+                if not finding.key and finding.scope == column_scope(column.name, self.sheet)]
         return {row: about for row, about in by_row.items() if about}
 
     def row_severities(self) -> Dict[str, str]:
@@ -577,8 +596,10 @@ class MetadataEditor:
         return VIEWS if self.tabular else VIEWS[:len(ENTRY_VIEWS)]
 
     def columns(self) -> List[ColumnDescription]:
-        """The columns of the open table: the header row's, then any other described."""
-        return describe_columns(self.md, self.header, self.usual) if self.tabular else []
+        """The columns of the open table, or of the sheet chosen of a workbook:
+        the header row's, then any other described."""
+        return describe_columns(self.md, self.header, self.usual, self.sheet) \
+            if self.tabular else []
 
     def outline(self) -> List[Tuple[ColumnDescription, List[OutlineRow]]]:
         """The columns of the open table, each with the lines listed beneath it.
@@ -590,7 +611,7 @@ class MetadataEditor:
                 for number, column in enumerate(self.columns())]
 
     def _outline_rows(self, number: int, column: ColumnDescription) -> List[OutlineRow]:
-        scope = (COLUMN_SCOPE, column.name)
+        scope = column_scope(column.name, self.sheet)
         rows = []
         for prop in column.properties():
             stored = [OutlineRow(str(index), prop, entry.value)
@@ -606,11 +627,11 @@ class MetadataEditor:
         columns = self.columns()
         if not number.isdigit() or int(number) >= len(columns):
             return ""
-        return format_key((COLUMN_SCOPE, columns[int(number)].name), key)
+        return format_key(column_scope(columns[int(number)].name, self.sheet), key)
 
     def column_key_start(self, name: str) -> str:
         """The start of a key about a column, to which the key's own name is added."""
-        return format_key((COLUMN_SCOPE, name), "")
+        return format_key(column_scope(name, self.sheet), "")
 
     def set_column_value(self, name: str, key: str, text: str) -> None:
         """Give one key of a column the text typed in its box; blank text removes it.
@@ -620,14 +641,15 @@ class MetadataEditor:
         are changed one at a time, as entries.
         """
         text = text.strip()
-        values = tuple(self.md.get(key, (COLUMN_SCOPE, name)))
+        values = tuple(self.md.get(key, column_scope(name, self.sheet)))
         prop = ColumnProperty(key, values, field_for_key(key, self.usual))
         if text in (prop.text(False), prop.text(True)):
             return
         if len(values) > 1:
             raise ImprintError("%s of %s holds several values; change them in %s or %s"
                                % (key, name, VIEW_LABELS[VIEW_OUTLINE], VIEW_LABELS[VIEW_ENTRIES]))
-        set_column_fields(self.md, name, {key: text}, usual=self.usual, config=self.config)
+        set_column_fields(self.md, name, {key: text}, usual=self.usual, config=self.config,
+                          sheet=self.sheet)
         self.dirty = True
 
     def add_in_columns(self, raw_key: str, value: str) -> None:
@@ -646,14 +668,14 @@ class MetadataEditor:
         entry = self.md.entries[index]
         self.edit(index, self._column_stored(entry.scope, entry.key, value))
 
-    def _column_stored(self, scope: Optional[Tuple[str, str]], key: str, value: str) -> str:
+    def _column_stored(self, scope: Scope, key: str, value: str) -> str:
         """A value typed in a column view as it is stored: a usual field's prefix is added."""
         field = field_for_key(key, self.usual) if scope and scope[0] == COLUMN_SCOPE else None
         return field.stored(value.strip()) if field else value
 
     def column_notes(self) -> List[str]:
         """What looks like a slip in the columns as they stand.  Never stored in the file."""
-        return column_notes(self.md, self.header, self.usual, self.config) \
+        return column_notes(self.md, self.header, self.usual, self.config, self.sheet) \
             if self.tabular else []
 
     def title(self) -> str:
