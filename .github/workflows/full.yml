@@ -71,13 +71,16 @@ jobs:
       - name: Install the programs
         shell: pwsh
         run: |
-          choco install --no-progress -y exiftool qpdf libreoffice-fresh ffmpeg inkscape zip unzip make php
+          # A program that fails to install fails the step.
+          $PSNativeCommandUseErrorActionPreference = $true
+          choco install --no-progress -y exiftool qpdf libreoffice-fresh ffmpeg inkscape `
+            zip unzip make php epubcheck
           # Programs with no Chocolatey package, from the MSYS2 on the machine.
+          # vorbis-tools has no Windows build at all.
           C:\msys64\usr\bin\pacman.exe -S --noconfirm --needed `
             mingw-w64-ucrt-x86_64-poppler mingw-w64-ucrt-x86_64-libtiff `
-            mingw-w64-ucrt-x86_64-flac mingw-w64-ucrt-x86_64-vorbis-tools `
-            mingw-w64-ucrt-x86_64-libxml2 mingw-w64-ucrt-x86_64-librsvg `
-            mingw-w64-ucrt-x86_64-emacs
+            mingw-w64-ucrt-x86_64-flac mingw-w64-ucrt-x86_64-libxml2 `
+            mingw-w64-ucrt-x86_64-librsvg mingw-w64-ucrt-x86_64-emacs
           gem install asciidoctor --no-document
       - name: Install the packages
         shell: bash
