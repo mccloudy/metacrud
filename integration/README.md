@@ -64,11 +64,20 @@ Requires Python 3 from python.org (the installer looks for `python.exe`, then
 the `py` launcher, and ignores the Microsoft Store stub). On Windows 11 the
 entry is under **Show more options**.
 
+Windows PowerShell runs no scripts unless allowed, so `.\install.ps1` typed on
+its own is refused ("running scripts is disabled on this system"). The commands
+above allow it for that one run with `-ExecutionPolicy Bypass` and change no
+setting.
+
 For Tab completion in PowerShell, `imprint` has to be a command on your path
 (install with `-AddToPath`, then open a new terminal). Add this line to your
 profile (`notepad $PROFILE`); Windows PowerShell and PowerShell 7 each have
 their own:
 `imprint completion powershell | Out-String | Invoke-Expression`
+
+The profile is a script too, which Windows PowerShell does not load unless
+scripts are allowed for your account (PowerShell 7 allows them already):
+`Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`
 
 ## Upgrading from filemeta
 
