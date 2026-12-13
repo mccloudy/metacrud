@@ -82,6 +82,11 @@ jobs:
             mingw-w64-ucrt-x86_64-flac mingw-w64-ucrt-x86_64-libxml2 `
             mingw-w64-ucrt-x86_64-librsvg mingw-w64-ucrt-x86_64-emacs
           gem install asciidoctor --no-document
+          # Chocolatey's epubcheck is a Java archive with no command to start it.
+          $jar = Get-ChildItem C:\ProgramData\chocolatey\lib\epubcheck -Recurse -Filter epubcheck.jar |
+            Select-Object -First 1
+          New-Item -ItemType Directory -Force C:\tools\bin | Out-Null
+          Set-Content C:\tools\bin\epubcheck.cmd "@java -jar `"$($jar.FullName)`" %*" -Encoding ASCII
       - name: Install the packages
         shell: bash
         run: python -m pip install $PACKAGES
@@ -94,6 +99,7 @@ jobs:
             $env:Path,
             [Environment]::GetEnvironmentVariable("Path", "Machine"),
             "C:\Program Files\LibreOffice\program",
+            "C:\tools\bin",
             "C:\msys64\ucrt64\bin"
           ) -join ";"
           python tools/run_full.py
