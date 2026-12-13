@@ -69,6 +69,7 @@ from imprint.handlers import tiff as tiff_mod    # noqa: E402
 from imprint.handlers import notebook as notebook_mod    # noqa: E402
 from imprint.handlers import ziparchive as zip_mod    # noqa: E402
 from imprint.handlers import tar as tar_mod      # noqa: E402
+from imprint.handlers import netcdf as netcdf_mod    # noqa: E402
 from imprint.handlers import jsonfile as json_mod, jsonmember    # noqa: E402
 from imprint.handlers import riff as riff_mod    # noqa: E402
 from imprint.handlers import mp3 as mp3_mod      # noqa: E402
@@ -105,7 +106,8 @@ ALL = ["sample.txt", "sample.csv", "sample.png", "sample.jpg", "sample_exif.jpg"
        "sample.mp3", "sample_id3v23.mp3", "sample_id3v24.mp3", "sample_padded.mp3",
        "sample.flac", "sample_bare.flac", "sample.ogg", "sample.opus",
        "sample_fragmented.mp4", "sample.mov", "sample_padded.mov",
-       "sample.heic", "sample.avif", "sample_exif.avif"]
+       "sample.heic", "sample.avif", "sample_exif.avif",
+       "sample.nc", "sample_cdf5.nc"]
 
 # Signed with a certificate made for the purpose (tests/make_signed_fixtures.py):
 # as it was, and after two metadata updates that the signature therefore covers.
@@ -433,7 +435,7 @@ class CrudTests(Base):
                      "sample.json", "sample_compact.json", "sample_crlf.json",
                      "sample_empty.json", "sample.jsonld", "sample_vocab.jsonld",
                      "sample.tar", "sample_ustar.tar", "sample_pax.tar", "sample_git.tar",
-                     "sample_gnutar.tar"] + TEXT_FAMILY:
+                     "sample_gnutar.tar", "sample.nc", "sample_cdf5.nc"] + TEXT_FAMILY:
             with self.subTest(file=name):
                 path = self.copy(name)
                 original = sha(path)
@@ -8035,6 +8037,273 @@ class ColumnTests(Base):
             "dc:title                       Station 12\n"
             "column[air_temp].qudt:hasUnit  unit:DEG_C\n\nNot set (template dublin-core):\n"))
         self.assertEqual(grouped.split("Not set")[1], flat.split("Not set")[1])
+
+
+class NetcdfTests(Base):
+    """NetCDF classic files: entries as global attributes and attributes of variables."""
+
+    SAMPLES = ("sample.nc", "sample_cf.nc", "sample_cdf5.nc")
+    FOREIGN = ["Conventions", "history"]
+
+    def dataset(self, path):
+        """The file as the netCDF4 package reads it, closed when the test ends."""
+        import netCDF4
+        dataset = netCDF4.Dataset(path)
+        self.addCleanup(dataset.close)
+        return dataset
+
+    def data(self, path):
+        """Every variable's values and its attributes that are not imprint's."""
+        import netCDF4
+        with netCDF4.Dataset(path) as dataset:
+            dataset.set_auto_mask(False)
+            return {name: (variable[:].tolist(),
+                           {each: variable.getncattr(each) for each in variable.ncattrs()
+                            if ":" not in each})
+                    for name, variable in dataset.variables.items()}
+
+    def attributes(self, path):
+        import netCDF4
+        with netCDF4.Dataset(path) as dataset:
+            return {name: dataset.getncattr(name) for name in dataset.ncattrs()}
+
+    def padded(self, name, room):
+        """A copy of a sample with spare room after its header, as a file
+        written to be added to has."""
+        path = self.copy(name, "padded.nc")
+        data = rb(path)
+        header = netcdf_mod._Header(data)
+        lists = [variable.attributes.raw for variable in header.variables]
+        wb(path, header.built(header.globals.raw, lists, room) + b"\x00" * room
+           + data[header.end:])
+        return path
+
+    def test_samples_are_read(self):
+        for name in self.SAMPLES:
+            with self.subTest(file=name):
+                md = imprint.read(self.copy(name))
+                self.assertEqual(md.opaque[:2], self.FOREIGN)
+        self.assertEqual(imprint.read(self.copy("sample.nc")).entries, [])
+        md = imprint.read(self.copy("sample_cf.nc"))
+        self.assertEqual([(entry.key, entry.value) for entry in md.entries], [
+            ("dc:title", "Reef survey"), ("dc:publisher", "Marine Lab"),
+            ("dc:source", "CTD casts"), ("dc:description", "Provisional"),
+            ("dc:creator", "Ann Lee")])
+        # A number is not text: it stays, and is not offered for editing.
+        self.assertEqual(md.opaque, self.FOREIGN + ["revision"])
+        self.assertEqual([handler.name for handler in imprint.supported_formats()
+                          if ".nc" in handler.extensions], ["netcdf"])
+
+    @unittest.skipUnless(have("netCDF4"), "netCDF4 is not installed")
+    def test_data_and_other_attributes_survive_in_every_format(self):
+        for name in self.SAMPLES:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                before = self.data(path)
+                kept = {each: value for each, value in self.attributes(path).items()
+                        if each in self.FOREIGN + ["revision"]}
+                filled = self.fill(path)
+                self.assertEqual(imprint.read(path), filled)
+                self.assertEqual(self.data(path), before)
+                found = self.attributes(path)
+                self.assertEqual({each: found[each] for each in kept}, kept)
+                self.assertEqual(self.dataset(path).data_model,
+                                 self.dataset(os.path.join(FIXTURES, name)).data_model)
+
+    @unittest.skipUnless(have("scipy"), "scipy is not installed")
+    def test_scipy_reads_a_filled_file(self):
+        from scipy.io import netcdf_file
+        path = self.copy("sample.nc")
+        self.run_cli("set", path, "title=Reef survey", "column[depth].qudt:hasUnit=unit:M")
+        with netcdf_file(path, "r", mmap=False) as dataset:
+            self.assertEqual(dataset.title, b"Reef survey")
+            self.assertEqual(dataset.variables["depth"][:].tolist(), [0.5, 5.0, 12.5])
+            self.assertEqual(getattr(dataset.variables["depth"], "qudt:hasUnit"), b"unit:M")
+
+    @unittest.skipUnless(have("netCDF4"), "netCDF4 is not installed")
+    def test_keys_the_conventions_name_are_their_attributes(self):
+        path = self.copy("sample.nc")
+        self.assertEqual(self.run_cli(
+            "set", path, "title=Reef survey", "publisher=Marine Lab", "dc:source=CTD casts",
+            "description=Line one\nLine two", "creator=Ann Lee",
+            "dcterms:license=https://creativecommons.org/licenses/by/4.0/",
+            "subject=reef", "subject=a \\ b", "project=Apollo")[0], 0)
+        found = self.attributes(path)
+        self.assertEqual(list(found), self.FOREIGN + [
+            "title", "institution", "source", "summary", "creator_name", "dcterms:license",
+            "dc:subject", "local:project", "imprint:prefixes"])
+        self.assertEqual([found[name] for name in ("title", "institution", "source", "summary",
+                                                   "creator_name")],
+                         ["Reef survey", "Marine Lab", "CTD casts", "Line one\nLine two",
+                          "Ann Lee"])
+        # Several values are one to a line, a backslash doubled as in the text form.
+        self.assertEqual(found["dc:subject"], "reef\na \\\\ b")
+        self.assertEqual(found["imprint:prefixes"],
+                         "dc = http://purl.org/dc/elements/1.1/\n"
+                         "dcterms = http://purl.org/dc/terms/\n"
+                         "local = urn:imprint:local/")
+        self.assertEqual(imprint.read(path).get("dc:subject"), ["reef", "a \\ b"])
+        # A second creator is more than the convention's attribute holds.
+        self.run_cli("add", path, "creator=Bo Chen")
+        found = self.attributes(path)
+        self.assertNotIn("creator_name", found)
+        self.assertEqual(found["dc:creator"], "Ann Lee\nBo Chen")
+        self.run_cli("set", path, "creator=Bo Chen")
+        found = self.attributes(path)
+        self.assertNotIn("dc:creator", found)
+        self.assertEqual(found["creator_name"], "Bo Chen")
+
+    @unittest.skipUnless(have("netCDF4"), "netCDF4 is not installed")
+    def test_attributes_already_there_are_changed_in_place(self):
+        path = self.copy("sample_cf.nc")
+        self.run_cli("set", path, "title=Reef survey, second pass",
+                     "description=Checked")
+        found = self.attributes(path)
+        self.assertEqual(list(found), self.FOREIGN + [
+            "title", "institution", "source", "comment", "creator_name", "revision"])
+        # The description was in `comment`, so it stays there.
+        self.assertEqual((found["title"], found["comment"], int(found["revision"])),
+                         ("Reef survey, second pass", "Checked", 3))
+        self.run_cli("delete", path, "dc:source")
+        self.assertNotIn("source", self.attributes(path))
+        self.assertEqual(self.run_cli("clear", path)[0], 0)
+        self.assertEqual(list(self.attributes(path)), self.FOREIGN + ["revision"])
+
+    def test_a_key_under_both_names_is_read_once(self):
+        path = self.copy("sample_cf.nc")
+        data = rb(path)
+        header = netcdf_mod._Header(data)
+        both = header.globals.attributes + [header.layout.attribute("dc:title", "By its key")]
+        lists = [variable.attributes.raw for variable in header.variables]
+        new = header.built(header.layout.attribute_list(both), lists, 0)
+        wb(path, header.built(header.layout.attribute_list(both), lists,
+                              len(new) - header.end) + data[header.end:])
+        md = imprint.read(path)
+        self.assertEqual(md.get("dc:title"), ["By its key"])
+        self.assertIn("title", md.opaque)
+        # Summary is read before comment when a file has both.
+        self.run_cli("set", path, "local:x=1")
+        self.assertEqual(imprint.read(path).get("dc:title"), ["By its key"])
+
+    @unittest.skipUnless(have("netCDF4"), "netCDF4 is not installed")
+    def test_a_column_that_is_a_variable_keeps_its_keys_on_the_variable(self):
+        path = self.copy("sample.nc")
+        self.assertEqual(self.run_cli(
+            "set", path, "column[depth].qudt:hasUnit=unit:M",
+            "column[depth].dc:description=Below datum",
+            "column[salinity].qudt:hasUnit=unit:PSU",
+            "sheet[Summary].local:reviewed=yes")[0], 0)
+        dataset = self.dataset(path)
+        depth = dataset.variables["depth"]
+        self.assertEqual(depth.ncattrs(), ["units", "long_name", "qudt:hasUnit",
+                                           "dc:description"])
+        self.assertEqual((depth.getncattr("qudt:hasUnit"), depth.getncattr("dc:description"),
+                          depth.units), ("unit:M", "Below datum", "m"))
+        # No variable is called salinity, and a sheet is no variable.
+        self.assertEqual(dataset.getncattr("column[salinity].qudt:hasUnit"), "unit:PSU")
+        self.assertEqual(dataset.getncattr("sheet[Summary].local:reviewed"), "yes")
+        md = imprint.read(path)
+        self.assertEqual(md.get("qudt:hasUnit", ("column", "depth")), ["unit:M"])
+        self.assertEqual(md.get("qudt:hasUnit", ("column", "salinity")), ["unit:PSU"])
+        self.run_cli("delete", path, "column[depth].qudt:hasUnit")
+        self.assertEqual(self.dataset(path).variables["depth"].ncattrs(),
+                         ["units", "long_name", "dc:description"])
+
+    def test_an_attribute_named_like_a_key_of_an_unknown_prefix_is_left_alone(self):
+        path = self.copy("sample.nc")
+        data = rb(path)
+        header = netcdf_mod._Header(data)
+        added = header.globals.attributes + [header.layout.attribute("lab:probe", "P-7"),
+                                             header.layout.attribute("Note", "a:b")]
+        lists = [variable.attributes.raw for variable in header.variables]
+        new = header.built(header.layout.attribute_list(added), lists, 0)
+        wb(path, header.built(header.layout.attribute_list(added), lists,
+                              len(new) - header.end) + data[header.end:])
+        md = imprint.read(path)
+        self.assertEqual(md.entries, [])
+        self.assertEqual(md.opaque, self.FOREIGN + ["lab:probe", "Note"])
+        self.run_cli("set", path, "title=T")
+        self.assertEqual(imprint.read(path).opaque, self.FOREIGN + ["lab:probe", "Note"])
+        # Declaring the prefix would make that attribute an entry nobody set.
+        before = rb(path)
+        self.assertEqual(self.run_cli("set", path, "lab:site=Reef", "--prefix",
+                                      "lab=http://lab.example/ns#"),
+                         (2, "", self.printed(path, netcdf_mod.THEIR_OWN % "lab:probe")))
+        self.assertEqual(rb(path), before)
+
+    def test_writing_what_is_there_changes_nothing(self):
+        for name in self.SAMPLES:
+            with self.subTest(file=name):
+                path = self.copy(name)
+                original = rb(path)
+                self.assertEqual(imprint.write(path, imprint.read(path)), [])
+                self.assertEqual(rb(path), original)
+
+    def test_the_user_is_told_when_the_data_moves(self):
+        path = self.copy("sample.nc")
+        self.assertEqual(self.run_cli("set", path, "title=Reef survey"),
+                         (0, "", self.printed(path, netcdf_mod.MOVED)))
+        # The same length again: nothing moves.
+        self.assertEqual(self.run_cli("set", path, "title=Reef review"), (0, "", ""))
+
+    @unittest.skipUnless(have("netCDF4"), "netCDF4 is not installed")
+    def test_spare_room_after_the_header_is_used_first(self):
+        path = self.padded("sample.nc", 256)
+        before = self.data(path)
+        self.assertEqual(before, self.data(os.path.join(FIXTURES, "sample.nc")))
+        start = netcdf_mod._Header(rb(path)).data_start()
+        original = rb(path)
+        self.assertEqual(self.run_cli("set", path, "title=Reef survey"), (0, "", ""))
+        self.assertEqual(netcdf_mod._Header(rb(path)).data_start(), start)
+        self.assertEqual(rb(path)[start:], original[start:])
+        self.assertEqual(self.data(path), before)
+        self.assertEqual(self.run_cli("clear", path), (0, "", ""))
+        self.assertEqual(rb(path), original)
+        # More than the room holds: the data moves after all.
+        self.assertEqual(self.run_cli("set", path, "description=" + "x" * 400),
+                         (0, "", self.printed(path, netcdf_mod.MOVED)))
+        self.assertEqual(self.data(path), before)
+
+    def test_what_netcdf_cannot_hold_is_refused(self):
+        path = self.copy("sample.nc")
+        original = rb(path)
+        for argument, message in (
+                ("column[a/b].dc:title=x", netcdf_mod.BAD_NAME % "column[a/b].dc:title"),
+                # A name NetCDF would not find again: not in composed form.
+                ("column[e\u0301].dc:title=x", netcdf_mod.BAD_NAME % "column[e\u0301].dc:title")):
+            with self.subTest(argument=argument):
+                md = imprint.read(path)
+                scope, key = parse_key(argument.partition("=")[0])
+                md.set(key, [argument.partition("=")[2]], scope)
+                with self.assertRaises(ImprintError) as caught:
+                    imprint.write(path, md)
+                self.assertEqual(str(caught.exception), self.refusal(path, message))
+                self.assertEqual(rb(path), original)
+        header = netcdf_mod._Header(original)
+        lists = [variable.attributes.raw for variable in header.variables]
+        with self.assertRaises(ImprintError) as caught:
+            header.built(header.globals.raw, lists, 1 << 31)
+        self.assertEqual(str(caught.exception), netcdf_mod.TOO_FAR)
+
+    def test_damaged_and_other_files_are_refused(self):
+        whole = rb(os.path.join(FIXTURES, "sample.nc"))
+        for cut in (3, 6, 40, 200):
+            with self.subTest(cut=cut):
+                path = os.path.join(self.dir, "cut.nc")
+                wb(path, whole[:cut])
+                with self.assertRaises(ImprintError):
+                    imprint.read(path)
+        path = os.path.join(self.dir, "four.nc")
+        wb(path, netcdf_mod.HDF5_SIGNATURE + b"\x00" * 64)
+        with self.assertRaises(ImprintError) as caught:
+            imprint.read(path)
+        self.assertEqual(str(caught.exception), self.refusal(path, netcdf_mod.NETCDF4))
+        # A list that is neither absent nor of the kind expected.
+        path = os.path.join(self.dir, "odd.nc")
+        wb(path, whole[:8] + b"\x00\x00\x00\x0c" + whole[12:])
+        with self.assertRaises(ImprintError) as caught:
+            imprint.read(path)
+        self.assertEqual(str(caught.exception), self.refusal(path, netcdf_mod.DAMAGED))
 
 
 class WorkbookColumnTests(Base):
