@@ -1021,7 +1021,8 @@ uses that place, so other programs see it too.
 A book must have an identifier, a title and a language to be a valid EPUB.
 imprint shows them like any other key and lets them be changed, but will not
 remove one unless the command is given `--force`, and then it says what the
-book now lacks.
+book now lacks. EPUB 3 also allows no empty value, so a value that is empty
+or nothing but spaces is refused in such a book in the same way.
 
 The last of these needs saying plainly. Text files have no hidden place for
 information, so imprint writes a visible block at the top, each line marked as
