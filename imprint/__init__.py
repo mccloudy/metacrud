@@ -43,7 +43,7 @@ from .columns import (COLUMN_FIELDS, ColumnDescription, ColumnField, ColumnPrope
                       is_table, set_column_fields, sheet_names)
 from .checks import Finding, check, find_problems
 
-__version__ = "1.2.0"
+__version__ = "0.1.0.dev0"
 __all__ = [
     "Metadata", "Entry", "ImprintError", "parse_key", "format_key", "format_scope",
     "split_values",

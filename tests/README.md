@@ -56,7 +56,7 @@ ruby, perl, make, gcc, rustc, go, javac).
 ## Sample files
 
 `fixtures/` holds one real file per format or comment style. The `legacy_*`
-files were written by version 1.1 under the old name and must not be
+files were written by an earlier build under the old name and must not be
 regenerated.
 
 `make_fixtures.py` recreates the binary samples (images, PDFs, Office files).
