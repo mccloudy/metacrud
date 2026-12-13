@@ -21,6 +21,11 @@ metacrud needs Python 3.8 or later and no packages. The one exception: HDF5
 and NetCDF-4 files are handled through h5py (`pip install h5py`), and are
 refused with a sentence saying so where it is missing.
 
+**With pip**, once metacrud is on PyPI (it is not yet): `pip install
+metacrud` gives the `metacrud` and `mcrud` commands and the library, and
+`pip install "metacrud[hdf5]"` brings h5py with it. From a copy of this
+repository, `pip install .` does the same today.
+
 **Run it without installing.** The whole tool is one file:
 
 ```
@@ -291,6 +296,7 @@ unzip -p report.odt meta.xml
 | `metacrud/help/` | The guide, the worked examples and the starter template, as shown by `metacrud help` |
 | `docs/site/` | The documentation site's pages and its Sphinx configuration; `tools/build_docs.py` builds it |
 | `CHANGELOG.md` | [What changed](CHANGELOG.md) from one version to the next |
+| `pyproject.toml`, `MANIFEST.in` | The package for pip; [RELEASING.md](RELEASING.md) has the steps of a release |
 | `docs/examples/` | The files the worked examples act on, before and after ([README](docs/examples/README.md)) |
 | `tools/` | Development scripts: `build_vocabularies.py` regenerates the bundled vocabulary indexes, `build_docs.py` builds the documentation site |
 

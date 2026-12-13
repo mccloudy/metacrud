@@ -104,5 +104,7 @@ entry says what metacrud does.
   Everything exported has a docstring with an example.
 - Python 3.8 or later and the standard library alone; h5py only for HDF5 and
   NetCDF-4 files.
+- A package for pip, with the commands `metacrud` and `mcrud` and type
+  hints marked for type checkers.
 
 [Unreleased]: https://github.com/mccloudy/metacrud/commits/main

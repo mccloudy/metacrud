@@ -1,0 +1,64 @@
+# Packaging for pip.  Building a wheel needs setuptools; running metacrud
+# needs Python's standard library alone.
+
+[build-system]
+# 77 is the first setuptools that takes the license as an SPDX expression.
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "metacrud"
+dynamic = ["version"]
+description = "Embed metadata inside files that survives transfer"
+readme = "README.md"
+requires-python = ">=3.8"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE", "metacrud/vocabularies/UCUM-LICENSE.md"]
+authors = [{ name = "John A. McCloud" }]
+keywords = ["metadata", "xmp", "rdf", "dublin-core", "qudt", "csvw"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Scientific/Engineering :: Information Analysis",
+    "Topic :: Utilities",
+    "Typing :: Typed",
+]
+dependencies = []
+
+[project.optional-dependencies]
+# HDF5 and NetCDF-4 files; every other format needs nothing.
+hdf5 = ["h5py"]
+
+[project.urls]
+Repository = "https://github.com/mccloudy/metacrud"
+Changelog = "https://github.com/mccloudy/metacrud/blob/main/CHANGELOG.md"
+
+[project.scripts]
+metacrud = "metacrud.cli:main"
+mcrud = "metacrud.cli:main"
+
+[tool.setuptools]
+# Only the files named below go into the wheel beside the modules.
+include-package-data = false
+
+[tool.setuptools.packages.find]
+include = ["metacrud", "metacrud.*"]
+
+[tool.setuptools.dynamic]
+version = { attr = "metacrud.__version__" }
+
+[tool.setuptools.package-data]
+metacrud = [
+    "py.typed",
+    "help/*",
+    "shell/*",
+    "vocabularies/*",
+    "example/*",
+    "example/templates/*",
+    "example/vocabularies/*/*",
+]
