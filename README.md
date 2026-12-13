@@ -188,7 +188,8 @@ sheet is a `csvw:table` of CSV on the Web's group of tables, named by an
 `rdfs:label`; CSV on the Web itself has no word for a sheet.
 
 In the window, a table has four views, chosen in the View bar; for a workbook
-a "Sheet" box there chooses the sheet whose columns the column views show. "Sectioned" and
+a "Sheet" box in a row under it chooses the sheet whose columns the column
+views show. "Sectioned" and
 "All entries" are the lists of keys and values that every file has: the first
 under a heading per template and vocabulary, with the fields not yet set, the
 second only what is stored. Both list keys in alphabetical order; under a
