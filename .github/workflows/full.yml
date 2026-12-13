@@ -22,8 +22,6 @@ name: Full
 
 on:
   workflow_dispatch:
-  push:
-    branches: [feature/full-run]
 
 permissions:
   contents: read
