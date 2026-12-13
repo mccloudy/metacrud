@@ -517,7 +517,7 @@ Attribution:
 
 ## Principles and conventions
 
-Three principles decide how imprint stores things, and explain most of its
+Four principles decide how imprint stores things, and explain most of its
 choices:
 
 1. **Metadata is both human-readable and machine-readable.**
@@ -525,6 +525,8 @@ choices:
    written as RDF is valid RDF, and so on for every standard imprint names.
 3. **Use the format's own convention for recording metadata where there is
    one**, instead of creating our own or holding two forms in parallel.
+4. **Let humans be messy.** Let humans define what they like. Encourage
+   but don't force metadata standards.
 
 ### Where the metadata goes
 
@@ -606,6 +608,22 @@ converts between them.
 
 "Readability" is a bit of a misnomer here. What is meant more often is
 "understandability".
+
+### Allowing humans to be messy
+
+It would be great if we had standards for all types of metadata across all
+types of domains, and people would just use those standards. And while we
+have standards in many cases, we can't expect all humans to know those
+standards or look through all the standards to see how they should perfectly
+structure information. There also may be other good reasons why they don't
+want to be constrained to a previous standard. That is why we also need to
+let people just slam metadata key-value pairs into their data. It's not
+great, but if we can just get people storing metadata, I count it as a win.
+
+The software tries to let people be flexible. We let them put key-value
+pairs in that can be largely whatever they want. We'd *like* keys-and-values
+that correspond to a formal, RDF-compliant vocabulary, but if we can't get
+that, just having metadata present is enough.
 
 ## Reading without the tool
 
