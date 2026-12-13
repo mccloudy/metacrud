@@ -14577,13 +14577,13 @@ class CompressedTarTrialTests(Base):
         for path in self.trial.controls(self.dir):
             with self.subTest(archive=os.path.basename(path)):
                 suffix = path[path.index(".tar"):]
-                self.assertEqual(rb(path), self.trial.COMPRESSORS[suffix](plain))
+                self.assertEqual(rb(path), self.trial.FORMS[suffix](plain))
 
     def test_library_readers_read_only_forms_the_trial_builds(self):
         for name, library in self.trial.LIBRARIES.items():
             with self.subTest(reader=name):
                 self.assertTrue(library.offered)
-                self.assertLessEqual(set(library.offered), set(self.trial.COMPRESSORS))
+                self.assertLessEqual(set(library.offered), set(self.trial.FORMS))
                 self.assertTrue(all(text.strip() for text in library.files.values()))
                 shared = [other.files for other in self.trial.LIBRARIES.values()
                           if other.program == library.program]
@@ -14594,8 +14594,9 @@ class CompressedTarTrialTests(Base):
                                     python_tar_command, (".tar.gz",), ())
         with mock.patch.dict(self.trial.LIBRARIES, {"python": reader}):
             status, lines = self.trial_output(["python"])
-        self.assertEqual(lines, ["python: Python tarfile", "  trial.tar.gz: ok",
-                                 "  trial.tar.bz2: not offered", "  trial.tar.xz: not offered",
+        self.assertEqual(lines, ["python: Python tarfile", "  trial.tar: not offered",
+                                 "  trial.tar.gz: ok", "  trial.tar.bz2: not offered",
+                                 "  trial.tar.xz: not offered", "  control.tar: not offered",
                                  "  control.tar.gz: ok", "  control.tar.bz2: not offered",
                                  "  control.tar.xz: not offered"])
         self.assertEqual(status, 0)
@@ -14617,7 +14618,7 @@ class CompressedTarTrialTests(Base):
                                       for member in archive.getmembers()}, trial.MEMBERS)
                     self.assertIn("IMPRINT.block", archive.pax_headers)
                 suffix = path[path.index(".tar"):]
-                self.assertTrue(rb(path).endswith(trial.COMPRESSORS[suffix](plain)))
+                self.assertTrue(rb(path).endswith(trial.FORMS[suffix](plain)))
 
 
 class IndependentParserTests(Base):

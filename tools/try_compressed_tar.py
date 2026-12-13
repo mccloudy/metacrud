@@ -19,8 +19,10 @@ compressed archives. This tries the way of doing it explored on GitHub
 issue 98. The pax global header that holds imprint's block is compressed
 as a member of its own and put before the archive's original compressed
 stream, which gzip, bzip2 and xz all allow. The tool builds such an
-archive in each of the three forms, and a control archive in each without
-imprint's member, and has each reader named list and extract them,
+archive in each of the three forms, and in a fourth, the uncompressed tar
+imprint writes today, which shows a reader's trouble with imprint's header
+apart from trouble with compression. It builds a control archive in each
+form without imprint's header, and has each reader named list and extract them,
 comparing the files with the originals. A reader that fails on a control
 archive is at fault itself, whatever it does with the others.
 
@@ -57,7 +59,16 @@ MEMBERS = {
     "data.csv": b"time,depth\n2026-12-13T10:00,4.2\n",
     "notes/readme.txt": b"A trial archive.\n" * 40,
 }
-COMPRESSORS: Dict[str, Callable[[bytes], bytes]] = {
+
+
+def stored(data: bytes) -> bytes:
+    """The uncompressed form: the tar bytes as they are."""
+    return data
+
+
+# How each form the trial builds is made from tar bytes.
+FORMS: Dict[str, Callable[[bytes], bytes]] = {
+    ".tar": stored,
     ".tar.gz": gzip.compress,
     ".tar.bz2": bz2.compress,
     ".tar.xz": lzma.compress,
@@ -100,6 +111,9 @@ public class Read {
     }
 
     static InputStream decompressed(InputStream in, String name, boolean all) throws IOException {
+        if (name.endsWith(".tar")) {
+            return in;
+        }
         if (all) {
             if (name.endsWith(".gz")) {
                 return GzipCompressorInputStream.builder()
@@ -148,7 +162,9 @@ use xz2::read::XzDecoder;
 
 fn decompressed(path: &str, multi: bool) -> Box<dyn Read> {
     let file = BufReader::new(File::open(path).expect("open the archive"));
-    if path.ends_with(".gz") {
+    if path.ends_with(".tar") {
+        Box::new(file)
+    } else if path.ends_with(".gz") {
         if multi {
             Box::new(MultiGzDecoder::new(file))
         } else {
@@ -206,6 +222,9 @@ import (
 )
 
 func decompressed(path string, file io.Reader) (io.Reader, error) {
+	if strings.HasSuffix(path, ".tar") {
+		return file, nil
+	}
 	if strings.HasSuffix(path, ".gz") {
 		return gzip.NewReader(file)
 	}
@@ -244,15 +263,18 @@ func check(err error) {
 """
 
 DOTNET_READER = """\
-# Reads ARCHIVE into OUT with .NET's GZipStream and System.Formats.Tar.
+# Reads ARCHIVE into OUT with System.Formats.Tar, through GZipStream for .gz.
 param([string]$Archive, [string]$Out)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression, System.Formats.Tar
 $file = [System.IO.File]::OpenRead($Archive)
 try {
-    $gzip = [System.IO.Compression.GZipStream]::new(
-        $file, [System.IO.Compression.CompressionMode]::Decompress)
-    [System.Formats.Tar.TarFile]::ExtractToDirectory($gzip, $Out, $false)
+    $stream = $file
+    if ($Archive.EndsWith('.gz')) {
+        $stream = [System.IO.Compression.GZipStream]::new(
+            $file, [System.IO.Compression.CompressionMode]::Decompress)
+    }
+    [System.Formats.Tar.TarFile]::ExtractToDirectory($stream, $Out, $false)
 } catch {
     [Console]::Error.WriteLine($_.Exception.GetBaseException().Message)
     exit 1
@@ -308,7 +330,7 @@ def build(folder: str) -> List[str]:
     plain = plain_archive()
     header = imprint_header(plain, folder)
     paths = []
-    for suffix, compress in COMPRESSORS.items():
+    for suffix, compress in FORMS.items():
         path = os.path.join(folder, "trial" + suffix)
         with open(path, "wb") as handle:
             handle.write(compress(header) + compress(plain))
@@ -317,11 +339,11 @@ def build(folder: str) -> List[str]:
 
 
 def controls(folder: str) -> List[str]:
-    """Write the trial files, compressed as one member, into folder and
-    return their paths."""
+    """Write the trial files without imprint's header, in each form, into
+    folder and return their paths."""
     plain = plain_archive()
     paths = []
-    for suffix, compress in COMPRESSORS.items():
+    for suffix, compress in FORMS.items():
         path = os.path.join(folder, "control" + suffix)
         with open(path, "wb") as handle:
             handle.write(compress(plain))
@@ -366,6 +388,9 @@ def with_tar(program: str, archive: str, out: str) -> List[str]:
 def with_7z(program: str, archive: str, out: str) -> List[str]:
     """Have 7-Zip test the archive and take it apart in its two steps, the
     compressed file to a tar and the tar to files; what went wrong."""
+    if archive.endswith(".tar"):
+        result = run([program, "x", "-y", "-o" + out, archive])
+        return [] if result.returncode == 0 else ["x: exit %d" % result.returncode]
     middle = out + "-tar"
     problems = []
     tested = run([program, "t", archive])
@@ -474,7 +499,7 @@ def dotnet_command(folder: str) -> Prepared:
             said(framework.stdout))
 
 
-ALL_FORMS = tuple(COMPRESSORS)
+ALL_FORMS = tuple(FORMS)
 RUST_FILES = {"Cargo.toml": RUST_MANIFEST, "src/main.rs": RUST_READER}
 LIBRARIES: Dict[str, Library] = {
     "commons-compress": Library(
@@ -483,9 +508,10 @@ LIBRARIES: Dict[str, Library] = {
         "java", {"Read.java": JAVA_READER}, java_command, ALL_FORMS, ("concatenated",)),
     "rust": Library("rust", RUST_FILES, rust_command, ALL_FORMS, ("usual",)),
     "rust-multi": Library("rust", RUST_FILES, rust_command, ALL_FORMS, ("multi",)),
-    "node-tar": Library("node", {"read.js": NODE_READER}, node_command, (".tar.gz",), ()),
-    "go": Library("go", {"read.go": GO_READER}, go_command, (".tar.gz", ".tar.bz2"), ()),
-    "dotnet": Library("dotnet", {"read.ps1": DOTNET_READER}, dotnet_command, (".tar.gz",), ()),
+    "node-tar": Library("node", {"read.js": NODE_READER}, node_command, (".tar", ".tar.gz"), ()),
+    "go": Library("go", {"read.go": GO_READER}, go_command, (".tar", ".tar.gz", ".tar.bz2"), ()),
+    "dotnet": Library("dotnet", {"read.ps1": DOTNET_READER}, dotnet_command,
+                      (".tar", ".tar.gz"), ()),
 }
 
 
