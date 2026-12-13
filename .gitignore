@@ -3,3 +3,6 @@
 __pycache__/
 *.pyc
 docs/site/_build/
+# Left by building the package for pip.
+build/
+*.egg-info/

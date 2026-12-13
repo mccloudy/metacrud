@@ -5,6 +5,19 @@ exception: HDF5 and NetCDF-4 files are handled through the h5py package
 (`pip install h5py`), and are refused with a sentence saying so where it is
 missing.
 
+## With pip
+
+Once metacrud is on PyPI (it is not yet):
+
+```text
+pip install metacrud
+pip install "metacrud[hdf5]"
+```
+
+The first gives the `metacrud` and `mcrud` commands and the library; the
+second brings h5py with it. From a copy of the source, `pip install .` does
+the same today.
+
 ## Without installing
 
 The whole tool is one file, `dist/metacrud.pyz`, which Python runs as it is:

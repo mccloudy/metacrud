@@ -27,6 +27,7 @@ import doctest
 import gzip
 import hashlib
 import importlib
+import importlib.util
 import inspect
 import io
 import json
@@ -12500,6 +12501,195 @@ class DocumentationSiteTests(Base):
             with contextlib.redirect_stderr(io.StringIO()) as said:
                 self.assertEqual(builder.main([]), 1)
         self.assertEqual(said.getvalue(), "build_docs: not installed: sphinx_that_is_not_there\n")
+
+
+def setuptools_release():
+    """The first number of the installed setuptools' version, 0 when there is none."""
+    try:
+        from importlib import metadata
+        return int(metadata.version("setuptools").split(".")[0])
+    except (ImportError, ValueError, LookupError):
+        return 0
+
+
+class PackageTests(unittest.TestCase):
+    """The package for pip: the wheel and the source package that
+    pyproject.toml and MANIFEST.in describe."""
+
+    # What a build starts from; everything else in the repository is left
+    # behind, so a build leaves nothing in the working folder.
+    FILES = ("pyproject.toml", "MANIFEST.in", "README.md", "CHANGELOG.md", "LICENSE", "NOTICE",
+             "build.py")
+    FOLDERS = ("metacrud", "tests", "tools", "integration", os.path.join("docs", "site"))
+    LEFT_BEHIND = ("__pycache__", "fixtures", "_build", "*.egg-info", "*.pyc")
+    DATA_FOLDERS = ("help", "shell", "vocabularies", "example")
+
+    @classmethod
+    def setUpClass(cls):
+        if importlib.util.find_spec("build") is None or setuptools_release() < 77:
+            raise unittest.SkipTest("build or setuptools 77 is not installed")
+        cls.folder = tempfile.mkdtemp(prefix="metacrud-package-")
+        try:
+            cls.build_packages()
+        except BaseException:
+            shutil.rmtree(cls.folder, ignore_errors=True)
+            raise
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.folder, ignore_errors=True)
+
+    @classmethod
+    def build_packages(cls):
+        source = os.path.join(cls.folder, "source")
+        os.makedirs(source)
+        for name in cls.FILES:
+            shutil.copy(os.path.join(ROOT, name), os.path.join(source, name))
+        for name in cls.FOLDERS:
+            shutil.copytree(os.path.join(ROOT, name), os.path.join(source, name),
+                            ignore=shutil.ignore_patterns(*cls.LEFT_BEHIND))
+        cls.built = os.path.join(cls.folder, "built")
+        # Started outside the repository: in its root "-m build" would be
+        # the repository's own build.py, not the packaging tool.
+        result = subprocess.run(
+            [sys.executable, "-m", "build", "--no-isolation", "--outdir", cls.built, source],
+            cwd=cls.folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            universal_newlines=True, encoding="utf-8", errors="replace")
+        if result.returncode:
+            raise AssertionError("the package did not build:\n" + result.stdout)
+        cls.wheel = os.path.join(
+            cls.built, "metacrud-%s-py3-none-any.whl" % metacrud.__version__)
+        cls.sdist = os.path.join(cls.built, "metacrud-%s.tar.gz" % metacrud.__version__)
+
+    def wheel_names(self):
+        with zipfile.ZipFile(self.wheel) as archive:
+            return archive.namelist()
+
+    def wheel_file(self, name):
+        with zipfile.ZipFile(self.wheel) as archive:
+            return archive.read(name)
+
+    def info(self, name):
+        return "metacrud-%s.dist-info/%s" % (metacrud.__version__, name)
+
+    def package_files(self):
+        """Every file the installed package needs, as the wheel names them:
+        the modules, the data folders whole, and the typing marker."""
+        package = os.path.join(ROOT, "metacrud")
+        wanted = ["metacrud/py.typed"]
+        for where, folders, names in os.walk(package):
+            folders[:] = [name for name in folders if name != "__pycache__"]
+            inside = os.path.relpath(where, package).replace(os.sep, "/")
+            in_data = inside.split("/")[0] in self.DATA_FOLDERS
+            wanted.extend(("metacrud/%s/%s" % (inside, name)).replace("/./", "/")
+                          for name in names if name.endswith(".py") or in_data)
+        return sorted(wanted)
+
+    def test_both_packages_are_built(self):
+        self.assertEqual(sorted(os.listdir(self.built)),
+                         [os.path.basename(self.wheel), os.path.basename(self.sdist)])
+
+    def test_the_wheel_holds_the_package_and_nothing_else(self):
+        names = self.wheel_names()
+        ours = sorted(name for name in names if name.startswith("metacrud/"))
+        self.assertEqual(ours, self.package_files())
+        self.assertGreater(len(ours), 80)
+        self.assertEqual([name for name in names
+                          if not name.startswith(("metacrud/", self.info("")))], [])
+
+    def test_the_wheel_files_are_those_of_the_repository(self):
+        for name in self.package_files():
+            with self.subTest(file=name):
+                self.assertEqual(self.wheel_file(name), rb(os.path.join(ROOT, *name.split("/"))))
+
+    def test_the_wheel_carries_the_license_and_the_credit(self):
+        for name in ("LICENSE", "NOTICE"):
+            with self.subTest(file=name):
+                self.assertEqual(self.wheel_file(self.info("licenses/" + name)),
+                                 rb(os.path.join(ROOT, name)))
+        self.assertEqual(
+            self.wheel_file(self.info("licenses/metacrud/vocabularies/UCUM-LICENSE.md")),
+            rb(os.path.join(ROOT, "metacrud", "vocabularies", "UCUM-LICENSE.md")))
+
+    def test_what_the_wheel_says_of_itself(self):
+        said = self.wheel_file(self.info("METADATA")).decode("utf-8")
+        head = said.split("\n\n")[0].splitlines()
+        for line in ("Name: metacrud",
+                     "Version: %s" % metacrud.__version__,
+                     "Summary: Embed metadata inside files that survives transfer",
+                     "License-Expression: Apache-2.0",
+                     "Requires-Python: >=3.8",
+                     "Description-Content-Type: text/markdown"):
+            with self.subTest(line=line):
+                self.assertIn(line, head)
+        # Nothing is needed to run it; h5py comes only when asked for.
+        self.assertEqual([line for line in head if line.startswith("Requires-Dist:")],
+                         ['Requires-Dist: h5py; extra == "hdf5"'])
+        with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as handle:
+            self.assertIn(handle.read().strip(), said)
+        self.assertEqual(
+            self.wheel_file(self.info("entry_points.txt")).decode("utf-8").split(),
+            ["[console_scripts]", "mcrud", "=", "metacrud.cli:main",
+             "metacrud", "=", "metacrud.cli:main"])
+
+    def test_the_source_package_holds_what_a_build_needs_and_no_more(self):
+        with tarfile.open(self.sdist) as archive:
+            names = [name.split("/", 1)[1] for name in archive.getnames() if "/" in name]
+        self.assertEqual(sorted(set(name.split("/")[0] for name in names)),
+                         ["CHANGELOG.md", "LICENSE", "MANIFEST.in", "NOTICE", "PKG-INFO",
+                          "README.md", "metacrud", "metacrud.egg-info", "pyproject.toml",
+                          "setup.cfg"])
+        for name in self.package_files():
+            with self.subTest(file=name):
+                self.assertIn(name, names)
+
+    def test_an_installed_copy_runs_and_finds_its_files(self):
+        home = os.path.join(self.folder, "installed")
+        subprocess.run([sys.executable, "-m", "venv", home], check=True)
+        programs = os.path.join(home, "Scripts" if os.name == "nt" else "bin")
+        python = os.path.join(programs, "python")
+        installed = subprocess.run(
+            [python, "-m", "pip", "install", "--quiet", "--no-index", "--no-deps",
+             "--disable-pip-version-check", self.wheel],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+        self.assertEqual(installed.returncode, 0, installed.stdout)
+        # Started in another folder with no path of ours, so that the
+        # installed copy is the one that runs.
+        env = {name: value for name, value in os.environ.items() if name != "PYTHONPATH"}
+        env["METACRUD_CONFIG"] = os.devnull
+        for command, wanted in [
+                (["metacrud", "--version"], "metacrud %s\n" % metacrud.__version__),
+                (["mcrud", "--version"], "metacrud %s\n" % metacrud.__version__)]:
+            with self.subTest(command=command):
+                program = shutil.which(command[0], path=programs)
+                self.assertTrue(program)
+                ran = subprocess.run([program] + command[1:], cwd=self.folder, env=env,
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                     universal_newlines=True)
+                self.assertEqual((ran.returncode, ran.stdout, ran.stderr), (0, wanted, ""))
+        asked = ("import os, metacrud; "
+                 "print(os.path.dirname(os.path.dirname(os.path.abspath(metacrud.__file__)))); "
+                 "print(len(metacrud.help_text('syntax')) > 1000, "
+                 "metacrud.find_term('unit:M').label, "
+                 "len(metacrud.completion_script('bash')) > 100, "
+                 "len(metacrud.example_files()), "
+                 "os.path.exists(os.path.join(os.path.dirname(metacrud.__file__), 'py.typed')))")
+        ran = subprocess.run([python, "-c", asked], cwd=self.folder, env=env,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             universal_newlines=True)
+        self.assertEqual((ran.returncode, ran.stderr), (0, ""))
+        where, found = ran.stdout.splitlines()
+        self.assertTrue(os.path.realpath(where).startswith(os.path.realpath(home)), where)
+        self.assertEqual(found, "True Metre True %d True" % len(metacrud.example_files()))
+
+    def test_the_packages_pass_the_index_check(self):
+        if importlib.util.find_spec("twine") is None:
+            self.skipTest("twine not installed")
+        ran = subprocess.run([sys.executable, "-m", "twine", "check", "--strict",
+                              self.wheel, self.sdist],
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             universal_newlines=True, encoding="utf-8", errors="replace")
+        self.assertEqual(ran.returncode, 0, ran.stdout)
 
 
 class ChangelogTests(unittest.TestCase):

@@ -1,0 +1,10 @@
+# What the source package holds beside the modules and their data files:
+# the changelog.  The license files and the README are added by setuptools.
+include CHANGELOG.md
+# The single-file build, the tests and their sample files, the installers,
+# the documentation site and the development tools stay in the repository.
+prune dist
+prune tests
+prune integration
+prune docs
+prune tools
