@@ -12502,6 +12502,46 @@ class DocumentationSiteTests(Base):
         self.assertEqual(said.getvalue(), "build_docs: not installed: sphinx_that_is_not_there\n")
 
 
+class ChangelogTests(unittest.TestCase):
+    """CHANGELOG.md, which says what changed from one version to the next."""
+
+    HEADING = re.compile(r"^## \[([^\]]+)\](?: - (.+))?$", re.M)
+    SECTIONS = ("Added", "Changed", "Deprecated", "Removed", "Fixed", "Security")
+
+    def text(self):
+        with open(os.path.join(ROOT, "CHANGELOG.md"), encoding="utf-8") as handle:
+            return handle.read()
+
+    def release(self, version):
+        """The release number of a version: (0, 1, 0) for 0.1.0a1."""
+        return tuple(int(part) for part in re.match(r"\d+(?:\.\d+)*", version).group().split("."))
+
+    def test_unreleased_comes_first_then_versions_newest_first(self):
+        headings = self.HEADING.findall(self.text())
+        self.assertEqual(headings[0], ("Unreleased", ""))
+        versions = [name for name, _ in headings[1:]]
+        self.assertTrue(versions)
+        for name, when in headings[1:]:
+            with self.subTest(version=name):
+                self.assertRegex(name, CANONICAL_VERSION)
+                self.assertRegex(when, r"^(\d{4}-\d{2}-\d{2}|not yet released)$")
+        releases = [self.release(name) for name in versions]
+        self.assertEqual(releases, sorted(releases, reverse=True))
+
+    def test_the_version_being_worked_toward_has_an_entry(self):
+        newest = self.HEADING.findall(self.text())[1][0]
+        self.assertGreaterEqual(self.release(newest), self.release(metacrud.__version__))
+
+    def test_sections_are_those_of_the_form(self):
+        for name in re.findall(r"^### (.+)$", self.text(), re.M):
+            with self.subTest(section=name):
+                self.assertIn(name, self.SECTIONS)
+
+    def test_the_readme_points_to_it(self):
+        with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as handle:
+            self.assertIn("(CHANGELOG.md)", handle.read())
+
+
 class VersionTests(unittest.TestCase):
     """The program's version number, which is not the stored format's."""
 
