@@ -2,8 +2,10 @@
 
 Embed metadata inside files that survives transfer. Each format uses its
 own standard slot (XMP in images and PDFs, document properties in Office
-files, a comment block in text, CSV, source code and Markdown), and one tool
-gives the same view of all of them.
+files, the title and `meta` elements of a web page, a comment block in text,
+CSV and source code), and one tool gives the same view of all of them. The
+reasons behind these choices are under
+[Principles and conventions](#principles-and-conventions).
 
 Needs Python 3.8 or later (tested on 3.13). No packages to install.
 
@@ -512,6 +514,98 @@ Attribution:
   Namespace Vocabulary Terms (https://www.w3.org/ns/csvw). Status of that
   document: This document is merely a W3C-internal document. It has no official
   standing of any kind and does not represent consensus of the W3C Membership.
+
+## Principles and conventions
+
+Three principles decide how imprint stores things, and explain most of its
+choices:
+
+1. **Metadata is both human-readable and machine-readable.**
+2. **Never break a standard.** What is written as XMP is valid XMP, what is
+   written as RDF is valid RDF, and so on for every standard imprint names.
+3. **Use the format's own convention for recording metadata where there is
+   one**, instead of creating our own or holding two forms in parallel.
+
+### Where the metadata goes
+
+Following the third principle, each format falls into one of three cases:
+
+1. **Extensible Metadata Platform (XMP).** XMP is a common way for
+   unstructured data (images, video and PDFs in particular) to carry
+   metadata. If a format can carry an XMP packet, imprint writes and edits
+   that packet.
+2. **Format-specific conventions.** Microsoft Office's document properties,
+   FLAC's capitalized comment names, an HTML page's `<title>` and `<meta>`
+   elements, a Markdown file's front matter, the tags of an MP3. If a
+   format has a convention that can be used, in part or in full, it is.
+3. **Invented.** Where there is no convention and the file cannot hold an
+   XMP packet, imprint writes a block of its own design. This is the case
+   for CSV and plain text above all. The block is imprint's convention and
+   not a standard.
+
+A file never holds the same value twice. A key that the format has a place
+for is kept there and nowhere else; the rest goes in the XMP packet or the
+block.
+
+### Human-readable and machine-readable
+
+1. Metadata that makes sense to write in a human-readable way is written
+   that way. Most metadata is human-readable first.
+2. Metadata that should be an RDF-compliant block is written as one. JSON
+   files work this way: JSON-LD is written by default.
+3. A human-readable form can always be converted to compliant RDF on
+   request. Whatever the conversion needs, such as the prefixes and their
+   addresses, is stored in the file with it, and `imprint export` prints
+   the RDF from any file.
+
+An example of the two, for the columns of a table described inside a
+picture's XMP packet. Human-readable, as plain key-value lines in one text
+property (the default, `--xmp-form plain`):
+
+```xml
+<imprint:scoped><rdf:Seq>
+  <rdf:li>column[depth].qudt:hasUnit = unit:M</rdf:li>
+  <rdf:li>column[depth].qudt:hasQuantityKind = quantitykind:Depth</rdf:li>
+  <rdf:li>column[temp].qudt:hasUnit = unit:DEG_C</rdf:li>
+  <rdf:li>column[temp].dc:description = Water temperature</rdf:li>
+</rdf:Seq></imprint:scoped>
+```
+
+Machine-readable, as fully compliant, vocabulary-linked RDF
+(`--xmp-form rdf`):
+
+```xml
+<csvw:tableSchema rdf:parseType="Resource">
+  <csvw:column><rdf:Seq>
+    <rdf:li rdf:parseType="Resource">
+      <csvw:name>depth</csvw:name>
+      <qudt:hasUnit rdf:resource="http://qudt.org/vocab/unit/M"/>
+      <qudt:hasQuantityKind rdf:resource="http://qudt.org/vocab/quantitykind/Depth"/>
+    </rdf:li>
+    <rdf:li rdf:parseType="Resource">
+      <csvw:name>temp</csvw:name>
+      <qudt:hasUnit rdf:resource="http://qudt.org/vocab/unit/DEG_C"/>
+      <dc:description>Water temperature</dc:description>
+    </rdf:li>
+  </rdf:Seq></csvw:column>
+</csvw:tableSchema>
+```
+
+The second is much harder for a person to read. An RDF parser recognizes
+and understands it; a human has trouble with it. Machines and humans do not
+think the same way. Or they might, but the intuition and context we carry
+in our heads is quick and messy: the brain hides the housekeeping from us,
+and we understand things without working through the epistemological
+questions unless we want to. Or at least we think we understand what we
+see; quick and messy is also imperfect. Machines need it spelled out, and
+the example is not even everything: it shows a portion that links to other
+things bearing further, more complete semantics. I could not find a single
+common format that both humans and machines read well without making
+things unacceptably ambiguous for machines, so imprint has two forms and
+converts between them.
+
+"Readability" is a bit of a misnomer here. What is meant more often is
+"understandability".
 
 ## Reading without the tool
 
