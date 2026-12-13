@@ -14352,6 +14352,28 @@ class SourceNoticeTests(unittest.TestCase):
                 self.assertEqual(lines[:len(wanted)], wanted)
 
 
+class FullRunTests(unittest.TestCase):
+    """tools/run_full.py, which runs the suite on GitHub's machines."""
+
+    def test_allowed_skips_are_reasons_the_tests_give(self):
+        full = importlib.import_module("tools.run_full")
+        with open(os.path.join(ROOT, "tests", "test_imprint.py"), encoding="utf-8") as handle:
+            suite = handle.read()
+        self.assertEqual(sorted(full.ALLOWED_SKIPS), ["linux", "windows"])
+        for system, reasons in full.ALLOWED_SKIPS.items():
+            for reason in reasons:
+                with self.subTest(system=system, reason=reason):
+                    self.assertIn('"%s"' % reason, suite)
+
+    def test_skips_are_reported_allowed_or_not(self):
+        full = importlib.import_module("tools.run_full")
+        test = FullRunTests("test_skips_are_reported_allowed_or_not")
+        lines = full.skip_lines([(test, "needs Windows"), (test, "qpdf not installed")],
+                                full.ALLOWED_SKIPS["linux"])
+        self.assertEqual(lines, ["allowed: %s: needs Windows" % test.id(),
+                                 "not allowed: %s: qpdf not installed" % test.id()])
+
+
 class IndependentParserTests(Base):
     """Files we have written must still open in other software and show our values."""
 
