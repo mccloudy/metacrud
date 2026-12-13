@@ -101,3 +101,31 @@ jobs:
             "C:\msys64\ucrt64\bin"
           ) -join ";"
           python tools/run_full.py
+
+  compressed-tar:
+    # Compressed archives with imprint's header as a first member of their
+    # own (issue 98), read by each system's tar programs and 7-Zip. A trial:
+    # imprint does not handle compressed archives.
+    name: Compressed tar trial, ${{ matrix.system }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: Linux
+            os: ubuntu-latest
+            readers: tar bsdtar
+          - system: Windows
+            os: windows-latest
+            readers: C:\Windows\System32\tar.exe 7z
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - name: Install bsdtar
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libarchive-tools
+      - name: Read the archives
+        run: python tools/try_compressed_tar.py ${{ matrix.readers }}
