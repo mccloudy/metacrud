@@ -1249,10 +1249,10 @@ tar archives (\fB.tar\fR)
 The same block in a header at the start of the archive
 .TP
 NetCDF data files (\fB.nc\fR)
-The file's global attributes, and the attributes of its variables for keys about them
+The file's global attributes, each named by its key
 .TP
 HDF5 data files (\fB.h5\fR, \fB.hdf5\fR)
-Attributes of the file's root group, and of its datasets for keys about them; needs the h5py package
+Attributes of the file's root group, each named by its key; needs the h5py package
 .TP
 Parquet data files (\fB.parquet\fR)
 The key\-value metadata in the file's footer
@@ -1474,27 +1474,51 @@ holding the commit; the block is added to it and the commit stays first.
 The files in the archive are not touched. A compressed archive (\fB.tar.gz\fR,
 \fB.tgz\fR) is not handled: label the \fB.tar\fR before compressing it.
 .PP
-A NetCDF file (\fB.nc\fR) has attributes of its own: those of the file as a
-whole, and those of each variable. Each key is one attribute, as text:
+The three kinds of data file that follow keep a key the same way: one
+named value of the file as a whole, named by the key in full and holding
+its values as text, one to a line. A key about a column is such a value
+too, \fBcolumn[depth].qudt:hasUnit\fR. The prefixes in use are in one more,
+\fBimprint:prefixes\fR, a \fBprefix = address\fR line each. What a file calls a
+variable or a dataset is not taken for a column: \fBcolumn[NAME]\fR is a name
+you give, and its keys are kept with the file's.
+.PP
+A NetCDF file (\fB.nc\fR) has attributes of its own, and the key's attribute is
+among those of the file as a whole (the global attributes):
 .PP
 .PP
 .RS 4
 .nf
-title               dc:title, where the CF conventions put it
-institution         dc:publisher
-source              dc:source
-summary             dc:description (comment, when the file has that)
-creator_name        dc:creator
-dcterms:license     any other key, under its own name
-imprint:prefixes    the prefixes in use, a "prefix = address" line each
+dc:title                      Reef survey
+dc:creator                    Ann Lee
+column[depth].qudt:hasUnit    unit:M
+imprint:prefixes              the prefixes in use
+title                         Reef survey    (a copy, for NetCDF tools)
+creator_name                  Ann Lee        (a copy)
 .fi
 .RE
 .PP
-A key about a column that is a variable, \fBcolumn[depth].qudt:hasUnit\fR, is
-an attribute of that variable, named \fBqudt:hasUnit\fR. A convention's
-attribute holds one value; a key with several is kept under its own name,
-one value to a line. Attributes imprint did not write, such as \fBhistory\fR
-and a variable's \fBunits\fR, stay as they are and are listed as present.
+NetCDF's conventions (CF and ACDD) have names of their own for five things:
+\fBtitle\fR, \fBinstitution\fR (\fBdc:publisher\fR), \fBsource\fR, \fBsummary\fR or \fBcomment\fR
+(\fBdc:description\fR) and \fBcreator_name\fR. imprint keeps those as copies of the
+keys, so that NetCDF tools show them: a copy is written whenever its key has
+one value and taken away when the key has none or several. The key's own
+attribute is the one that counts. If another program changes a copy,
+imprint still reads the key and says so:
+.PP
+.PP
+.RS 4
+.nf
+imprint: cast.nc: attribute title differs from dc:title
+.fi
+.RE
+.PP
+and the next thing imprint writes puts the copy right. A file that has
+only the convention's attribute, as most NetCDF files do, is read by it,
+and the key gets its own attribute when you first change its value.
+Conventions' attributes that say nearly but not exactly what a key says
+(\fBkeywords\fR, \fBlicense\fR, \fBdate_created\fR, a variable's \fBunits\fR and
+\fBlong_name\fR) are left alone, as is every other attribute; those of the
+file are listed as present.
 .PP
 The attributes are in the file's header, before the data, so adding to
 them moves the data further on. The data is copied as it is and imprint
@@ -1508,15 +1532,14 @@ imprint: cast.nc: the data was moved and the variables' offsets rewritten
 .RE
 .PP
 A NetCDF\-4 file is an HDF5 file under the same extension. It gets the same
-attributes under the same names, through the HDF5 handler described next,
-and so needs what that needs.
+attributes under the same names, copies included, through the HDF5 handler
+described next, and so needs what that needs.
 .PP
 An HDF5 file (\fB.h5\fR, \fB.hdf5\fR) has attributes on its root group and on
 every group and dataset in it. Each key is an attribute of the root group
-under its own name, with the prefixes in \fBimprint:prefixes\fR; a key about a
-column that is a dataset, \fBcolumn[depth].qudt:hasUnit\fR or, for a dataset in
-a group, \fBcolumn[casts/depth].qudt:hasUnit\fR, is an attribute of that
-dataset. HDF5 is the one kind of file imprint does not write with code of
+under its own name, with the prefixes in \fBimprint:prefixes\fR; the
+attributes of its groups and datasets are not touched. HDF5 is the one
+kind of file imprint does not write with code of
 its own: it uses the h5py package, which is installed separately
 (\fBpip install h5py\fR). Without it such a file is refused:
 .PP
@@ -1545,8 +1568,7 @@ imprint:prefixes              dc = http://purl.org/dc/elements/1.1/ ...
 .fi
 .RE
 .PP
-A key about a column is in the same list under its full name, because
-Parquet has no place of its own for what is said about one column. Only
+A key about a column is in the same list under its full name. Only
 the footer is written again; the data before it is copied as it is and
 nothing moves. What other software keeps in the list (\fBpandas\fR,
 \fBARROW:schema\fR) stays and is listed as present. In Python,

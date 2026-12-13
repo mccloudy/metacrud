@@ -1004,8 +1004,8 @@ uses that place, so other programs see it too.
 | EPUB books (`.epub`) | The book's own Dublin Core metadata, in its package file |
 | ZIP archives (`.zip`) | A short block of lines in the archive's comment |
 | tar archives (`.tar`) | The same block in a header at the start of the archive |
-| NetCDF data files (`.nc`) | The file's global attributes, and the attributes of its variables for keys about them |
-| HDF5 data files (`.h5`, `.hdf5`) | Attributes of the file's root group, and of its datasets for keys about them; needs the h5py package |
+| NetCDF data files (`.nc`) | The file's global attributes, each named by its key |
+| HDF5 data files (`.h5`, `.hdf5`) | Attributes of the file's root group, each named by its key; needs the h5py package |
 | Parquet data files (`.parquet`) | The key-value metadata in the file's footer |
 | XML, XHTML | A short block in a processing instruction (`<?imprint ... ?>`) below the XML declaration |
 | HTML and XHTML pages | The page's own `<title>` and `<meta>` elements for the title, creators, description and subjects; everything else in the block |
@@ -1164,24 +1164,45 @@ holding the commit; the block is added to it and the commit stays first.
 The files in the archive are not touched. A compressed archive (`.tar.gz`,
 `.tgz`) is not handled: label the `.tar` before compressing it.
 
-A NetCDF file (`.nc`) has attributes of its own: those of the file as a
-whole, and those of each variable. Each key is one attribute, as text:
+The three kinds of data file that follow keep a key the same way: one
+named value of the file as a whole, named by the key in full and holding
+its values as text, one to a line. A key about a column is such a value
+too, `column[depth].qudt:hasUnit`. The prefixes in use are in one more,
+`imprint:prefixes`, a `prefix = address` line each. What a file calls a
+variable or a dataset is not taken for a column: `column[NAME]` is a name
+you give, and its keys are kept with the file's.
+
+A NetCDF file (`.nc`) has attributes of its own, and the key's attribute is
+among those of the file as a whole (the global attributes):
 
 ```text
-title               dc:title, where the CF conventions put it
-institution         dc:publisher
-source              dc:source
-summary             dc:description (comment, when the file has that)
-creator_name        dc:creator
-dcterms:license     any other key, under its own name
-imprint:prefixes    the prefixes in use, a "prefix = address" line each
+dc:title                      Reef survey
+dc:creator                    Ann Lee
+column[depth].qudt:hasUnit    unit:M
+imprint:prefixes              the prefixes in use
+title                         Reef survey    (a copy, for NetCDF tools)
+creator_name                  Ann Lee        (a copy)
 ```
 
-A key about a column that is a variable, `column[depth].qudt:hasUnit`, is
-an attribute of that variable, named `qudt:hasUnit`. A convention's
-attribute holds one value; a key with several is kept under its own name,
-one value to a line. Attributes imprint did not write, such as `history`
-and a variable's `units`, stay as they are and are listed as present.
+NetCDF's conventions (CF and ACDD) have names of their own for five things:
+`title`, `institution` (`dc:publisher`), `source`, `summary` or `comment`
+(`dc:description`) and `creator_name`. imprint keeps those as copies of the
+keys, so that NetCDF tools show them: a copy is written whenever its key has
+one value and taken away when the key has none or several. The key's own
+attribute is the one that counts. If another program changes a copy,
+imprint still reads the key and says so:
+
+```text
+imprint: cast.nc: attribute title differs from dc:title
+```
+
+and the next thing imprint writes puts the copy right. A file that has
+only the convention's attribute, as most NetCDF files do, is read by it,
+and the key gets its own attribute when you first change its value.
+Conventions' attributes that say nearly but not exactly what a key says
+(`keywords`, `license`, `date_created`, a variable's `units` and
+`long_name`) are left alone, as is every other attribute; those of the
+file are listed as present.
 
 The attributes are in the file's header, before the data, so adding to
 them moves the data further on. The data is copied as it is and imprint
@@ -1192,15 +1213,14 @@ imprint: cast.nc: the data was moved and the variables' offsets rewritten
 ```
 
 A NetCDF-4 file is an HDF5 file under the same extension. It gets the same
-attributes under the same names, through the HDF5 handler described next,
-and so needs what that needs.
+attributes under the same names, copies included, through the HDF5 handler
+described next, and so needs what that needs.
 
 An HDF5 file (`.h5`, `.hdf5`) has attributes on its root group and on
 every group and dataset in it. Each key is an attribute of the root group
-under its own name, with the prefixes in `imprint:prefixes`; a key about a
-column that is a dataset, `column[depth].qudt:hasUnit` or, for a dataset in
-a group, `column[casts/depth].qudt:hasUnit`, is an attribute of that
-dataset. HDF5 is the one kind of file imprint does not write with code of
+under its own name, with the prefixes in `imprint:prefixes`; the
+attributes of its groups and datasets are not touched. HDF5 is the one
+kind of file imprint does not write with code of
 its own: it uses the h5py package, which is installed separately
 (`pip install h5py`). Without it such a file is refused:
 
@@ -1223,8 +1243,7 @@ column[depth].qudt:hasUnit    unit:M
 imprint:prefixes              dc = http://purl.org/dc/elements/1.1/ ...
 ```
 
-A key about a column is in the same list under its full name, because
-Parquet has no place of its own for what is said about one column. Only
+A key about a column is in the same list under its full name. Only
 the footer is written again; the data before it is copied as it is and
 nothing moves. What other software keeps in the list (`pandas`,
 `ARROW:schema`) stays and is listed as present. In Python,

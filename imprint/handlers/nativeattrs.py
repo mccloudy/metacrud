@@ -26,10 +26,17 @@ spelling, shared by those handlers:
 A line break or a backslash inside a value is written as in the text form
 (`\\n`, `\\\\`), so the lines can be told apart.
 
-A format whose conventions already name an attribute for something (a
-NetCDF file's `title`) keeps that key there, when it has one value.  And a
-key about a column that the format has as a thing of its own (a variable, a
-dataset) is an attribute of that thing, named by the key alone.
+The attribute named by the key is the record, in every such format alike.
+Where a format's conventions name an attribute for the same thing (a NetCDF
+file's `title`), that one is kept as a copy of it, so that the format's own
+tools show the value: written whenever the key has exactly one value, taken
+away otherwise, and never read while the key's own attribute is there.  In
+a file that has only the convention's attribute, it is read as the key, and
+the key gets its own attribute when its value is first changed.
+
+A key about a column is an attribute of the file like any other, named in
+full.  Earlier versions kept it on the variable or dataset the column is,
+named by the key alone; that is still read, and moved on the next write.
 """
 from __future__ import annotations
 
@@ -42,12 +49,13 @@ from ..model import (FM_PREFIX, KNOWN_PREFIXES, Entry, ImprintError, Metadata, S
 PREFIXES_NAME = "%s:prefixes" % FM_PREFIX
 _PREFIX_LINE = "%s = %s"
 COLUMN = "column"
+DIFFERS = "attribute %s differs from %s"
 
 # What a store holds: each name with its text, None for a value that is not
 # text imprint can keep exactly.
 Named = Sequence[Tuple[str, Optional[str]]]
 # The keys a format's conventions name attributes for, each with those
-# names: the first is written, any is read.
+# names: the copy is kept under the first that is there, else the first.
 NativeNames = Sequence[Tuple[str, Tuple[str, ...]]]
 
 
@@ -154,12 +162,13 @@ def declared_among(present: Named) -> Dict[str, str]:
 
 
 def entries_among(present: Named, native: NativeNames = ()) -> Tuple[List[Entry], List[str]]:
-    """The entries about the file that its own named values hold, and the
-    names of the values that are not imprint's to edit.
+    """The entries that a file's own named values hold, and the names of
+    the values that are not imprint's to edit.
 
     A value named by a key in full is that key's.  A value a convention
-    names is its key's too, unless the key is also there under its own
-    name; of several names for one key the first that is there is read.
+    names is its key's when the key is not there under its own name, and a
+    copy of it, not read, when it is; of several names for one key only the
+    first that is there counts.
     """
     texts = dict(present)
     declared = declared_among(present)
@@ -174,12 +183,26 @@ def entries_among(present: Named, native: NativeNames = ()) -> Tuple[List[Entry]
             continue
         if found is not None and text is not None:
             entries.extend(Entry(found[0], found[1], value) for value in values_of(text))
-        elif text is not None and key and (None, key) not in held \
-                and _first_there(key, texts, native) == name:
-            entries.append(Entry(None, key, text))
-        else:
+        elif text is None or not key or _first_there(key, texts, native) != name:
             foreign.append(name)
+        elif (None, key) not in held:
+            entries.append(Entry(None, key, text))
     return entries, foreign
+
+
+def copy_notes(present: Named, native: NativeNames) -> List[str]:
+    """What there is to say about the copies a convention names: one
+    sentence for each that no longer says what its key says."""
+    texts = dict(present)
+    declared = declared_among(present)
+    notes = []
+    for key, _ in native:
+        name = _first_there(key, texts, native)
+        own = [each for each, text in present
+               if text is not None and key_named(each, declared) == (None, key)]
+        if name and own and values_of(texts[own[0]] or "") != [texts[name]]:
+            notes.append(DIFFERS % (name, own[0]))
+    return notes
 
 
 def _native_key(name: str, native: NativeNames) -> Optional[str]:
@@ -191,15 +214,16 @@ def _native_key(name: str, native: NativeNames) -> Optional[str]:
 
 
 def _first_there(key: str, texts: Mapping[str, Optional[str]], native: NativeNames) -> str:
-    """The name read for a key several names stand for: the first of them
-    that the file has as text; '' when it has none."""
+    """The name that counts for a key several names stand for: the first of
+    them that the file has as text; '' when it has none."""
     there = [name for name in dict(native)[key] if texts.get(name) is not None]
     return there[0] if there else ""
 
 
 def part_keys(present: Named, declared: Mapping[str, str]) -> Dict[str, str]:
-    """The values of a part of the file (a variable, a dataset) that are
-    read as entries about it: the key each is named by, by its name."""
+    """The values of a part of the file (a variable, a dataset) that an
+    earlier version wrote there as entries about it: the key each is named
+    by, by its name."""
     keys = {}
     for name, text in present:
         found = key_named(name, declared)
@@ -216,45 +240,45 @@ def part_entries(present: Named, declared: Mapping[str, str], scope: tuple) -> L
             for value in values_of(text or "")]
 
 
-class Wanted:
-    """The named values a file is to have for some metadata: the file's own
-    by name, those of each column that is a thing of its own by the column's
-    name, and the prefixes to declare."""
+def with_those_of_parts(entries: List[Entry], of_parts: Iterable[Entry]) -> List[Entry]:
+    """The entries of a file with those found on its parts, but for a key
+    the file itself already holds for that part."""
+    held = {(entry.scope, entry.key) for entry in entries}
+    return entries + [entry for entry in of_parts if (entry.scope, entry.key) not in held]
 
-    def __init__(self, md: Metadata, columns: Container[str], present: Named,
-                 native: NativeNames = (), native_prefixes: Sequence[str] = ()) -> None:
+
+class Wanted:
+    """The named values a file is to have for some metadata: each key in
+    full with the prefixes to declare, and the copies its conventions name."""
+
+    def __init__(self, md: Metadata, present: Named, native: NativeNames = ()) -> None:
         self.globals: Dict[str, str] = {}
-        self.of_column: Dict[str, Dict[str, str]] = {}
-        there = [name for name, text in present if text is not None]
-        beside: List[Entry] = []
+        texts = dict(present)
+        stored: List[Entry] = []
         for scope, key, values in grouped(md.entries):
-            name = _native_name(key, values, there, native) if scope is None else None
-            if name is not None:
-                self.globals[name] = values[0]
+            if scope is None and _only_in_its_copy(key, values, texts, native):
                 continue
-            beside.extend(Entry(scope, key, value) for value in values)
-            if scope is not None and len(scope) == 2 and scope[0] == COLUMN \
-                    and scope[1] in columns:
-                self.of_column.setdefault(scope[1], {})[key] = text_of(values)
-            else:
-                self.globals[format_key(scope, key)] = text_of(values)
-        self.prefixes = prefixes_beside_native(md, beside, native_prefixes)
+            self.globals[format_key(scope, key)] = text_of(values)
+            stored.extend(Entry(scope, key, value) for value in values)
+        self.prefixes = prefixes_beside_native(
+            md, stored, sorted({key.split(":", 1)[0] for key, _ in native}))
         if self.prefixes:
             self.globals[PREFIXES_NAME] = prefixes_text(self.prefixes)
+        for key, names in native:
+            values = md.get(key)
+            name = _first_there(key, texts, native) or names[0]
+            # A copy is not put where someone keeps something that is not text.
+            if len(values) == 1 and (name not in texts or texts[name] is not None):
+                self.globals[name] = values[0]
 
-    def names(self) -> List[str]:
-        """Every name wanted, the file's and the columns'."""
-        return list(self.globals) + [name for wanted in self.of_column.values()
-                                     for name in wanted]
 
-
-def _native_name(key: str, values: List[str], there: List[str],
-                 native: NativeNames) -> Optional[str]:
-    """The convention's name a key about the file is kept under, or None
-    when it is kept under its own: a key no convention names, or one with
-    several values."""
-    names = dict(native).get(key)
-    if names is None or len(values) != 1:
-        return None
-    found = [name for name in names if name in there]
-    return found[0] if found else names[0]
+def _only_in_its_copy(key: str, values: List[str], texts: Mapping[str, Optional[str]],
+                      native: NativeNames) -> bool:
+    """Whether a key is to stay where the file has it: in the attribute a
+    convention names and nowhere else, saying what is wanted.  A file that
+    someone else wrote is not given a second attribute for what it already
+    says."""
+    if key not in dict(native) or key in texts:
+        return False
+    name = _first_there(key, texts, native)
+    return bool(name) and values == [texts[name]]

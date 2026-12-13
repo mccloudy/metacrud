@@ -19,16 +19,17 @@ this is the one handler that uses a library that does not come with Python.
 imprint itself needs nothing but Python; a file of this kind is refused,
 with a sentence saying why, on a machine where h5py is not installed.
 
-    any key                             an attribute of the root group,
-                                        named by the key in full: dc:title
-    a key about a column that is a      an attribute of that dataset, named
-    dataset: column[depth].qudt:hasUnit by the key: qudt:hasUnit
-    a key about any other part          an attribute of the root group
-    the prefixes in use                 the attribute imprint:prefixes
+    any key               an attribute of the root group, named by the key
+                          in full: dc:title, column[depth].qudt:hasUnit
+    the prefixes in use   the attribute imprint:prefixes of the root group
 
-A dataset in a group is the column named by its path, `casts/depth`.  Every
-such attribute is a text string in UTF-8.  A key with several values has
-them one to a line.  Attributes imprint did not write stay as they are.
+Every such attribute is a text string in UTF-8.  A key with several values
+has them one to a line.  Attributes imprint did not write stay as they are.
+
+A dataset is not taken for a column; `column[casts/depth]` is a name like
+any other.  An earlier version kept a key about a column named as a dataset
+in that dataset's attributes; that is still read, and moved to the root
+group on the next write.
 
 h5py changes the file in place and decides where in it the attributes go,
 so a file is not byte for byte what it was after a write, nor after its
@@ -36,7 +37,8 @@ metadata is cleared again; its groups, datasets and other attributes are
 what they were.
 
 A NetCDF-4 file is an HDF5 file, and the NetCDF handler passes one here
-with the attribute names its conventions have (`title` and the rest).
+with the attribute names its conventions have (`title` and the rest), which
+are kept as copies of their keys.
 """
 from __future__ import annotations
 
@@ -45,8 +47,9 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from ..model import ImprintError, Metadata
 from ..registry import Handler, register
-from .nativeattrs import (COLUMN, NativeNames, Wanted, declared_among, entries_among,
-                          newly_read, not_ours, part_entries, part_keys)
+from .nativeattrs import (COLUMN, NativeNames, Wanted, copy_notes, declared_among,
+                          entries_among, newly_read, not_ours, part_entries, part_keys,
+                          with_those_of_parts)
 
 SIGNATURE = b"\x89HDF\r\n\x1a\n"
 NEEDS_H5PY = "HDF5 needs the h5py package"
@@ -114,44 +117,41 @@ def read(data: bytes, native: NativeNames = ()) -> Metadata:
         with h5py.File(io.BytesIO(data), "r") as file:
             present = _named(file.attrs)
             entries, foreign = entries_among(present, native)
-            md.entries.extend(entries)
             declared = declared_among(present)
-            for name, dataset in _datasets(file, h5py).items():
-                md.entries.extend(part_entries(_named(dataset.attrs), declared, (COLUMN, name)))
+            md.entries.extend(with_those_of_parts(entries, [
+                entry for name, dataset in _datasets(file, h5py).items()
+                for entry in part_entries(_named(dataset.attrs), declared, (COLUMN, name))]))
     except _FAILURES:
         raise ImprintError(UNREADABLE)
     md.prefixes.update(declared)
     md.opaque = foreign
+    md.notes.extend(copy_notes(present, native))
     return md
 
 
-def write(data: bytes, md: Metadata, native: NativeNames = (),
-          native_prefixes: Sequence[str] = ()) -> bytes:
+def write(data: bytes, md: Metadata, native: NativeNames = ()) -> bytes:
     """The content of an HDF5 file with its metadata made md.  Raises ImprintError."""
     h5py = _h5py()
     buffer = io.BytesIO(data)
     try:
         with h5py.File(buffer, "r+") as file:
-            changed = _write_into(file, md, native, native_prefixes, h5py)
+            changed = _write_into(file, md, native, h5py)
     except _FAILURES:
         raise ImprintError(UNREADABLE)
     return buffer.getvalue() if changed else data
 
 
-def _write_into(file: Any, md: Metadata, native: NativeNames,
-                native_prefixes: Sequence[str], h5py: Any) -> bool:
+def _write_into(file: Any, md: Metadata, native: NativeNames, h5py: Any) -> bool:
     """Make the attributes of an open file hold md; whether anything changed."""
-    datasets = _datasets(file, h5py)
     present = _named(file.attrs)
-    wanted = Wanted(md, datasets, present, native, native_prefixes)
+    wanted = Wanted(md, present, native)
     was = declared_among(present)
     foreign = entries_among(present, native)[1]
     changes = [(file.attrs, present, [name for name, _ in present if name not in foreign],
                 wanted.globals)]
-    for name, dataset in datasets.items():
+    for dataset in _datasets(file, h5py).values():
         held = _named(dataset.attrs)
-        changes.append((dataset.attrs, held, list(part_keys(held, was)),
-                        wanted.of_column.get(name, {})))
+        changes.append((dataset.attrs, held, list(part_keys(held, was)), {}))
     for _, held, ours, texts in changes:
         taken = newly_read(held, was, wanted.prefixes) or not_ours(held, ours, texts)
         if taken is not None:
