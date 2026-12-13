@@ -168,6 +168,12 @@ def ffmpeg_program():
     return importlib.import_module("imageio_ffmpeg").get_ffmpeg_exe()
 
 
+def unix_lines(output):
+    """A program's output with each Windows line end made a Unix one: a
+    program on Windows that writes text ends its lines with CR LF."""
+    return output.replace(b"\r\n", b"\n")
+
+
 def rb(path):
     with open(path, "rb") as fh:
         return fh.read()
@@ -7140,18 +7146,23 @@ class TarTests(Base):
             with self.subTest(file=name):
                 path = self.copy(name)
                 before = self.listed(path)
+                extracted = self.extracted(path, "before-" + name)
+                self.assertEqual(len(extracted), 2)
                 self.fill(path)
                 self.assertEqual(self.listed(path), before)
-                out = os.path.join(self.dir, "out-" + name)
-                os.mkdir(out)
-                result = subprocess.run(["tar", "-xf", path, "-C", out], capture_output=True)
-                self.assertEqual((result.returncode, result.stdout, result.stderr),
-                                 (0, b"", b""))
-                found = sorted(os.path.relpath(os.path.join(folder, each), out)
-                               for folder, _, files in os.walk(out) for each in files)
-                with tarfile.open(path, mode="r:") as archive:
-                    self.assertEqual(found, sorted(
-                        os.path.normpath(member.name) for member in archive.getmembers()))
+                self.assertEqual(self.extracted(path, "after-" + name), extracted)
+
+    def extracted(self, path, folder):
+        """The files tar takes out of an archive, as (name, content) pairs.
+        The names are compared with tar's own and not with tarfile's: from a
+        plain archive Windows' tar reads a name in the Windows code page."""
+        out = os.path.join(self.dir, folder)
+        os.mkdir(out)
+        result = subprocess.run(["tar", "-xf", path, "-C", out], capture_output=True)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"", b""))
+        return sorted((os.path.relpath(os.path.join(where, each), out),
+                       rb(os.path.join(where, each)))
+                      for where, _, files in os.walk(out) for each in files)
 
     def listed(self, path):
         result = subprocess.run(["tar", "-tvf", path], capture_output=True)
@@ -14618,9 +14629,10 @@ class IndependentParserTests(Base):
         self.fill(path)
         after = subprocess.run(["xmllint", "--c14n", path], capture_output=True)
         self.assertEqual((before.returncode, after.returncode, after.stderr), (0, 0, b""))
-        added = re.findall(rb"<\?imprint .*?\?>\n", after.stdout, flags=re.S)
+        added = re.findall(rb"<\?imprint .*?\?>\n", unix_lines(after.stdout), flags=re.S)
         self.assertEqual(len(added), 1)
-        self.assertEqual(after.stdout.replace(added[0], b""), before.stdout)
+        self.assertEqual(unix_lines(after.stdout).replace(added[0], b""),
+                         unix_lines(before.stdout))
 
     def test_wav_and_avi_with_exiftool(self):
         if not shutil.which("exiftool"):
@@ -14940,7 +14952,7 @@ class IndependentParserTests(Base):
                 md.set("dc:title", ["Reef survey"])
                 imprint.write(path, md)
                 shown = subprocess.run(["unzip", "-z", path], capture_output=True)
-                self.assertIn(b"dc:title = Reef survey\n", shown.stdout)
+                self.assertIn(b"dc:title = Reef survey\n", unix_lines(shown.stdout))
                 tested = subprocess.run(["zip", "-T", path], capture_output=True)
                 self.assertEqual(tested.returncode, 0, tested.stdout)
                 again = subprocess.run(["unzip", "-Z1", path], capture_output=True).stdout
