@@ -37,7 +37,7 @@ from pyhanko.sign import signers
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir))
 
-import imprint                                    # noqa: E402
+import metacrud                                    # noqa: E402
 
 FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
 SIGNED = "sample_signed.pdf"
@@ -47,7 +47,7 @@ SIGNED_AFTER_METADATA = "sample_signed_after_metadata.pdf"
 def throwaway_signer(folder: str) -> signers.SimpleSigner:
     """A signer with a self-signed certificate; its key is kept only in folder."""
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "imprint test signer")])
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "metacrud test signer")])
     now = datetime.datetime.now(datetime.timezone.utc)
     certificate = (
         x509.CertificateBuilder()
@@ -80,10 +80,10 @@ def sign(path: str, signer: signers.SimpleSigner) -> None:
 
 def describe(path: str, number: int) -> None:
     """Give the PDF a title and a description, keeping its earlier updates."""
-    md = imprint.read(path)
+    md = metacrud.read(path)
     md.set("dc:title", ["Title before signing %d" % number])
     md.set("dc:description", ["Described before signing %d" % number])
-    imprint.write(path, md, compact=False)
+    metacrud.write(path, md, compact=False)
 
 
 def main() -> None:

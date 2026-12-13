@@ -50,7 +50,7 @@ def write_netcdf4(path):
     with netCDF4.Dataset(path, "w", format="NETCDF4") as dataset:
         dataset.title = "Reef survey"
         dataset.institution = "Marine Lab"
-        dataset.history = "made for the imprint tests"
+        dataset.history = "made for the metacrud tests"
         dataset.createDimension("time", None)
         dataset.createDimension("depth", 3)
         depth = dataset.createVariable("depth", "f4", ("depth",))

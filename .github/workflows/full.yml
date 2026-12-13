@@ -32,7 +32,7 @@ permissions:
   contents: read
 
 env:
-  # The packages the tests check against, none of which imprint itself needs.
+  # The packages the tests check against, none of which metacrud itself needs.
   PACKAGES: >-
     pillow pypdf python-docx python-pptx openpyxl pyyaml markdown-it-py rdflib
     odfpy nbformat docutils mutagen imageio-ffmpeg pyhanko netCDF4 scipy pyarrow
@@ -115,10 +115,10 @@ jobs:
           python tools/run_full.py
 
   compressed-tar:
-    # Compressed archives with imprint's header as a first member of their
+    # Compressed archives with metacrud's header as a first member of their
     # own (issue 98), read by each system's tar programs and 7-Zip, and on
     # Linux by libraries that may stop after the first member. A trial:
-    # imprint does not handle compressed archives.
+    # metacrud does not handle compressed archives.
     name: Compressed tar trial, ${{ matrix.system }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30

@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Generate the bundled vocabulary indexes in imprint/vocabularies/.
+"""Generate the bundled vocabulary indexes in metacrud/vocabularies/.
 
 A development tool, not part of the application. It needs rdflib
 (`pip install rdflib`) to read the published Turtle files; the application
@@ -39,7 +39,7 @@ from rdflib import Graph, Literal, Namespace, URIRef
 from rdflib.namespace import OWL, RDF, RDFS
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUTPUT_DIR = os.path.join(ROOT, "imprint", "vocabularies")
+OUTPUT_DIR = os.path.join(ROOT, "metacrud", "vocabularies")
 
 DC = Namespace("http://purl.org/dc/elements/1.1/")
 DCTERMS = Namespace("http://purl.org/dc/terms/")
@@ -78,7 +78,7 @@ QUDT_ATTRIBUTION = (
 # own after the QUDT credit.  The license forbids changing UCUM's content, so the codes are
 # copied exactly as QUDT gives them.  A program that only communicates and
 # interoperates with unmodified UCUM is not a derivative work (section 1.3).
-# The license's full text is imprint/vocabularies/UCUM-LICENSE.md.
+# The license's full text is metacrud/vocabularies/UCUM-LICENSE.md.
 UCUM_LICENSE = "UCUM License 1.1"
 # The address the license gives for itself; it leads to https://ucum.org/license.
 UCUM_LICENSE_URL = "https://unitsofmeasure.org/license"
@@ -95,7 +95,7 @@ UCUM_ATTRIBUTION = (
     "BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. "
     "See the License for the specific language governing permissions and limitations "
     "under the License. (The long form of the UCUM License is printed, as stored, by "
-    "running \"imprint terms --ucum-license\".)"
+    "running \"metacrud terms --ucum-license\".)"
 )
 QUDT_RELEASE = "3.5.4"
 # DCMI's files carry no version of their own. This is the issue date of the
@@ -359,7 +359,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                         help="read the published files from DIR (named %s) instead of "
                              "downloading them" % ", ".join(s.filename for s in SOURCES))
     parser.add_argument("--output-dir", metavar="DIR", default=OUTPUT_DIR,
-                        help="where to write the indexes (default: imprint/vocabularies)")
+                        help="where to write the indexes (default: metacrud/vocabularies)")
     args = parser.parse_args(argv)
     documents = {}
     for source in SOURCES:

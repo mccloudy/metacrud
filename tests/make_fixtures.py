@@ -113,7 +113,7 @@ with tarfile.open(p("sample_empty.tar"), "w"):
 # JSON as different programs lay it out; written as bytes so nothing is translated.
 JSON_SAMPLES = {
     "sample.json": '{\n  "station": "A7",\n  "place": "caf\u00e9 \u2603",\n'
-                   '  "readings": [1.2, 1.4],\n  "nested": {"imprint": "not ours"}\n}\n',
+                   '  "readings": [1.2, 1.4],\n  "nested": {"metacrud": "not ours"}\n}\n',
     "sample_compact.json": '{"station":"A7","readings":[1.2,1.4],"nested":{"a":null}}',
     "sample_crlf.json": '\ufeff{\r\n\t"station": "A7",\r\n\t"readings": [\r\n\t\t1.2,\r\n'
                         '\t\t1.4\r\n\t]\r\n}\r\n',

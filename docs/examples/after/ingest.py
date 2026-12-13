@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ---imprint 1.0---
+# ---metacrud 1.0---
 # @prefix dc = http://purl.org/dc/elements/1.1/
 # @prefix xmpRights = http://ns.adobe.com/xap/1.0/rights/
 # @prefix dcterms = http://purl.org/dc/terms/

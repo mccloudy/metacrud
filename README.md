@@ -1,4 +1,4 @@
-# imprint
+# metacrud
 
 Embed metadata inside files that survives transfer. Each format uses its
 own standard slot (XMP in images and PDFs, document properties in Office
@@ -12,22 +12,23 @@ exception: HDF5 and NetCDF-4 files are handled through the h5py package
 (`pip install h5py`), and are refused with a sentence saying so where it is
 missing. Every other kind of file needs Python alone.
 
-New to this? Read [the guide](imprint/help/guide.md): it goes from a first
+New to this? Read [the guide](metacrud/help/guide.md): it goes from a first
 labeled file to a data table with units and a template for a team, and
-[the worked examples](imprint/help/examples.md) show complete cases. Both are
-also in the tool itself, as plain text for the terminal: `imprint help syntax`
-and `imprint help examples`. The window has a Help button (or press F1) that
-shows them. On Linux the installer adds manual pages as well: `man imprint`,
-`man imprint-guide` and `man imprint-examples`.
+[the worked examples](metacrud/help/examples.md) show complete cases. Both are
+also in the tool itself, as plain text for the terminal: `metacrud help syntax`
+and `metacrud help examples`. The window has a Help button (or press F1) that
+shows them. On Linux the installer adds manual pages as well: `man metacrud`,
+`man metacrud-guide` and `man metacrud-examples`.
 
 ## Run it
 
 ```
-python dist/imprint.pyz list report.pdf          # single-file build
-python -m imprint list report.pdf                # from this folder
+python dist/metacrud.pyz list report.pdf          # single-file build
+python -m metacrud list report.pdf                # from this folder
 ```
 
-Install the `imprint` command and the right-click "Show metadata" entry:
+Install the `metacrud` command, its short name `mcrud`, and the right-click
+"Show metadata" entry:
 
 ```
 sh integration/linux/install.sh
@@ -37,36 +38,36 @@ powershell -ExecutionPolicy Bypass -File integration\windows\install.ps1 -AddToP
 ## Commands
 
 ```
-imprint set    FILE KEY=VALUE ...     create or replace
-imprint add    FILE KEY=VALUE ...     append another value to a key
-imprint list   FILE [--json]          show everything, each part of the file under a heading
-imprint list   FILE --flat            one entry on each line, with full keys
-imprint list   FILE --template [NAME] also show the template fields the file lacks
-imprint apply  FILE --template NAME   write the templates' suggested values
+metacrud set    FILE KEY=VALUE ...     create or replace
+metacrud add    FILE KEY=VALUE ...     append another value to a key
+metacrud list   FILE [--json]          show everything, each part of the file under a heading
+metacrud list   FILE --flat            one entry on each line, with full keys
+metacrud list   FILE --template [NAME] also show the template fields the file lacks
+metacrud apply  FILE --template NAME   write the templates' suggested values
                                       (--template may be repeated; --no-default
                                       leaves the default template out)
-imprint get    FILE KEY               print one key's values
-imprint delete FILE KEY ...           remove keys
-imprint clear  FILE                   remove all metadata
-imprint column FILE NAME [FIELD=VALUE ...]  describe a column of a table, or of a
+metacrud get    FILE KEY               print one key's values
+metacrud delete FILE KEY ...           remove keys
+metacrud clear  FILE                   remove all metadata
+metacrud column FILE NAME [FIELD=VALUE ...]  describe a column of a table, or of a
                                       workbook's sheet with --sheet NAME
-imprint columns FILE [--json]         the columns of a table and their descriptions
-imprint check  FILE ...               report likely slips: mistyped keys and values, a unit
+metacrud columns FILE [--json]         the columns of a table and their descriptions
+metacrud check  FILE ...               report likely slips: mistyped keys and values, a unit
                                       that does not fit its quantity kind, a described
                                       column the table lacks, template fields not set
-imprint prefix FILE [NAME=IRI ...]    list or declare prefixes
-imprint compact FILE ...              drop the earlier metadata updates kept in PDFs
-imprint copy   SOURCE TARGET          copy metadata between files, any formats
-imprint export FILE --format turtle   Turtle, RDF/XML (rdfxml), json or lines
-imprint templates [FILE]              the templates that can be used by name, and their folders
-imprint config [FILE]                 the configuration files and the settings in force
-imprint config --example DIR          write an example configuration, template and vocabulary
-imprint formats                       supported formats
-imprint terms  [PREFIX [SEARCH]]      the vocabularies, the terms of one, or a search
-imprint gui    [FILE]                 open the window
-imprint help   [TOPIC] [--markdown]   the guide, worked examples, a starter template,
+metacrud prefix FILE [NAME=IRI ...]    list or declare prefixes
+metacrud compact FILE ...              drop the earlier metadata updates kept in PDFs
+metacrud copy   SOURCE TARGET          copy metadata between files, any formats
+metacrud export FILE --format turtle   Turtle, RDF/XML (rdfxml), json or lines
+metacrud templates [FILE]              the templates that can be used by name, and their folders
+metacrud config [FILE]                 the configuration files and the settings in force
+metacrud config --example DIR          write an example configuration, template and vocabulary
+metacrud formats                       supported formats
+metacrud terms  [PREFIX [SEARCH]]      the vocabularies, the terms of one, or a search
+metacrud gui    [FILE]                 open the window
+metacrud help   [TOPIC] [--markdown]   the guide, worked examples, a starter template,
                                       an example configuration
-imprint completion SHELL              a Tab-completion script: bash, zsh or powershell
+metacrud completion SHELL              a Tab-completion script: bash, zsh or powershell
 ```
 
 **Help with keys.** You can type any key, but you do not have to remember
@@ -80,8 +81,8 @@ means. On the
 command line, Tab completes commands, options, keys, and the values of the
 keys that take them from a list (units, quantity kinds, data types, document
 types) once completion is
-loaded for your shell: `eval "$(imprint completion bash)"` (or `zsh`), or in
-PowerShell `imprint completion powershell | Out-String | Invoke-Expression`.
+loaded for your shell: `eval "$(metacrud completion bash)"` (or `zsh`), or in
+PowerShell `metacrud completion powershell | Out-String | Invoke-Expression`.
 The Linux installer sets it up for bash and zsh. A key that looks like a slip
 is stored as typed with a note (`dc:creater is not a dc term; did you mean
 dc:creator?`), and an unknown prefix is refused with the nearest known one.
@@ -91,8 +92,8 @@ to keep the original as `FILE.bak`, and `--force` to write what the file's
 format does not allow, which is otherwise refused: removing the identifier,
 title or language of an EPUB book, an empty value in an EPUB 3 book, or
 storing in a file that keeps XMP a value XMP has no place for (a date such
-as `next week`, a second `dc:identifier`). In Python, `imprint.write(path, metadata, force=True)`,
-and `imprint.objections(path, metadata)` says beforehand what a write would
+as `next week`, a second `dc:identifier`). In Python, `metacrud.write(path, metadata, force=True)`,
+and `metacrud.objections(path, metadata)` says beforehand what a write would
 be refused for.
 
 **PDFs do not grow.** A PDF is changed by adding an update to its end; the
@@ -103,16 +104,16 @@ update larger than the original however often it is edited, and a deleted
 value is gone from it. An update that changed anything else (a filled form, a
 signature) is kept, with everything before it, so signed content is never
 touched. `--no-compact` on a command that writes, or `compact = no` in
-`imprint.conf`, keeps the earlier updates; `--compact` overrides that setting
-for one command, and `imprint compact FILE ...` drops them without changing
+`metacrud.conf`, keeps the earlier updates; `--compact` overrides that setting
+for one command, and `metacrud compact FILE ...` drops them without changing
 the metadata.
 
-**JSON files and notebooks.** The metadata is one member named `imprint` of
+**JSON files and notebooks.** The metadata is one member named `metacrud` of
 the file's top-level object (of a notebook's `metadata`); nothing else in the
 file is rewritten. It is JSON-LD by default, which any RDF or JSON-LD tool
 reads as statements about the file. A plain form (`entries` and `prefixes`)
 is there for whoever wants a shape a few lines of script can read: set
-`form = plain` under `[json]` in `imprint.conf`. Both forms are always read,
+`form = plain` under `[json]` in `metacrud.conf`. Both forms are always read,
 a file keeps the form it has, and `--json-form plain|json-ld` on a command
 that writes converts it. The guide shows both side by side.
 
@@ -121,9 +122,9 @@ two forms that are both always read. Plain, the default, keeps a key about a
 part of the file as one readable line and a value as the text you gave, with
 a list of what each prefix stands for so it can always be turned into RDF.
 RDF describes each column as a structure of its own and writes a value that
-names a term as a link. Set `form = rdf` under `[xmp]` in `imprint.conf`, or
+names a term as a link. Set `form = rdf` under `[xmp]` in `metacrud.conf`, or
 give `--xmp-form plain|rdf` to a command that writes to convert a file.
-`imprint export` gives full RDF from either.
+`metacrud export` gives full RDF from either.
 
 **Large metadata in a JPEG.** One JPEG segment holds under 64 KB. A larger
 packet is stored as Extended XMP, the XMP specification's way: the largest
@@ -133,7 +134,7 @@ not see the values that moved. A file whose extended segments do not match
 its packet is read from the standard packet alone, with a note, and is not
 written to.
 
-**Checking.** `imprint check FILE ...` changes nothing and prints one line for
+**Checking.** `metacrud check FILE ...` changes nothing and prints one line for
 each thing that looks like a slip, or nothing for a clean file:
 
 ```
@@ -143,39 +144,39 @@ data.csv: column[depth].qudt:hasUnit: error: unit:M not a unit of quantitykind:M
 
 The exit status is 1 when there is an error, and with `--strict` when there
 is a warning too, so it can run in a script. Template fields are checked as
-`imprint list --template` shows them (`--template NAME`, `--no-default`). The
+`metacrud list --template` shows them (`--template NAME`, `--no-default`). The
 window marks the same rows, `!` for a warning and `!!` for an error.
 
 ## Examples
 
 ```
-imprint set report.docx title="Q3 Sales" author="Jane Doe" owner=Finance project=Apollo
-imprint add report.docx keywords=sales keywords=finance
-imprint add --split , report.docx keywords=budget,forecast    # the same, typed as one
-imprint list report.docx
+metacrud set report.docx title="Q3 Sales" author="Jane Doe" owner=Finance project=Apollo
+metacrud add report.docx keywords=sales keywords=finance
+metacrud add --split , report.docx keywords=budget,forecast    # the same, typed as one
+metacrud list report.docx
 
-imprint set data.csv title="Station 12 weather observations"
-imprint column data.csv air_temp unit=DEG_C kind=Temperature desc="Air temperature at 2 m"
-imprint column data.csv pressure unit=HectoPA type=decimal
-imprint columns data.csv
+metacrud set data.csv title="Station 12 weather observations"
+metacrud column data.csv air_temp unit=DEG_C kind=Temperature desc="Air temperature at 2 m"
+metacrud column data.csv pressure unit=HectoPA type=decimal
+metacrud columns data.csv
 
-imprint set main.py title="Ingest job" owner="Data team" dcterms:license=MIT
-imprint set notes.md author="Jane Doe" keywords=design
+metacrud set main.py title="Ingest job" owner="Data team" dcterms:license=MIT
+metacrud set notes.md author="Jane Doe" keywords=design
 
-imprint prefix photo.jpg acme=http://acme.example/ns/
-imprint set photo.jpg acme:assetId=A-1042
+metacrud prefix photo.jpg acme=http://acme.example/ns/
+metacrud set photo.jpg acme:assetId=A-1042
 ```
 
-**Columns of a table.** `imprint column` describes one column of a CSV or TSV
+**Columns of a table.** `metacrud column` describes one column of a CSV or TSV
 file, or of a sheet of a workbook, by four fields: `unit` and `kind` (a QUDT unit and quantity kind), `type`
 (the kind of value) and `desc` (a description). It writes ordinary keys about
 that column, such as `column[air_temp].qudt:hasUnit = unit:DEG_C`, which
-`imprint set` can also write directly, in any format. A field with nothing
+`metacrud set` can also write directly, in any format. A field with nothing
 after the `=` is removed. Any other key of a column is given in full in place
 of a field's name (`dcterms:source="Sensor 4"`). A column that is not in the header row, or a unit or
 quantity kind that is not in the bundled QUDT lists, is stored as typed and
 reported with a note; the note is never written into the file.
-`imprint columns` lists every column of the header row with what is known
+`metacrud columns` lists every column of the header row with what is known
 about it, and marks a described column the header row no longer has.
 This works on `.csv`, `.tsv` and `.tab` files, read as comma-separated or, for
 the last two, tab-separated, and on workbooks (`.xlsx`, `.ods`). A workbook
@@ -220,7 +221,7 @@ language, relation, coverage and rights.
 A template never puts a blank field into a file. It shows what is missing:
 
 ```
-imprint list report.pdf --template
+metacrud list report.pdf --template
 ```
 
 prints the file's metadata, then the template fields it has no value for. The
@@ -229,9 +230,9 @@ ones; double-click a gray row to fill it in.
 
 ### Writing your own template
 
-The guide has a fuller section on templates, and `imprint help template`
+The guide has a fuller section on templates, and `metacrud help template`
 prints a commented starter to save and edit
-(`imprint help template > team.template`).
+(`metacrud help template > team.template`).
 
 A template is a small text file, one field per line, in the same form as the
 metadata itself:
@@ -260,14 +261,14 @@ column[air_temp].qudt:hasUnit = unit:DEG_C
 Use it by giving its path:
 
 ```
-imprint list data.csv --template team.template
-imprint gui  data.csv --template team.template
+metacrud list data.csv --template team.template
+metacrud gui  data.csv --template team.template
 ```
 
 To write every suggested value the file lacks in one go:
 
 ```
-imprint apply data.csv --template team.template
+metacrud apply data.csv --template team.template
 ```
 
 `apply` never replaces a value the file already has and never writes a blank.
@@ -276,17 +277,17 @@ The window's "Apply suggestions" button does the same, and takes effect on Save.
 ### Several templates on one file
 
 A template you name is used together with the default one (`dublin-core`,
-unless `imprint.conf` says otherwise), and `--template` can be given more
+unless `metacrud.conf` says otherwise), and `--template` can be given more
 than once:
 
 ```
-imprint list notes.md --template ttrpg --template astronomy
-imprint list notes.md --template ttrpg --no-default
+metacrud list notes.md --template ttrpg --template astronomy
+metacrud list notes.md --template ttrpg --no-default
 ```
 
 - The default comes first, then the others in the order named.
   `--no-default` leaves the default out.
-- `imprint list` prints one "Not set" list per template. A field that two
+- `metacrud list` prints one "Not set" list per template. A field that two
   templates have is listed once, under the first.
 - When two templates suggest a value for the same key, the last one wins.
 - Two templates that give one prefix different addresses cannot be combined.
@@ -298,19 +299,19 @@ imprint list notes.md --template ttrpg --no-default
 
 Nothing about the templates used is stored in the file.
 
-### A template library and `imprint.conf`
+### A template library and `metacrud.conf`
 
 A team keeps its templates in a folder (on the machine, on a shared drive or in
-a checked-out repository) and tells imprint where it is, once. A template in
+a checked-out repository) and tells metacrud where it is, once. A template in
 such a library is a file `NAME.template` and is used by name:
-`--template team`. imprint never fetches templates from the internet.
+`--template team`. metacrud never fetches templates from the internet.
 
-The folder is named in a configuration file, `imprint.conf`:
+The folder is named in a configuration file, `metacrud.conf`:
 
 ```
 [templates]
 library =
-    ~/imprint-templates
+    ~/metacrud-templates
     //server/share/team-templates
 default = team
 
@@ -332,7 +333,7 @@ type =
 ```
 
 - `library`: one folder on each line, searched in that order, then the
-  built-in template. A relative folder is beside the `imprint.conf` naming it.
+  built-in template. A relative folder is beside the `metacrud.conf` naming it.
   A library template named `dublin-core` replaces the built-in one.
 - `default`: the template used on every file, in the window too, in place of
   `dublin-core`. For several, write one on each line.
@@ -354,7 +355,7 @@ type =
   and links for RDF tools). A file that shows a form keeps it; `--xmp-form`
   converts it.
 - `[column fields]`: the fields every column of a table is described by, in
-  the window's column views and by short name in `imprint column`. Each line
+  the window's column views and by short name in `metacrud column`. Each line
   is a short name, then the key it is stored under; the built-in ones are
   `unit`, `kind`, `type` and `desc`. A name with nothing after the `=` takes
   a field away. Added fields are listed before the description. Taking a
@@ -366,30 +367,30 @@ over the system's, and a command-line option over all of them:
 
 | Level | Linux | Windows |
 |---|---|---|
-| user | `~/.config/imprint/imprint.conf` (or under `$XDG_CONFIG_HOME`) | `%APPDATA%\imprint\imprint.conf` |
-| project | the nearest `imprint.conf` in the file's folder or a folder above it | the same |
-| system | `/etc/imprint/imprint.conf` | `%PROGRAMDATA%\imprint\imprint.conf` |
+| user | `~/.config/metacrud/metacrud.conf` (or under `$XDG_CONFIG_HOME`) | `%APPDATA%\metacrud\metacrud.conf` |
+| project | the nearest `metacrud.conf` in the file's folder or a folder above it | the same |
+| system | `/etc/metacrud/metacrud.conf` | `%PROGRAMDATA%\metacrud\metacrud.conf` |
 
 The column fields of all three levels are used together; where two files
 give the same short name, the user's wins.
 
 Library folders of all three levels are searched, the user's first, so
-sharing a set of templates can be as simple as putting an `imprint.conf`
+sharing a set of templates can be as simple as putting a `metacrud.conf`
 with `library = templates` and that folder at the top of a shared drive or
 repository. A folder named `templates` beside any of the three files is a
 library without being listed, and is searched after the listed ones.
-`IMPRINT_CONFIG` names one file to read in place of the three (only listed
-folders are then searched); `IMPRINT_TEMPLATES` adds library folders that
+`METACRUD_CONFIG` names one file to read in place of the three (only listed
+folders are then searched); `METACRUD_TEMPLATES` adds library folders that
 are searched first.
 
-`imprint templates` lists the names that can be used and the folder each comes
-from; `imprint config` shows which files were looked for and the settings in
-force. A setting imprint does not know is an error naming the file. imprint
+`metacrud templates` lists the names that can be used and the folder each comes
+from; `metacrud config` shows which files were looked for and the settings in
+force. A setting metacrud does not know is an error naming the file. metacrud
 only reads these files; it never writes them.
 
 ### Vocabularies of your own
 
-A team can keep its own vocabulary in a folder, and imprint then offers its
+A team can keep its own vocabulary in a folder, and metacrud then offers its
 keys and values in the window and in Tab completion, notes near misses, and
 knows its prefix without a declaration. Nothing is fetched from the internet.
 
@@ -403,8 +404,8 @@ vocabularies/
 ```
 
 Vocabulary folders are a folder named `vocabularies` beside any
-`imprint.conf`, the folders listed under `[vocabularies] library` (one to a
-line, as for templates), and those in `IMPRINT_VOCABULARIES`. The folder
+`metacrud.conf`, the folders listed under `[vocabularies] library` (one to a
+line, as for templates), and those in `METACRUD_VOCABULARIES`. The folder
 holds one vocabulary file:
 
 | File | What it is |
@@ -412,10 +413,10 @@ holds one vocabulary file:
 | `.ttl` | Turtle |
 | `.jsonld` | JSON-LD whose `@context` is written in the file |
 | `.vocabulary` | a hand-written list: `key NAME = description`, `value NAME = description`, `values of KEY = NAME, NAME` |
-| `.json` | an index in the form of the bundled ones (`imprint/vocabularies/`) |
+| `.json` | an index in the form of the bundled ones (`metacrud/vocabularies/`) |
 
 A template says what a file is expected to have; a vocabulary says where a
-key comes from and which values it takes. For Turtle and JSON-LD imprint
+key comes from and which values it takes. For Turtle and JSON-LD metacrud
 works the second out: a property is a key, and the things whose type is a
 property's `rdfs:range` are that key's values. A `vocabulary.conf` beside the
 file replaces that with exactly what it names:
@@ -439,7 +440,7 @@ under = wx:Phenomenon
 
 `terms` lists names, `type` takes every term of a class, `under` every term
 below one in the hierarchy (`skos:broader`, `rdfs:subClassOf`), `except`
-takes names away. `imprint terms wx` shows the keys and the values of each
+takes names away. `metacrud terms wx` shows the keys and the values of each
 key that result. A local vocabulary with the prefix of a bundled one is used
 in its place.
 
@@ -448,10 +449,10 @@ TriG or quoted statements), and a JSON-LD context given as an address is
 refused; either is reported with the file's name, and for Turtle the line.
 
 An example of all of it, with every setting explained in comments, ships
-with the tool: `imprint help config` and `imprint help vocabulary` print the
-two settings files, and `imprint config --example DIR` writes them into a
+with the tool: `metacrud help config` and `metacrud help vocabulary` print the
+two settings files, and `metacrud config --example DIR` writes them into a
 folder with a small vocabulary and a template. The installers put the set in
-`~/.config/imprint/examples` (Windows: `%APPDATA%\imprint\examples`), where
+`~/.config/metacrud/examples` (Windows: `%APPDATA%\metacrud\examples`), where
 it is not in use until copied or pointed at.
 
 ## Looking up terms
@@ -461,16 +462,16 @@ kinds are bundled, so
 they can be looked up without a network connection:
 
 ```
-imprint terms              # the vocabularies, with version and license
-imprint terms dc           # the 15 Dublin Core elements and what each means
-imprint terms dcterms      # the wider DCMI Metadata Terms
-imprint terms csvw         # the CSV on the Web properties, used to describe columns
-imprint terms unit         # QUDT units: name, label, symbol, UCUM code, quantity kinds
-imprint terms quantitykind # QUDT quantity kinds
-imprint terms dcmitype     # the DCMI document types, the values of dc:type
+metacrud terms              # the vocabularies, with version and license
+metacrud terms dc           # the 15 Dublin Core elements and what each means
+metacrud terms dcterms      # the wider DCMI Metadata Terms
+metacrud terms csvw         # the CSV on the Web properties, used to describe columns
+metacrud terms unit         # QUDT units: name, label, symbol, UCUM code, quantity kinds
+metacrud terms quantitykind # QUDT quantity kinds
+metacrud terms dcmitype     # the DCMI document types, the values of dc:type
 
-imprint terms unit hPa                        # search: a name, word, symbol or code
-imprint terms unit celsius --kind Temperature # only the units of one quantity kind
+metacrud terms unit hPa                        # search: a name, word, symbol or code
+metacrud terms unit celsius --kind Temperature # only the units of one quantity kind
 ```
 
 A search shows the closest match first. `--json` gives the same information
@@ -492,16 +493,16 @@ definition. For QUDT it keeps each current unit's or
 quantity kind's name, English label and symbol, and the quantity kinds a unit
 measures. Each unit also carries its UCUM code, exactly as QUDT gives it. The
 UCUM codes are not under QUDT's license but under the UCUM License, Version
-1.1; its full text is in `imprint/vocabularies/UCUM-LICENSE.md` and is printed
-by `imprint terms --ucum-license`. For CSV on the Web it keeps each property's name, label and
+1.1; its full text is in `metacrud/vocabularies/UCUM-LICENSE.md` and is printed
+by `metacrud terms --ucum-license`. For CSV on the Web it keeps each property's name, label and
 definition, with the wording unchanged. Other vocabularies are not bundled;
-their keys still work, but `imprint terms` cannot describe them unless they
+their keys still work, but `metacrud terms` cannot describe them unless they
 are added as local vocabularies (above).
 
 The bundled vocabularies change only with a new release of this tool. Nothing
 is downloaded when it runs.
 
-Attribution (`imprint help licenses` prints the same notices from the
+Attribution (`metacrud help licenses` prints the same notices from the
 installed tool):
 
 - Dublin Core - Portions of this software may use RDF schemas Copyright © 2011
@@ -520,7 +521,7 @@ installed tool):
   on an “AS IS” BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either
   express or implied. See the License for the specific language governing
   permissions and limitations under the License. (The long form of the UCUM
-  License is printed, as stored, by running `imprint terms --ucum-license`.)
+  License is printed, as stored, by running `metacrud terms --ucum-license`.)
 - CSVW - Copyright © 2017 W3C® (MIT, ERCIM, Keio, Beihang). W3C liability,
   trademark and permissive document license rules apply
   (https://www.w3.org/copyright/document-license-2023/). Copyright © 2023 W3C®.
@@ -531,12 +532,12 @@ installed tool):
 
 ## Principles and conventions
 
-Four principles decide how imprint stores things, and explain most of its
+Four principles decide how metacrud stores things, and explain most of its
 choices:
 
 1. **Metadata is both human-readable and machine-readable.**
 2. **Never break a standard.** What is written as XMP is valid XMP, what is
-   written as RDF is valid RDF, and so on for every standard imprint names.
+   written as RDF is valid RDF, and so on for every standard metacrud names.
 3. **Use the format's own convention for recording metadata where there is
    one**, instead of creating our own or holding two forms in parallel.
 4. **Let humans be messy.** Let humans define what they like. Encourage
@@ -548,15 +549,15 @@ Following the third principle, each format falls into one of three cases:
 
 1. **Extensible Metadata Platform (XMP).** XMP is a common way for
    unstructured data (images, video and PDFs in particular) to carry
-   metadata. If a format can carry an XMP packet, imprint writes and edits
+   metadata. If a format can carry an XMP packet, metacrud writes and edits
    that packet.
 2. **Format-specific conventions.** Microsoft Office's document properties,
    FLAC's capitalized comment names, an HTML page's `<title>` and `<meta>`
    elements, a Markdown file's front matter, the tags of an MP3. If a
    format has a convention that can be used, in part or in full, it is.
 3. **Invented.** Where there is no convention and the file cannot hold an
-   XMP packet, imprint writes a block of its own design. This is the case
-   for CSV and plain text above all. The block is imprint's convention and
+   XMP packet, metacrud writes a block of its own design. This is the case
+   for CSV and plain text above all. The block is metacrud's convention and
    not a standard.
 
 A file never holds the same value twice. A key that the format has a place
@@ -571,7 +572,7 @@ block.
    files work this way: JSON-LD is written by default.
 3. A human-readable form can always be converted to compliant RDF on
    request. Whatever the conversion needs, such as the prefixes and their
-   addresses, is stored in the file with it, and `imprint export` prints
+   addresses, is stored in the file with it, and `metacrud export` prints
    the RDF from any file.
 
 An example of the two, for the columns of a table described inside a
@@ -579,12 +580,12 @@ picture's XMP packet. Human-readable, as plain key-value lines in one text
 property (the default, `--xmp-form plain`):
 
 ```xml
-<imprint:scoped><rdf:Seq>
+<metacrud:scoped><rdf:Seq>
   <rdf:li>column[depth].qudt:hasUnit = unit:M</rdf:li>
   <rdf:li>column[depth].qudt:hasQuantityKind = quantitykind:Depth</rdf:li>
   <rdf:li>column[temp].qudt:hasUnit = unit:DEG_C</rdf:li>
   <rdf:li>column[temp].dc:description = Water temperature</rdf:li>
-</rdf:Seq></imprint:scoped>
+</rdf:Seq></metacrud:scoped>
 ```
 
 Machine-readable, as fully compliant, vocabulary-linked RDF
@@ -617,7 +618,7 @@ see; quick and messy is also imperfect. Machines need it spelled out, and
 the example is not even everything: it shows a portion that links to other
 things bearing further, more complete semantics. I could not find a single
 common format that both humans and machines read well without making
-things unacceptably ambiguous for machines, so imprint has two forms and
+things unacceptably ambiguous for machines, so metacrud has two forms and
 converts between them.
 
 "Readability" is a bit of a misnomer here. What is meant more often is
@@ -644,13 +645,29 @@ standard the file is written in: a value XMP has no way to hold, such as a
 date written as `next week`, is refused in a file that keeps XMP unless the
 command is given `--force`.
 
+## Former names
+
+metacrud was called imprint, and before that filemeta. Files labeled under
+either name still read as they did, and the next write puts them in the
+current form: the block marker (`---imprint 1.0---`, `---filemeta 1.0---`),
+the namespaces (`urn:imprint:1.0/`, `urn:imprint:local/`,
+`urn:filemeta:1.0/`) and the names of the JSON member, the Vorbis comment,
+the tar header entry and the XML instruction all become metacrud's. The
+samples in `tests/fixtures/` named `renamed_*`, `former_*` and `legacy_*`
+were written by those earlier builds and are what the tests read.
+
+Configuration is not carried over: `imprint.conf`, its folders and the
+`IMPRINT_*` environment variables are not looked for. Rename them to
+`metacrud.conf`, `metacrud` and `METACRUD_*`. The installers remove an
+installation made under either former name.
+
 ## Reading without the tool
 
 The metadata is plain text inside the file:
 
 ```
 grep '^# ' data.csv                                   # CSV, TXT, # languages
-sed -n '/---imprint/,/---end---/p' main.c notes.md    # any source or Markdown file
+sed -n '/---metacrud/,/---end---/p' main.c notes.md    # any source or Markdown file
 grep -a -A200 '<?xpacket begin' photo.png             # PNG, JPG, PDF
 unzip -p report.docx docProps/core.xml docProps/custom.xml
 unzip -p report.odt meta.xml
@@ -660,13 +677,13 @@ unzip -p report.odt meta.xml
 
 | Path | Contents |
 |---|---|
-| `imprint/` | Application code ([README](imprint/README.md)), including the key syntax reference |
-| `imprint/handlers/` | One module per format family ([README](imprint/handlers/README.md)) |
+| `metacrud/` | Application code ([README](metacrud/README.md)), including the key syntax reference |
+| `metacrud/handlers/` | One module per format family ([README](metacrud/handlers/README.md)) |
 | `tests/` | Test suite and sample files ([README](tests/README.md)) |
 | `integration/` | Right-click installers for Windows and Linux ([README](integration/README.md)) |
-| `build.py` | Builds `dist/imprint.pyz` and the Linux manual pages in `dist/man/` |
-| `imprint/shell/` | The Tab-completion scripts for bash, zsh and PowerShell, as printed by `imprint completion` |
-| `imprint/help/` | The guide, the worked examples and the starter template, as shown by `imprint help` |
+| `build.py` | Builds `dist/metacrud.pyz` and the Linux manual pages in `dist/man/` |
+| `metacrud/shell/` | The Tab-completion scripts for bash, zsh and PowerShell, as printed by `metacrud completion` |
+| `metacrud/help/` | The guide, the worked examples and the starter template, as shown by `metacrud help` |
 | `docs/examples/` | The files the worked examples act on, before and after ([README](docs/examples/README.md)) |
 | `tools/` | Development scripts: `build_vocabularies.py` regenerates the bundled vocabulary indexes |
 
@@ -674,16 +691,16 @@ unzip -p report.odt meta.xml
 
 Copyright 2026 John A. McCloud.
 
-imprint is licensed under the Apache License, Version 2.0; the file `LICENSE`
+metacrud is licensed under the Apache License, Version 2.0; the file `LICENSE`
 holds its full text, unaltered. It comes with no warranty.
 
-Anyone who passes imprint on, changed or unchanged, or builds on it, must
+Anyone who passes metacrud on, changed or unchanged, or builds on it, must
 keep the copyright notices in the source files and carry the credit in the
 file `NOTICE`:
 
 ```
-This product includes or is based on the imprint software by John A. McCloud
-(https://github.com/mccloudy/imprint).
+This product includes or is based on the metacrud software by John A. McCloud
+(https://github.com/mccloudy/metacrud).
 ```
 
 The license requires that credit to be readable in at least one of these
@@ -694,7 +711,7 @@ places:
 - a display the work generates, such as an "About" box, where such notices
   normally appear.
 
-Both files are also inside `dist/imprint.pyz`. The bundled vocabularies keep
+Both files are also inside `dist/metacrud.pyz`. The bundled vocabularies keep
 their own licenses, listed under "Looking up terms" above.
 
 ## Tests
