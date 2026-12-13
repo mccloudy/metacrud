@@ -12469,6 +12469,11 @@ class KeyTests(Base):
              "creator=\n"),
             (["complete", "--", "nosuch", "--x"], ""),
             (["complete"], ""),
+            # A word not yet begun, as PowerShell asks for it.
+            (["complete", "--new-word", "--", "help"],
+             "syntax\nexamples\ntemplate\nconfig\nvocabulary\nlicenses\n"),
+            (["complete", "--new-word", "help"], self.run_cli("complete", "--", "help", "")[1]),
+            (["complete", "--new-word", "--"], self.run_cli("complete", "--", "")[1]),
         ]:
             with self.subTest(argv=argv):
                 self.assertEqual(self.run_cli(*argv), (0, expected, ""))
