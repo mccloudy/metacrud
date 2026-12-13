@@ -23,8 +23,11 @@ Register-ArgumentCompleter -Native -CommandName imprint, imprint.cmd -ScriptBloc
     $words = @($commandAst.CommandElements | Select-Object -Skip 1 |
         Where-Object { $_.Extent.StartOffset -lt $cursorPosition } |
         ForEach-Object { $_.Extent.Text.Trim('"', "'") })
-    if ($wordToComplete -eq '') { $words += '""' }
-    $replies = @(imprint complete -- @words 2>$null)
+    # An empty argument does not reach imprint the same way in every
+    # PowerShell, so a word not yet begun is asked for by --new-word.
+    $new = @()
+    if ($wordToComplete -eq '') { $new = @('--new-word') }
+    $replies = @(imprint complete @new -- @words 2>$null)
     foreach ($reply in $replies) {
         if ($reply) {
             [System.Management.Automation.CompletionResult]::new(

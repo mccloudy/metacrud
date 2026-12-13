@@ -12469,6 +12469,11 @@ class KeyTests(Base):
              "creator=\n"),
             (["complete", "--", "nosuch", "--x"], ""),
             (["complete"], ""),
+            # A word not yet begun, as PowerShell asks for it.
+            (["complete", "--new-word", "--", "help"],
+             "syntax\nexamples\ntemplate\nconfig\nvocabulary\nlicenses\n"),
+            (["complete", "--new-word", "help"], self.run_cli("complete", "--", "help", "")[1]),
+            (["complete", "--new-word", "--"], self.run_cli("complete", "--", "")[1]),
         ]:
             with self.subTest(argv=argv):
                 self.assertEqual(self.run_cli(*argv), (0, expected, ""))
@@ -12535,6 +12540,58 @@ class KeyTests(Base):
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.decode("utf-8"), "_imprint\n")
+
+    # Loads the completion script, then asks for what Tab would offer at the
+    # end of each line it is given, and prints the offers of each on a line.
+    POWERSHELL_SCRIPT = (
+        "imprint completion powershell | Out-String | Invoke-Expression\n"
+        "foreach ($line in $args) {\n"
+        "    $found = [System.Management.Automation.CommandCompletion]::CompleteInput(\n"
+        "        $line, $line.Length, $null)\n"
+        "    ($found.CompletionMatches | ForEach-Object { $_.CompletionText }) -join '|'\n"
+        "}\n")
+
+    def powershell_environment(self):
+        """An environment with an imprint command that runs this source tree:
+        on Windows an imprint.cmd, as the installer makes one."""
+        if os.name != "nt":
+            return self.command_on_path()
+        folder = os.path.join(self.dir, "bin")
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, "imprint.cmd"), "w", encoding="utf-8",
+                  newline="\r\n") as handle:
+            handle.write('@echo off\n"%s" -m imprint %%*\n' % sys.executable)
+        return dict(os.environ, PATH=folder + os.pathsep + os.environ["PATH"], PYTHONPATH=ROOT)
+
+    def test_powershell_script_completes_in_powershell(self):
+        """Windows PowerShell 5.1 and PowerShell 7 offer what imprint itself offers."""
+        shells = [shell for shell in ("powershell", "pwsh") if shutil.which(shell)]
+        if not shells:
+            self.skipTest("PowerShell not available")
+        path = self.csv_with_columns()
+        cases = [("imprint se", ["se"]),
+                 ("imprint help ", ["help", ""]),
+                 ("imprint list --fl", ["list", "--fl"]),
+                 ("imprint set '%s' dc:cre" % path, ["set", path, "dc:cre"]),
+                 ("imprint get '%s' column[p" % path, ["get", path, "column[p"]),
+                 ("imprint set '%s' " % path, ["set", path, ""])]
+        script = os.path.join(self.dir, "complete.ps1")
+        wb(script, self.POWERSHELL_SCRIPT.encode("utf-8"))
+        expected = ["|".join(self.run_cli("complete", "--", *words)[1].splitlines())
+                    for _, words in cases]
+        for shell in shells:
+            with self.subTest(shell=shell):
+                result = subprocess.run(
+                    [shutil.which(shell), "-NoProfile", "-NonInteractive", "-ExecutionPolicy",
+                     "Bypass", "-File", script] + [line for line, _ in cases],
+                    env=self.powershell_environment(), cwd=self.dir, capture_output=True,
+                    timeout=300)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                offered = result.stdout.decode("utf-8").splitlines()
+                for (line, _), offers, wanted in zip(cases, offered, expected):
+                    with self.subTest(shell=shell, line=line):
+                        self.assertEqual(offers, wanted)
+                self.assertEqual(len(offered), len(cases), result.stdout)
 
 
 class CheckTests(Base):
