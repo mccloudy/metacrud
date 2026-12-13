@@ -28,7 +28,7 @@ imprint \- embed metadata inside files that survives transfer
 .br
 \fBimprint copy\fR [\-\-backup] [\-\-force] [\-\-compact] [\-\-no\-compact] [\-\-json\-form FORM] [\-\-xmp\-form FORM] SOURCE TARGET
 .br
-\fBimprint export\fR [\-\-format turtle|json|lines] FILE
+\fBimprint export\fR [\-\-format turtle|rdfxml|json|lines] FILE
 .br
 \fBimprint templates\fR [\-\-json] [FILE]
 .br
@@ -311,11 +311,11 @@ Write the metadata of a JSON file or notebook as json\-ld or plain, converting w
 .TP
 \fB\-\-xmp\-form FORM\fR
 Write metadata kept as XMP (pictures, PDF, sound, video) as plain or rdf, converting what is there.
-.SS "imprint export [\-\-format turtle|json|lines] FILE"
-Convert metadata to Turtle, JSON or plain lines.
+.SS "imprint export [\-\-format turtle|rdfxml|json|lines] FILE"
+Convert metadata to Turtle, RDF/XML, JSON or plain lines.
 .PP
 .TP
-\fB\-\-format turtle|json|lines\fR
+\fB\-\-format turtle|rdfxml|json|lines\fR
 The form to write (default: turtle).
 .SS "imprint templates [\-\-json] [FILE]"
 List the templates that can be used by name, and where each comes from.
