@@ -709,7 +709,8 @@ class App(tk.Tk):
         self.save_button = ttk.Button(bottom, text="Save", command=self.save)
         self.save_button.pack(side="right")
         ttk.Button(bottom, text="Revert", command=self.reload).pack(side="right", padx=4)
-        # What the selected row's key means; two lines high so the window keeps its shape.
+        # The selected row's findings, or what its key means; two lines high so the
+        # window keeps its shape.
         self.described = tk.StringVar()
         described = tk.Label(self, textvariable=self.described, foreground="#444", height=2,
                              anchor="nw", justify="left")
@@ -805,7 +806,7 @@ class App(tk.Tk):
     def _describe_selected(self) -> None:
         """Show what there is to say about the selected row, for those not using the mouse."""
         row = self._selected_row()
-        self.described.set(self.editor.row_note(row) if row else "")
+        self.described.set(self.editor.row_line(row) if row else "")
 
     def _refresh(self):
         for tooltip in self.tooltips:

@@ -14001,17 +14001,28 @@ class WindowLogicTests(Base):
         heading = gui.COLUMN_ROW + str(len(editor.header))
         self.assertEqual(editor.row_severities(),
                          {key: "warning", unit: "error", column: "error", heading: "error"})
+        # One finding: the hover note has it, an empty line, then what the key means;
+        # the description line has the finding alone.
+        self.assertEqual(editor.row_note(unit),
+                         "error: unit:DEG_C not a unit of quantitykind:Mass\n\n"
+                         + editor.row_description(unit))
+        self.assertEqual(editor.row_line(unit),
+                         "error: unit:DEG_C not a unit of quantitykind:Mass")
+        # A key nothing is known about has the finding and no more.
+        self.assertEqual(editor.row_description(key), "")
         self.assertEqual(editor.row_note(key),
                          "warning: not a dc term; did you mean dc:creator?")
-        self.assertEqual(editor.row_note(unit),
-                         "error: unit:DEG_C not a unit of quantitykind:Mass  "
-                         + editor.row_description(unit))
-        self.assertTrue(editor.row_note(column).startswith(
-            "error: not a column in the header; did you mean air_temp?  "))
-        # A row with no finding says what it always said.
+        self.assertEqual(editor.row_line(key), editor.row_note(key))
+        self.assertEqual(editor.row_note(column),
+                         "error: not a column in the header; did you mean air_temp?\n\n"
+                         + editor.row_description(column))
+        # A row with no finding says what it always said, in both places.
         title = self.row_of(editor, "dc:title")
+        self.assertTrue(editor.row_description(title))
         self.assertEqual(editor.row_note(title), editor.row_description(title))
+        self.assertEqual(editor.row_line(title), editor.row_description(title))
         self.assertEqual(editor.row_note("nonsense"), "")
+        self.assertEqual(editor.row_line("nonsense"), "")
         # Fields that are not set have rows of their own and are not findings.
         self.assertTrue(editor.missing_fields())
         self.assertEqual({finding.message.split()[0] for finding in editor.findings()},
@@ -14021,6 +14032,19 @@ class WindowLogicTests(Base):
             text = handle.read()
         self.assertNotIn("did you mean", text)
         self.assertNotIn("not a", text)
+
+    def test_several_findings_about_a_row_are_a_line_each(self):
+        _, editor = self.open()
+        editor.add("column[air_tmp].qudt:hasUnit", "unit:NOPE")
+        row = self.row_of(editor, "column[air_tmp].qudt:hasUnit")
+        said = ["error: unit:NOPE not a unit term",
+                "error: not a column in the header; did you mean air_temp?"]
+        self.assertEqual(editor.row_said(row), said)
+        described = editor.row_description(row)
+        self.assertTrue(described)
+        self.assertEqual(editor.row_note(row), "\n".join(said) + "\n\n" + described)
+        self.assertEqual(editor.row_line(row), "  ".join(said))
+        self.assertNotIn("\n", editor.row_line(row))
 
     def test_findings_of_a_file_that_is_not_a_table(self):
         _, editor = self.open("sample.txt")
@@ -14052,6 +14076,14 @@ class WindowLogicTests(Base):
         self.assertEqual(app.described.get(),
                          "warning: not a dc term; did you mean dc:creator?")
         self.assertEqual(app.tooltip.describe(unit), app.editor.row_note(unit))
+        # The description line has the findings in place of the meaning; the hover note both.
+        app.tree.selection_set(unit)
+        app.update()
+        self.assertEqual(app.described.get(), app.editor.row_line(unit))
+        self.assertNotIn(app.editor.row_description(unit), app.described.get())
+        app.tree.selection_set(title)
+        app.update()
+        self.assertEqual(app.described.get(), app.editor.row_description(title))
         outline = self.choose_view(app, gui.VIEW_OUTLINE)
         heading = gui.COLUMN_ROW + str(len(app.editor.header))
         self.assertEqual(outline.tree.item(unit, "tags"), ("error",))
