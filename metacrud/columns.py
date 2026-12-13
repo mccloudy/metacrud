@@ -613,7 +613,7 @@ def set_column_fields(md: Metadata, name: str, fields: Mapping[str, str],
         sheet: The sheet of a workbook whose column is meant.
 
     Returns:
-        Sentences for the user: usually nothing.
+        Sentences for the user, usually none.
 
     Raises:
         MetacrudError: A name is neither a short name nor a key; nothing

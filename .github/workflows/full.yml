@@ -36,7 +36,7 @@ env:
   PACKAGES: >-
     pillow pypdf python-docx python-pptx openpyxl pyyaml markdown-it-py rdflib
     odfpy nbformat docutils mutagen imageio-ffmpeg pyhanko netCDF4 scipy pyarrow
-    h5py duckdb
+    h5py duckdb sphinx sphinx-rtd-theme myst-parser
   # The Node packages the MDX check compiles and draws a page with.
   NODE_PACKAGES: "@mdx-js/mdx react react-dom"
 

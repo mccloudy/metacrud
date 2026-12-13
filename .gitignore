@@ -1,0 +1,5 @@
+# Build output and compiled files.  dist/ is not here: the built
+# application and its manual pages are kept in the repository.
+__pycache__/
+*.pyc
+docs/site/_build/
