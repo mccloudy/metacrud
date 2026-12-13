@@ -802,22 +802,34 @@ def cmd_completion(args) -> int:
 def cmd_complete(argv: List[str]) -> int:
     """Answer a completion script: print the candidates for the words it passes.
 
-    The words are given as typed, after "--"; bash instead passes
-    --bash-line LINE WORDBREAKS.  Nothing is ever reported as an error, because
-    the output goes to someone in the middle of typing a command.
+    The words are given as typed, after "--".  A script that is to complete a
+    word not yet begun passes --new-word first instead of an empty word last,
+    because PowerShell passes an empty argument differently from version to
+    version.  bash instead passes --bash-line LINE WORDBREAKS.  Nothing is ever
+    reported as an error, because the output goes to someone in the middle of
+    typing a command.
     """
     parser = build_parser()
     try:
         if argv[:1] == ["--bash-line"] and len(argv) == 3:
             replies = complete_bash_line(argv[1], argv[2], parser)
         else:
-            replies = complete_words(argv[1:] if argv[:1] == ["--"] else argv, parser)
+            replies = complete_words(_typed_words(argv), parser)
     except ImprintError:
         # A configuration or vocabulary that cannot be read: the command itself will say so.
         replies = []
     for reply in replies:
         print(reply)
     return 0
+
+
+def _typed_words(argv: List[str]) -> List[str]:
+    """The words a completion script passes, with an empty one at the end
+    when it begins with --new-word."""
+    new_word = argv[:1] == ["--new-word"]
+    words = argv[1:] if new_word else argv
+    words = words[1:] if words[:1] == ["--"] else words
+    return words + [""] if new_word else words
 
 
 def cmd_check(args) -> int:

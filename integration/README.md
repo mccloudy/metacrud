@@ -64,8 +64,10 @@ Requires Python 3 from python.org (the installer looks for `python.exe`, then
 the `py` launcher, and ignores the Microsoft Store stub). On Windows 11 the
 entry is under **Show more options**.
 
-For Tab completion in PowerShell, add this line to your profile
-(`notepad $PROFILE`):
+For Tab completion in PowerShell, `imprint` has to be a command on your path
+(install with `-AddToPath`, then open a new terminal). Add this line to your
+profile (`notepad $PROFILE`); Windows PowerShell and PowerShell 7 each have
+their own:
 `imprint completion powershell | Out-String | Invoke-Expression`
 
 ## Upgrading from filemeta
