@@ -1,0 +1,63 @@
+# Copyright 2026 John A. McCloud
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Builds the documentation site from docs/site/ and publishes it on GitHub
+# Pages. Started by hand only (the Actions tab, or
+# `gh workflow run docs.yml`): nothing runs on a push or a pull request.
+# The repository's Pages setting must name "GitHub Actions" as its source.
+
+name: Documentation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build the site
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - name: Install what the site needs
+        run: python -m pip install -r docs/site/requirements.txt
+      - name: Build, with a warning counted as an error
+        run: python tools/build_docs.py
+      - name: Leave out what only the build itself uses
+        run: rm -rf docs/site/_build/html/.doctrees docs/site/_build/html/.buildinfo
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: docs/site/_build/html
+
+  publish:
+    name: Publish on Pages
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
