@@ -44,7 +44,7 @@ jobs:
         run: python tools/build_docs.py
       - name: Leave out what only the build itself uses
         run: rm -rf docs/site/_build/html/.doctrees docs/site/_build/html/.buildinfo
-      - uses: actions/upload-pages-artifact@v4
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: docs/site/_build/html
 
@@ -60,4 +60,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

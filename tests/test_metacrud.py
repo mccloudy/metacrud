@@ -48,6 +48,7 @@ import wave
 from xml.parsers import expat
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -12658,6 +12659,12 @@ class PackageTests(unittest.TestCase):
             self.assertEqual(archive.pax_headers, {})
         self.assertEqual(owners, {("root", "root", 0, 0)})
 
+    def test_the_packages_pass_the_check_made_before_an_upload(self):
+        checker = importlib.import_module("tools.check_packages")
+        for path in (self.wheel, self.sdist):
+            with self.subTest(package=os.path.basename(path)):
+                self.assertEqual(checker.problems_of(path), [])
+
     def test_the_wheel_carries_the_license_and_the_credit(self):
         for name in ("LICENSE", "NOTICE"):
             with self.subTest(file=name):
@@ -15414,6 +15421,127 @@ class SourceNoticeTests(unittest.TestCase):
                 if lines[0].startswith(self.FIRST_LINES):
                     lines = lines[1:]
                 self.assertEqual(lines[:len(wanted)], wanted)
+
+
+def source_package(path, files, owner="root", number=0):
+    """Write a .tar.gz at path holding files, a name-to-bytes mapping, each
+    owned by owner."""
+    with tarfile.open(path, "w:gz") as archive:
+        for name, data in files.items():
+            entry = tarfile.TarInfo(name)
+            entry.size = len(data)
+            entry.uname = entry.gname = owner
+            entry.uid = entry.gid = number
+            archive.addfile(entry, io.BytesIO(data))
+    return path
+
+
+def wheel_package(path, files):
+    """Write a wheel at path holding files, a name-to-bytes mapping."""
+    with zipfile.ZipFile(path, "w") as archive:
+        for name, data in files.items():
+            archive.writestr(name, data)
+    return path
+
+
+class PackageCheckTests(unittest.TestCase):
+    """tools/check_packages.py, which looks through the packages built for
+    an upload for anything that names the machine or person that built them."""
+
+    FILES = {"pkg-1.0/PKG-INFO": b"Name: pkg\nAuthor: Ada Marlow\n\nA package.\n",
+             "pkg-1.0/pkg/__init__.py": b"WORD = 'adapt'\n"}
+
+    def setUp(self):
+        self.checker = importlib.import_module("tools.check_packages")
+        self.dir = tempfile.mkdtemp(prefix="metacrud-test-")
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+
+    def path(self, name):
+        return os.path.join(self.dir, name)
+
+    def sdist(self, files=None, **owner):
+        return source_package(self.path("pkg-1.0.tar.gz"), dict(self.FILES, **(files or {})),
+                              **owner)
+
+    def wheel(self, files=None):
+        files = dict({name[len("pkg-1.0/"):].replace("PKG-INFO", "pkg-1.0.dist-info/METADATA"):
+                      data for name, data in self.FILES.items()}, **(files or {}))
+        return wheel_package(self.path("pkg-1.0-py3-none-any.whl"), files)
+
+    def test_a_package_with_nothing_wrong_has_no_problems(self):
+        for path in (self.sdist(), self.wheel()):
+            with self.subTest(package=os.path.basename(path)):
+                self.assertEqual(self.checker.problems_of(path, ["marlowe", "/home/marlowe"]), [])
+
+    def test_a_source_package_that_names_its_builder_as_owner(self):
+        self.assertEqual(self.checker.problems_of(self.sdist(owner="marlowe", number=1000), []),
+                         ["files owned by marlowe:marlowe (1000:1000)"])
+
+    def test_a_name_is_found_as_a_whole_word_and_a_path_anywhere(self):
+        files = {"pkg-1.0/pkg/notes.txt": b"built by ada in /home/ada/work\n"}
+        self.assertEqual(self.checker.named_in(b"adapt, Ada and nevada", ["ada"]), [])
+        self.assertEqual(self.checker.named_in(b"left by ada.", ["ada"]), ["ada"])
+        problems = self.checker.problems_of(self.sdist(files), ["ada", "/home/ada"])
+        self.assertIn("pkg-1.0/pkg/notes.txt names ada", problems)
+        self.assertIn("pkg-1.0/pkg/notes.txt names /home/ada", problems)
+        self.assertIn("the archive names /home/ada", problems)
+
+    def test_a_name_in_the_name_of_a_file(self):
+        problems = self.checker.problems_of(self.wheel({"pkg/marlowe/x.py": b""}), ["marlowe"])
+        self.assertIn("pkg/marlowe/x.py names marlowe", problems)
+
+    def test_what_an_editor_left_behind(self):
+        for name in (".x.py.swp", "x.py~", "x.py.orig", ".DS_Store", "__pycache__/x.pyc"):
+            with self.subTest(name=name):
+                self.assertEqual(self.checker.problems_of(self.wheel({"pkg/" + name: b""}), []),
+                                 ["holds pkg/" + name])
+
+    def test_an_address_in_the_package_details(self):
+        details = b"Name: pkg\nAuthor-email: Ada <ada@example.org>\n\nAuthor-email: in the text\n"
+        self.assertEqual(
+            self.checker.problems_of(self.sdist({"pkg-1.0/PKG-INFO": details}), []),
+            ["pkg-1.0/PKG-INFO has an Author-email line"])
+        self.assertEqual(
+            self.checker.problems_of(self.wheel({"pkg-1.0.dist-info/METADATA": details}), []),
+            ["pkg-1.0.dist-info/METADATA has an Author-email line"])
+
+    def test_a_path_kept_in_the_compression_header(self):
+        inner = source_package(self.path("inner.tar.gz"), self.FILES)
+        with gzip.open(inner) as handle:
+            content = handle.read()
+        # Python's own writer keeps the bare name, so the header is made here.
+        packer = zlib.compressobj(9, zlib.DEFLATED, -zlib.MAX_WBITS)
+        target = self.path("pkg-1.0.tar.gz")
+        with open(target, "wb") as raw:
+            raw.write(b"\x1f\x8b\x08\x08" + bytes(4) + b"\x02\xff"
+                      + b"/home/marlowe/pkg-1.0.tar\0"
+                      + packer.compress(content) + packer.flush()
+                      + struct.pack("<LL", zlib.crc32(content), len(content) & 0xFFFFFFFF))
+        self.assertEqual(self.checker.stored_name(target), "/home/marlowe/pkg-1.0.tar")
+        self.assertEqual(self.checker.problems_of(target, []),
+                         ["compression header keeps the path /home/marlowe/pkg-1.0.tar"])
+
+    def test_the_command_prints_problems_or_checksums(self):
+        good, bad, other = self.wheel(), self.sdist(owner="marlowe"), self.path("notes.txt")
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = self.checker.main([good, bad, other])
+        self.assertEqual(code, 1)
+        self.assertEqual(out.getvalue(),
+                         "%s  pkg-1.0-py3-none-any.whl\n" % hashlib.sha256(rb(good)).hexdigest())
+        self.assertEqual(err.getvalue(),
+                         "check_packages: %s: files owned by marlowe:marlowe (0:0)\n"
+                         "check_packages: %s: neither a wheel nor a source package\n"
+                         % (bad, other))
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(self.checker.main([good]), 0)
+            self.assertEqual(self.checker.main([]), 2)
+
+    def test_this_machine_is_what_is_looked_for(self):
+        words = self.checker.machine_words()
+        self.assertIn(os.path.expanduser("~"), words)
+        self.assertEqual([word for word in words if word.lower() in self.checker.ORDINARY_NAMES],
+                         [])
 
 
 class FullRunTests(unittest.TestCase):
