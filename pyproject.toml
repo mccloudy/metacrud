@@ -35,7 +35,9 @@ dependencies = []
 hdf5 = ["h5py"]
 
 [project.urls]
+Documentation = "https://mccloudy.github.io/metacrud/"
 Repository = "https://github.com/mccloudy/metacrud"
+Issues = "https://github.com/mccloudy/metacrud/issues"
 Changelog = "https://github.com/mccloudy/metacrud/blob/main/CHANGELOG.md"
 
 [project.scripts]
