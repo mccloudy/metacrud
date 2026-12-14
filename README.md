@@ -21,10 +21,10 @@ metacrud needs Python 3.8 or later and no packages. The one exception: HDF5
 and NetCDF-4 files are handled through h5py (`pip install h5py`), and are
 refused with a sentence saying so where it is missing.
 
-**With pip:** `pip install --pre metacrud` gives the `metacrud` and `mcrud`
-commands and the library, and `pip install --pre "metacrud[hdf5]"` brings
-h5py with it. The versions so far are pre-releases, which pip installs only
-with `--pre`. From a copy of this repository, `pip install .` does the same.
+**With pip:** `pip install metacrud` gives the `metacrud` and `mcrud`
+commands and the library, and `pip install "metacrud[hdf5]"` brings h5py
+with it. The versions so far are pre-releases. From a copy of this
+repository, `pip install .` does the same.
 
 **Run it without installing.** The whole tool is one file:
 

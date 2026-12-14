@@ -83,5 +83,6 @@ used for this: it holds the committed single-file build.
   relative to the repository: every link in it is a full address, and a test
   keeps it so.
 - The account that uploads is shown on the project's page as its maintainer.
-- pip installs a pre-release only when asked: `pip install --pre metacrud`,
-  or the exact version.
+- pip installs a pre-release without being asked while the project has no
+  other kind of release. Once there is a full release, a pre-release is
+  installed only with `--pre` or by its exact version.
