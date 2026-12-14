@@ -103,8 +103,10 @@ for entry in md.entries:                           # each key and its value
 for entry in md.entries:
     print(metacrud.format_key(entry.scope, entry.key), "=", entry.value)
 
-for finding in metacrud.check("weather.csv"):      # what may be a slip
-    print(finding.line("weather.csv"))
+# Things that look like mistakes: a unit that doesn't fit its quantity kind,
+# a misspelled key, a template field left empty. Nothing is refused.
+for finding in metacrud.check("weather.csv"):
+    print(finding.severity, finding.subject(), finding.message)
 
 print(metacrud.to_turtle(md))                      # the same metadata as RDF
 ```
