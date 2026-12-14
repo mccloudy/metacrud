@@ -21,10 +21,10 @@ metacrud needs Python 3.8 or later and no packages. The one exception: HDF5
 and NetCDF-4 files are handled through h5py (`pip install h5py`), and are
 refused with a sentence saying so where it is missing.
 
-**With pip:** `pip install --pre metacrud` gives the `metacrud` and `mcrud`
-commands and the library, and `pip install --pre "metacrud[hdf5]"` brings
-h5py with it. The versions so far are pre-releases, which pip installs only
-with `--pre`. From a copy of this repository, `pip install .` does the same.
+**With pip:** `pip install metacrud` gives the `metacrud` and `mcrud`
+commands and the library, and `pip install "metacrud[hdf5]"` brings h5py
+with it. The versions so far are pre-releases. From a copy of this
+repository, `pip install .` does the same.
 
 **Run it without installing.** The whole tool is one file:
 
@@ -95,14 +95,19 @@ md.add("dc:subject", "weather")
 metacrud.set_column_fields(md, "air_temp", {"unit": "DEG_C", "desc": "Air temperature"})
 metacrud.write("weather.csv", md)                  # only the metadata in the file changes
 
-for entry in metacrud.read("weather.csv").entries:
-    print(metacrud.format_key(entry.scope, entry.key), "=", entry.value)
+for entry in md.entries:                           # each key with a value
+    print(entry.key, "=", entry.value)
 
 for finding in metacrud.check("weather.csv"):      # what may be a slip
     print(finding.line("weather.csv"))
 
 print(metacrud.to_turtle(md))                      # the same metadata as RDF
 ```
+
+An entry about one part of a file, such as a column, has that part in
+`entry.scope`, which is `None` for the file as a whole.
+`metacrud.format_key(entry.scope, entry.key)` gives the key as the command
+line writes it: `column[air_temp].qudt:hasUnit`.
 
 Every function and class has a docstring with its arguments, what it
 returns, the errors it raises and an example that the tests run:

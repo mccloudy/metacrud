@@ -71,7 +71,7 @@ from .columns import (COLUMN_FIELDS, ColumnDescription, ColumnField, ColumnPrope
 from .checks import Finding, check, find_problems
 from .export import to_json, to_rdfxml, to_turtle
 
-__version__ = "0.1.0a1"
+__version__ = "0.1.0a2.dev0"
 __all__ = [
     "Metadata", "Entry", "MetacrudError", "parse_key", "format_key", "format_scope",
     "split_values",
