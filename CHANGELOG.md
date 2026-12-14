@@ -10,7 +10,11 @@ because every form metacrud has ever written is still read.
 
 ## [Unreleased]
 
-Nothing yet.
+### Changed
+
+- `metacrud check` reports a template field that is not set as a warning,
+  not an error, so a file is no longer failed for leaving out fields that
+  nothing requires. `--strict` still counts it as a failure.
 
 ## [0.1.0a1] - 2026-12-13
 

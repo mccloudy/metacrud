@@ -19,10 +19,10 @@
     error    a unit that is not a unit of the quantity kind beside it
     error    a unit or quantity kind that is not a term at all
     error    a described column the header row does not have
-    error    a template field that is not set
     error    in a file that keeps its metadata as XMP, a value XMP does not allow
     warning  a key that is not a term of its vocabulary
     warning  a value that is not on its key's list
+    warning  a template field that is not set
 
 Nothing here changes or refuses anything: any key and any value may be
 stored, and a finding only says that one of them looks like a slip.
@@ -56,8 +56,9 @@ class Finding:
 
     Any key and any value may be stored, so a finding is only a pointer to
     what may be a slip.  An error is something that cannot be right as it
-    stands (a unit that does not fit its quantity kind, a template field
-    not set); a warning is something unusual (a key its vocabulary lacks).
+    stands (a unit that does not fit its quantity kind); a warning is
+    something unusual or left out (a key its vocabulary lacks, a template
+    field not set).
 
     Attributes:
         severity: ``"error"`` or ``"warning"``.
@@ -221,7 +222,7 @@ def find_problems(md: Metadata, template: Optional[Template] = None,
         >>> for finding in metacrud.find_problems(md, template, ["depth"], metacrud.Config()):
         ...     print(finding.severity, finding.subject(), finding.message, sep=" | ")
         error | column[depth].qudt:hasUnit | unit:M not a unit of quantitykind:Temperature
-        error | dc:title | not set (template team)
+        warning | dc:title | not set (template team)
     """
     config = config or load_config()
     findings = _unknown_keys(md, config)
@@ -344,9 +345,10 @@ def _sheet_slips(md: Metadata, sheets: Sequence[Tuple[str, Sequence[str]]]) -> L
 
 
 def _absent_fields(md: Metadata, template: Template) -> List[Finding]:
-    """An error for each template field the metadata has no value for."""
+    """A warning for each template field the metadata has no value for: a
+    template says what a file is expected to have and requires nothing."""
     missing = template.missing(md)
-    return [Finding(ERROR, field.scope, field.key, "not set (template %s)" % title)
+    return [Finding(WARNING, field.scope, field.key, "not set (template %s)" % title)
             for title, fields in template.sections()
             for field in fields if field in missing]
 

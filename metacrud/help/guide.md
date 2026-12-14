@@ -957,7 +957,7 @@ $ metacrud check weather.csv
 weather.csv: dc:creater: warning: not a dc term; did you mean dc:creator?
 weather.csv: column[pressure].qudt:hasUnit: error: unit:HectoPA not a unit of quantitykind:Temperature
 weather.csv: column[wind]: error: not a column in the header
-weather.csv: dc:subject: error: not set (template dublin-core)
+weather.csv: dc:subject: warning: not set (template dublin-core)
 ```
 
 There is a line like the last one for every template field that is not set.
@@ -967,13 +967,15 @@ There is a line like the last one for every template field that is not set.
 | a unit that is not a unit of the quantity kind beside it | error |
 | a unit or quantity kind that is not a term at all | error |
 | a described column the header row does not have | error |
-| a template field that is not set | error |
 | in a picture, PDF, sound or video file: a value XMP does not allow | error |
 | a key its vocabulary does not have | warning |
 | a value that is not on its key's list | warning |
+| a template field that is not set | warning |
 
 A warning refuses nothing. You may store any key and any value; a warning
-only says that one of them may not be what you meant.
+only says that one of them may not be what you meant. A template says what
+a file is expected to have and requires none of it, so a field left out is
+a warning too; `--strict` is for when the fields must be there.
 
 The exit status is 0 when there is nothing or only warnings, 1 when there is
 an error, and 2 when a file could not be read. With `--strict` a warning
