@@ -10,11 +10,19 @@ because every form metacrud has ever written is still read.
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [0.1.0a2] - 2026-12-14
+
 ### Changed
 
 - `metacrud check` reports a template field that is not set as a warning,
   not an error, so a file is no longer failed for leaving out fields that
   nothing requires. `--strict` still counts it as a failure.
+- The install instructions no longer ask for `pip install --pre`: pip
+  installs a pre-release without it while there is no other release.
+- The README's Python example shows a plain loop over the entries beside
+  the one that writes each key in full.
 
 ## [0.1.0a1] - 2026-12-13
 
