@@ -21,10 +21,10 @@ metacrud needs Python 3.8 or later and no packages. The one exception: HDF5
 and NetCDF-4 files are handled through h5py (`pip install h5py`), and are
 refused with a sentence saying so where it is missing.
 
-**With pip**, once metacrud is on PyPI (it is not yet): `pip install
-metacrud` gives the `metacrud` and `mcrud` commands and the library, and
-`pip install "metacrud[hdf5]"` brings h5py with it. From a copy of this
-repository, `pip install .` does the same today.
+**With pip:** `pip install --pre metacrud` gives the `metacrud` and `mcrud`
+commands and the library, and `pip install --pre "metacrud[hdf5]"` brings
+h5py with it. The versions so far are pre-releases, which pip installs only
+with `--pre`. From a copy of this repository, `pip install .` does the same.
 
 **Run it without installing.** The whole tool is one file:
 
@@ -42,7 +42,7 @@ sh integration/linux/install.sh
 powershell -ExecutionPolicy Bypass -File integration\windows\install.ps1 -AddToPath
 ```
 
-[integration/README.md](integration/README.md) says where everything is put,
+[integration/README.md](https://github.com/mccloudy/metacrud/blob/main/integration/README.md) says where everything is put,
 how to load Tab completion on Windows, and how to uninstall.
 
 ## Use it
@@ -108,7 +108,7 @@ Every function and class has a docstring with its arguments, what it
 returns, the errors it raises and an example that the tests run:
 `help(metacrud)` lists them by what they are for, and `help(metacrud.write)`
 shows one. Every error metacrud reports is a `metacrud.MetacrudError`.
-[docs/site/library.md](docs/site/library.md) walks through templates,
+[docs/site/library.md](https://mccloudy.github.io/metacrud/library.html) walks through templates,
 vocabularies, columns, known keys and values, and the site's reference page
 is made from the docstrings.
 
@@ -116,12 +116,12 @@ is made from the docstrings.
 
 | Where | What |
 |---|---|
-| `metacrud help syntax` | The guide, from a first labeled file to a data table with units and a template for a team ([as Markdown](metacrud/help/guide.md)) |
-| `metacrud help examples` | Worked examples, as commands with their output ([as Markdown](metacrud/help/examples.md)) |
+| `metacrud help syntax` | The guide, from a first labeled file to a data table with units and a template for a team ([as Markdown](https://github.com/mccloudy/metacrud/blob/main/metacrud/help/guide.md)) |
+| `metacrud help examples` | Worked examples, as commands with their output ([as Markdown](https://github.com/mccloudy/metacrud/blob/main/metacrud/help/examples.md)) |
 | `metacrud help template`, `config`, `vocabulary`, `licenses` | A starter template, a commented `metacrud.conf`, a commented vocabulary, and the notices of the bundled vocabularies |
 | `man metacrud`, `man metacrud-guide`, `man metacrud-examples` | The same on Linux, once installed |
 | The window's Help button (F1) | The same text |
-| [docs/site/](docs/site/) | The documentation site, as Markdown pages: [installing](docs/site/install.md), [commands](docs/site/commands.md), [the window](docs/site/window.md), [templates](docs/site/templates.md), [configuration](docs/site/configuration.md), [vocabularies of your own](docs/site/vocabularies.md), [looking up terms](docs/site/terms.md), [supported formats](docs/site/formats.md), [using metacrud from Python](docs/site/library.md) and the library reference |
+| [docs/site/](https://mccloudy.github.io/metacrud/) | The documentation site, as Markdown pages: [installing](https://mccloudy.github.io/metacrud/install.html), [commands](https://mccloudy.github.io/metacrud/commands.html), [the window](https://mccloudy.github.io/metacrud/window.html), [templates](https://mccloudy.github.io/metacrud/templates.html), [configuration](https://mccloudy.github.io/metacrud/configuration.html), [vocabularies of your own](https://mccloudy.github.io/metacrud/vocabularies.html), [looking up terms](https://mccloudy.github.io/metacrud/terms.html), [supported formats](https://mccloudy.github.io/metacrud/formats.html), [using metacrud from Python](https://mccloudy.github.io/metacrud/library.html) and the library reference |
 
 To read the site in a browser, with the library reference made from the
 docstrings:
@@ -131,7 +131,7 @@ pip install -r docs/site/requirements.txt
 python tools/build_docs.py                        # writes docs/site/_build/html/index.html
 ```
 
-[CHANGELOG.md](CHANGELOG.md) says what changed from one version to the next.
+[CHANGELOG.md](https://github.com/mccloudy/metacrud/blob/main/CHANGELOG.md) says what changed from one version to the next.
 
 `metacrud formats` lists the supported formats and where each keeps its
 metadata: pictures (PNG, JPEG, GIF, WebP, TIFF, SVG, HEIC, AVIF), PDF, sound
@@ -287,17 +287,17 @@ unzip -p report.odt meta.xml
 
 | Path | Contents |
 |---|---|
-| `metacrud/` | Application code ([README](metacrud/README.md)), including the key syntax reference |
-| `metacrud/handlers/` | One module per format family ([README](metacrud/handlers/README.md)) |
-| `tests/` | Test suite and sample files ([README](tests/README.md)) |
-| `integration/` | Right-click installers for Windows and Linux ([README](integration/README.md)) |
+| `metacrud/` | Application code ([README](https://github.com/mccloudy/metacrud/blob/main/metacrud/README.md)), including the key syntax reference |
+| `metacrud/handlers/` | One module per format family ([README](https://github.com/mccloudy/metacrud/blob/main/metacrud/handlers/README.md)) |
+| `tests/` | Test suite and sample files ([README](https://github.com/mccloudy/metacrud/blob/main/tests/README.md)) |
+| `integration/` | Right-click installers for Windows and Linux ([README](https://github.com/mccloudy/metacrud/blob/main/integration/README.md)) |
 | `build.py` | Builds `dist/metacrud.pyz` and the Linux manual pages in `dist/man/` |
 | `metacrud/shell/` | The Tab-completion scripts for bash, zsh and PowerShell, as printed by `metacrud completion` |
 | `metacrud/help/` | The guide, the worked examples and the starter template, as shown by `metacrud help` |
 | `docs/site/` | The documentation site's pages and its Sphinx configuration; `tools/build_docs.py` builds it |
-| `CHANGELOG.md` | [What changed](CHANGELOG.md) from one version to the next |
-| `pyproject.toml`, `MANIFEST.in` | The package for pip; [RELEASING.md](RELEASING.md) has the steps of a release |
-| `docs/examples/` | The files the worked examples act on, before and after ([README](docs/examples/README.md)) |
+| `CHANGELOG.md` | [What changed](https://github.com/mccloudy/metacrud/blob/main/CHANGELOG.md) from one version to the next |
+| `pyproject.toml`, `MANIFEST.in` | The package for pip; [RELEASING.md](https://github.com/mccloudy/metacrud/blob/main/RELEASING.md) has the steps of a release |
+| `docs/examples/` | The files the worked examples act on, before and after ([README](https://github.com/mccloudy/metacrud/blob/main/docs/examples/README.md)) |
 | `tools/` | Development scripts: `build_vocabularies.py` regenerates the bundled vocabulary indexes, `build_docs.py` builds the documentation site |
 
 ## License

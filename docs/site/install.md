@@ -7,16 +7,15 @@ missing.
 
 ## With pip
 
-Once metacrud is on PyPI (it is not yet):
-
 ```text
-pip install metacrud
-pip install "metacrud[hdf5]"
+pip install --pre metacrud
+pip install --pre "metacrud[hdf5]"
 ```
 
 The first gives the `metacrud` and `mcrud` commands and the library; the
-second brings h5py with it. From a copy of the source, `pip install .` does
-the same today.
+second brings h5py with it. The versions so far are pre-releases, which pip
+installs only with `--pre`. From a copy of the source, `pip install .` does
+the same.
 
 ## Without installing
 

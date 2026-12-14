@@ -12,7 +12,7 @@ because every form metacrud has ever written is still read.
 
 Nothing yet.
 
-## [0.1.0a1] - not yet released
+## [0.1.0a1] - 2026-12-13
 
 The first pre-release. There is no earlier version to compare with, so this
 entry says what metacrud does.

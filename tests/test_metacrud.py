@@ -12778,7 +12778,18 @@ class ChangelogTests(unittest.TestCase):
 
     def test_the_readme_points_to_it(self):
         with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as handle:
-            self.assertIn("(CHANGELOG.md)", handle.read())
+            self.assertIn(
+                "(https://github.com/mccloudy/metacrud/blob/main/CHANGELOG.md)", handle.read())
+
+    def test_every_link_in_the_readme_is_a_full_address(self):
+        # The package index shows a copy of the README, where a link
+        # relative to the repository leads nowhere.  A link to a heading of
+        # the README itself stays as it is.
+        with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as handle:
+            targets = re.findall(r"\]\(([^)\s]+)\)", handle.read())
+        self.assertGreater(len(targets), 20)
+        self.assertEqual([target for target in targets
+                          if not target.startswith(("https://", "http://", "#"))], [])
 
 
 class VersionTests(unittest.TestCase):
