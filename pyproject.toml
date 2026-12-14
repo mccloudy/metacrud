@@ -68,3 +68,9 @@ metacrud = [
 # What an editor or a merge tool leaves beside a data file stays out.
 [tool.setuptools.exclude-package-data]
 "*" = ["*~", "*.bak", "*.orig", "*.rej", "*.sw?", ".*"]
+
+# A source package records who owned each file on the machine that built
+# it.  Name no one.
+[tool.distutils.sdist]
+owner = "root"
+group = "root"

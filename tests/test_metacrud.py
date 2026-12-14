@@ -12651,6 +12651,13 @@ class PackageTests(unittest.TestCase):
             with self.subTest(kind=kind):
                 self.assertEqual(strays_among(names), [])
 
+    def test_the_source_package_does_not_name_who_built_it(self):
+        with tarfile.open(self.sdist) as archive:
+            owners = {(member.uname, member.gname, member.uid, member.gid)
+                      for member in archive.getmembers()}
+            self.assertEqual(archive.pax_headers, {})
+        self.assertEqual(owners, {("root", "root", 0, 0)})
+
     def test_the_wheel_carries_the_license_and_the_credit(self):
         for name in ("LICENSE", "NOTICE"):
             with self.subTest(file=name):
