@@ -95,7 +95,12 @@ md.add("dc:subject", "weather")
 metacrud.set_column_fields(md, "air_temp", {"unit": "DEG_C", "desc": "Air temperature"})
 metacrud.write("weather.csv", md)                  # only the metadata in the file changes
 
-for entry in metacrud.read("weather.csv").entries:
+for entry in md.entries:                           # each key and its value
+    print(entry.key, "=", entry.value)
+
+# An entry about one part of the file, such as a column, keeps that part in
+# entry.scope. format_key writes the key with it: column[air_temp].qudt:hasUnit
+for entry in md.entries:
     print(metacrud.format_key(entry.scope, entry.key), "=", entry.value)
 
 for finding in metacrud.check("weather.csv"):      # what may be a slip
