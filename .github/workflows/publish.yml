@@ -1,0 +1,85 @@
+# Copyright 2026 John A. McCloud
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Builds the package for pip on GitHub's machine, checks it, and uploads it
+# to TestPyPI or PyPI. Started by hand only (the Actions tab, or
+# `gh workflow run publish.yml -f index=testpypi`): nothing runs on a push,
+# a pull request or a tag.
+#
+# No token is kept anywhere: the package index trusts this workflow in this
+# repository ("trusted publishing"), which is set up once on each index.
+# The upload waits in the environment named after the index, which is set
+# to need a person's approval, so the packages the first job built can be
+# downloaded and looked through before they are published for good.
+
+name: Publish
+
+on:
+  workflow_dispatch:
+    inputs:
+      index:
+        description: Where to upload
+        type: choice
+        options: [testpypi, pypi]
+        default: testpypi
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build and check the packages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - name: Install what building needs
+        run: python -m pip install build "setuptools>=77" twine
+      # pyproject-build and not "python -m build": in this folder the
+      # latter is the repository's own build.py.
+      - name: Build the wheel and the source package
+        run: pyproject-build --outdir release
+      - name: Check them as the package index will
+        run: python -m twine check --strict release/*
+      - name: Check that nothing in them names a machine or a person
+        run: python tools/check_packages.py release/*
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages
+          path: release/
+          if-no-files-found: error
+
+  publish:
+    name: Upload to ${{ inputs.index }}
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ inputs.index }}
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: release/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: release/
+          repository-url: ${{ inputs.index == 'testpypi' && 'https://test.pypi.org/legacy/' || 'https://upload.pypi.org/legacy/' }}

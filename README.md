@@ -298,7 +298,7 @@ unzip -p report.odt meta.xml
 | `CHANGELOG.md` | [What changed](https://github.com/mccloudy/metacrud/blob/main/CHANGELOG.md) from one version to the next |
 | `pyproject.toml`, `MANIFEST.in` | The package for pip; [RELEASING.md](https://github.com/mccloudy/metacrud/blob/main/RELEASING.md) has the steps of a release |
 | `docs/examples/` | The files the worked examples act on, before and after ([README](https://github.com/mccloudy/metacrud/blob/main/docs/examples/README.md)) |
-| `tools/` | Development scripts: `build_vocabularies.py` regenerates the bundled vocabulary indexes, `build_docs.py` builds the documentation site |
+| `tools/` | Development scripts: `build_vocabularies.py` regenerates the bundled vocabulary indexes, `build_docs.py` builds the documentation site, `check_packages.py` looks through the packages for pip before an upload |
 
 ## License
 
