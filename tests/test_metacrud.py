@@ -13669,16 +13669,16 @@ class CheckTests(Base):
         team = Template.from_lines("team.template", [
             "@title Team", "dc:title", "dc:publisher", "column[air_temp].csvw:datatype"])
         self.assertEqual(self.found(md, team), [
-            ("error", "dc:publisher", "not set (template Team)"),
-            ("error", "column[air_temp].csvw:datatype", "not set (template Team)"),
+            ("warning", "dc:publisher", "not set (template Team)"),
+            ("warning", "column[air_temp].csvw:datatype", "not set (template Team)"),
         ])
         both = metacrud.combine_templates([load_template(), team])
         found = self.found(md, both)
         self.assertEqual(len(found), 15)
-        self.assertEqual(found[0], ("error", "dc:creator", "not set (template dublin-core)"))
+        self.assertEqual(found[0], ("warning", "dc:creator", "not set (template dublin-core)"))
         # A field of both templates is under the first that lists it.
-        self.assertIn(("error", "dc:publisher", "not set (template dublin-core)"), found)
-        self.assertEqual(found[-1], ("error", "column[air_temp].csvw:datatype",
+        self.assertIn(("warning", "dc:publisher", "not set (template dublin-core)"), found)
+        self.assertEqual(found[-1], ("warning", "column[air_temp].csvw:datatype",
                                      "not set (template Team)"))
 
     def test_local_vocabulary_is_checked_too(self):
@@ -13734,7 +13734,7 @@ class CheckTests(Base):
             "%s: column[air_temp].qudt:hasUnit: error: unit:M not a unit of "
             "quantitykind:Temperature",
             "%s: column[depth]: error: not a column in the header",
-            "%s: dc:rights: error: not set (template dublin-core)",
+            "%s: dc:rights: warning: not set (template dublin-core)",
         )])
         self.assertEqual([finding.line(path) for finding in metacrud.check(path)],
                          out.splitlines())
@@ -13746,8 +13746,18 @@ class CheckTests(Base):
         warning = "%s: dc:creater: warning: not a dc term; did you mean dc:creator?\n" % path
         self.assertEqual(self.run_cli("check", path), (0, warning, ""))
         self.assertEqual(self.run_cli("check", "--strict", path), (1, warning, ""))
+        # A template field left out is a warning: nothing requires it.
         self.run_cli("delete", path, "dc:rights")
-        self.assertEqual(self.run_cli("check", path)[0], 1)
+        code, out, _ = self.run_cli("check", path)
+        self.assertEqual(code, 0)
+        self.assertIn("%s: dc:rights: warning: not set (template dublin-core)\n" % path, out)
+        self.assertEqual(self.run_cli("check", "--strict", path)[0], 1)
+        # An error fails the check without --strict.
+        self.run_cli("set", path, "qudt:hasUnit=unit:NoSuchUnit")
+        code, out, _ = self.run_cli("check", path)
+        self.assertEqual(code, 1)
+        self.assertIn(": qudt:hasUnit: error: ", out)
+        self.run_cli("delete", path, "qudt:hasUnit")
         # No template at all: only the keys, values and columns are checked.
         self.assertEqual(self.run_cli("check", "--no-default", path), (0, warning, ""))
 
@@ -13756,9 +13766,11 @@ class CheckTests(Base):
         team = os.path.join(self.dir, "team.template")
         with open(team, "w", encoding="utf-8", newline="") as handle:
             handle.write("@title Team\ndc:title\ndcterms:license\n")
-        wanted = "%s: dcterms:license: error: not set (template Team)\n" % path
-        self.assertEqual(self.run_cli("check", path, "--template", team), (1, wanted, ""))
+        wanted = "%s: dcterms:license: warning: not set (template Team)\n" % path
+        self.assertEqual(self.run_cli("check", path, "--template", team), (0, wanted, ""))
         self.assertEqual(self.run_cli("check", path, "--template", team, "--no-default"),
+                         (0, wanted, ""))
+        self.assertEqual(self.run_cli("check", path, "--template", team, "--strict"),
                          (1, wanted, ""))
         self.assertEqual(metacrud.check(path, [team], include_default=False)[0].line(path) + "\n",
                          wanted)

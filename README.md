@@ -95,19 +95,21 @@ md.add("dc:subject", "weather")
 metacrud.set_column_fields(md, "air_temp", {"unit": "DEG_C", "desc": "Air temperature"})
 metacrud.write("weather.csv", md)                  # only the metadata in the file changes
 
-for entry in md.entries:                           # each key with a value
+for entry in md.entries:                           # each key and its value
     print(entry.key, "=", entry.value)
 
-for finding in metacrud.check("weather.csv"):      # what may be a slip
-    print(finding.line("weather.csv"))
+# An entry about one part of the file, such as a column, keeps that part in
+# entry.scope. format_key writes the key with it: column[air_temp].qudt:hasUnit
+for entry in md.entries:
+    print(metacrud.format_key(entry.scope, entry.key), "=", entry.value)
+
+# Things that look like mistakes: a unit that doesn't fit its quantity kind,
+# a misspelled key, a template field left empty. Nothing is refused.
+for finding in metacrud.check("weather.csv"):
+    print(finding.severity, finding.subject(), finding.message)
 
 print(metacrud.to_turtle(md))                      # the same metadata as RDF
 ```
-
-An entry about one part of a file, such as a column, has that part in
-`entry.scope`, which is `None` for the file as a whole.
-`metacrud.format_key(entry.scope, entry.key)` gives the key as the command
-line writes it: `column[air_temp].qudt:hasUnit`.
 
 Every function and class has a docstring with its arguments, what it
 returns, the errors it raises and an example that the tests run:
