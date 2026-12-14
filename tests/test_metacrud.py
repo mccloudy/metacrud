@@ -24,6 +24,7 @@ import contextlib
 import dataclasses
 import datetime
 import doctest
+import fnmatch
 import gzip
 import hashlib
 import importlib
@@ -11223,6 +11224,23 @@ class VocabularyTests(Base):
                 with self.subTest(name=name):
                     self.assertEqual(archive.read(name), rb(os.path.join(ROOT, name)))
 
+    def test_single_file_build_leaves_out_what_an_editor_left(self):
+        source = os.path.join(self.dir, "source")
+        shutil.copytree(os.path.join(ROOT, "metacrud"), os.path.join(source, "metacrud"),
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        for name in ("LICENSE", "NOTICE"):
+            shutil.copy(os.path.join(ROOT, name), os.path.join(source, name))
+        leave_strays(os.path.join(source, "metacrud"))
+        target = build.build(os.path.join(self.dir, "out", "metacrud.pyz"), source)
+        with zipfile.ZipFile(target) as archive:
+            names = archive.namelist()
+        self.assertIn("metacrud/help/guide.md", names)
+        self.assertEqual(strays_among(names), [])
+
+    def test_the_committed_single_file_build_holds_no_stray_file(self):
+        with zipfile.ZipFile(os.path.join(ROOT, "dist", "metacrud.pyz")) as archive:
+            self.assertEqual(strays_among(archive.namelist()), [])
+
     def test_single_file_build_carries_the_vocabularies(self):
         target = build.build(os.path.join(self.dir, "out", "metacrud.pyz"))
         for argv, expected in ((["terms", "dc"], "dc:title"), (["terms", "unit"], "unit:DEG_C"),
@@ -12512,6 +12530,29 @@ def setuptools_release():
         return 0
 
 
+# Files an editor, a merge tool or the system leaves behind.  Each names
+# the person or the machine that made it, so none may reach a build.
+STRAY_FILES = (".cli.py.swp", ".guide.md.swo", "cli.py~", "guide.md.orig", "guide.md.rej",
+               "cli.py.bak", ".DS_Store")
+
+
+def leave_strays(package):
+    """Put one of each stray file in the package folder and in its data folders."""
+    for folder in (package, os.path.join(package, "help"),
+                   os.path.join(package, "example", "templates")):
+        for name in STRAY_FILES:
+            with open(os.path.join(folder, name), "w", encoding="utf-8") as fh:
+                fh.write("left behind\n")
+
+
+def strays_among(names):
+    """Those of the archive member names that no build should hold."""
+    patterns = tuple(build.LEFT_OUT) + STRAY_FILES
+    return [name for name in names
+            if any(fnmatch.fnmatch(part, pattern)
+                   for part in name.strip("/").split("/") for pattern in patterns)]
+
+
 class PackageTests(unittest.TestCase):
     """The package for pip: the wheel and the source package that
     pyproject.toml and MANIFEST.in describe."""
@@ -12548,6 +12589,7 @@ class PackageTests(unittest.TestCase):
         for name in cls.FOLDERS:
             shutil.copytree(os.path.join(ROOT, name), os.path.join(source, name),
                             ignore=shutil.ignore_patterns(*cls.LEFT_BEHIND))
+        leave_strays(os.path.join(source, "metacrud"))
         cls.built = os.path.join(cls.folder, "built")
         # Started outside the repository: in its root "-m build" would be
         # the repository's own build.py, not the packaging tool.
@@ -12601,6 +12643,13 @@ class PackageTests(unittest.TestCase):
         for name in self.package_files():
             with self.subTest(file=name):
                 self.assertEqual(self.wheel_file(name), rb(os.path.join(ROOT, *name.split("/"))))
+
+    def test_the_packages_leave_out_what_an_editor_left(self):
+        with tarfile.open(self.sdist) as archive:
+            source_names = archive.getnames()
+        for kind, names in (("wheel", self.wheel_names()), ("sdist", source_names)):
+            with self.subTest(kind=kind):
+                self.assertEqual(strays_among(names), [])
 
     def test_the_wheel_carries_the_license_and_the_credit(self):
         for name in ("LICENSE", "NOTICE"):

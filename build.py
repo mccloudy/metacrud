@@ -28,16 +28,20 @@ DEFAULT_TARGET = os.path.join(HERE, "dist", "metacrud.pyz")
 DEFAULT_MANUAL = os.path.join(HERE, "dist", "man")
 # The license and the credit it requires to be passed on, which go wherever the program goes.
 LICENSE_FILES = ("LICENSE", "NOTICE")
+# What an editor, a merge tool or the system leaves beside the package's
+# own files.  Such a file names whoever made it, so none goes into a build.
+LEFT_OUT = ("__pycache__", "*.pyc", ".*", "*~", "*.bak", "*.orig", "*.rej", "*.sw?")
 
 
-def build(target: str = DEFAULT_TARGET) -> str:
-    """Write the single-file application to target and return its path."""
+def build(target: str = DEFAULT_TARGET, source: str = HERE) -> str:
+    """Write the single-file application to target and return its path.
+    source is the folder holding the package and the license files."""
     stage = tempfile.mkdtemp()
     try:
-        shutil.copytree(os.path.join(HERE, "metacrud"), os.path.join(stage, "metacrud"),
-                        ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copytree(os.path.join(source, "metacrud"), os.path.join(stage, "metacrud"),
+                        ignore=shutil.ignore_patterns(*LEFT_OUT))
         for name in LICENSE_FILES:
-            shutil.copyfile(os.path.join(HERE, name), os.path.join(stage, name))
+            shutil.copyfile(os.path.join(source, name), os.path.join(stage, name))
         with open(os.path.join(stage, "__main__.py"), "w") as fh:
             fh.write("import sys\nfrom metacrud.cli import main\nsys.exit(main())\n")
         os.makedirs(os.path.dirname(target), exist_ok=True)
