@@ -62,3 +62,7 @@ metacrud = [
     "example/templates/*",
     "example/vocabularies/*/*",
 ]
+
+# What an editor or a merge tool leaves beside a data file stays out.
+[tool.setuptools.exclude-package-data]
+"*" = ["*~", "*.bak", "*.orig", "*.rej", "*.sw?", ".*"]

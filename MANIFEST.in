@@ -8,3 +8,5 @@ prune tests
 prune integration
 prune docs
 prune tools
+# What an editor, a merge tool or the system leaves beside a file.
+global-exclude .* *~ *.bak *.orig *.rej *.sw? *.pyc

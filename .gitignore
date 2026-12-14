@@ -6,3 +6,14 @@ docs/site/_build/
 # Left by building the package for pip.
 build/
 *.egg-info/
+# What editors, merge tools and the system leave behind.
+.*.sw?
+*~
+*.bak
+*.orig
+*.rej
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
